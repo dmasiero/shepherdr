@@ -40,26 +40,26 @@ test("the Assistant runs the agent its settings choose, with its model, effort a
 test("no choice: the template's own command, as before", async () => {
   const { hub, made } = machine(["claude"]);
   await execTemplate(hub, "assistant", null, null);
-  expect(commandOf(made()[0])).toMatch(/set -- claude; .*herdr-mcp --wrap .*exec "\$@"$/);
+  expect(commandOf(made()[0])).toMatch(/set -- claude; .*shepherdr-mcp --wrap .*exec "\$@"$/);
 });
 
 test("the chosen agent missing there: the template's own; neither there: a plain refusal, never a dead start", async () => {
   const a = machine(["claude"]);
   await execTemplate(a.hub, "assistant", null, { agent: "codex", model: null, effort: null, fast: false, perm: "auto" });
-  expect(commandOf(a.made()[0])).toMatch(/set -- claude; .*herdr-mcp --wrap .*exec "\$@"$/);
+  expect(commandOf(a.made()[0])).toMatch(/set -- claude; .*shepherdr-mcp --wrap .*exec "\$@"$/);
   const b = machine([]);
   await expect(execTemplate(b.hub, "assistant", null, { agent: "codex", perm: "full" })).rejects.toThrow("Codex isn't installed on this computer");
   expect(b.made()).toEqual([]);
 });
 
 // fork: question cards for Assistants on other machines. A machine that only runs tasks has no Shepherdr hook in its
-// ~/.claude/settings.json, only the copy a sync leaves in ~/.local/share/herdr/ask/: its Claude Assistant gets that
+// ~/.claude/settings.json, only the copy a sync leaves in ~/.local/share/shepherdr-tools/ask/: its Claude Assistant gets that
 // one in its own --settings, labelled so a global copy there steps aside; this computer's, Codex and a machine
 // without the copy are left as before.
 function withHook(_: ReturnType<typeof machine>, home: string) {
-  mkdirSync(join(home, ".local", "share", "herdr", "ask"), { recursive: true });
-  writeFileSync(join(home, ".local", "share", "herdr", "ask", "ask-hook.sh"), "#!/bin/sh\n");
-  return join(home, ".local", "share", "herdr", "ask", "ask-hook.sh");
+  mkdirSync(join(home, ".local", "share", "shepherdr-tools", "ask"), { recursive: true });
+  writeFileSync(join(home, ".local", "share", "shepherdr-tools", "ask", "ask-hook.sh"), "#!/bin/sh\n");
+  return join(home, ".local", "share", "shepherdr-tools", "ask", "ask-hook.sh");
 }
 
 test("a Claude Assistant on another machine gets the synced hook in its --settings, and the label", async () => {
@@ -67,10 +67,10 @@ test("a Claude Assistant on another machine gets the synced hook in its --settin
   const hook = withHook(m, m.home);
   const t = await execTemplate(m.hub, "assistant", "m3", null);
   const cmd = commandOf(m.made()[0]);
-  expect(cmd).toContain("set -- claude --settings "); // upstream 3.2.25 starts it through herdr-mcp's wrap, then exec "$@"
-  expect(cmd).toContain(`HERDR_ASK_CHAINED=1 sh ${hook}`);
+  expect(cmd).toContain("set -- claude --settings "); // upstream 3.2.25 starts it through shepherdr-mcp's wrap, then exec "$@"
+  expect(cmd).toContain(`SHEPHERDR_ASK_CHAINED=1 sh ${hook}`);
   expect(cmd).toContain('"timeout":604800');
-  expect(t.labels).toEqual(["--label", "herdr.asks=chained"]);
+  expect(t.labels).toEqual(["--label", "shepherdr.asks=chained"]);
 });
 
 test("its speed's --settings keeps fastMode, merged with the hook", async () => {

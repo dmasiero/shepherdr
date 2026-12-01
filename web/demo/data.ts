@@ -1,7 +1,7 @@
 // A fictional day for the demo (bun web/demo/serve.ts): Sam, the machines mac-mini, vm, studio and pi, the spaces
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
-import type { Automation, Catalog, Chat, Config, Message, Place, Snapshot, Task } from '../shared/types.ts'
+import type { Automation, Catalog, Chat, Config, Message, Place, SettingRow, Snapshot, Task } from '../shared/types.ts'
 
 const NOW = Date.now()
 const min = 60_000
@@ -93,16 +93,17 @@ export const artifacts = [
 
 const cc = (model: string, effort: string) => ({ agent: 'claude', model, effort, fast: false as const, perm: null })
 export const config: Config = {
-  all: { agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: true },
-  spaces: { [P.shop]: { agents: { Chats: cc('fable', 'high'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: true, own: ['agents.Chats'] } },
+  codexPerm: 'full',
+  all: { agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true },
+  spaces: { [P.shop]: { agents: { Chats: cc('fable', 'high'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, own: ['agents.Chats'] } },
   // SHEP-335: task settings are the repo's a task works in; root on vm sits on /, its tasks work in the acme shop
   repos: [
-    { key: '/Users/sam/dev/shop', folder: '/Users/sam/dev/shop', machine: null, name: 'shop', spaces: [P.shop], tasks: 6, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'xhigh'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: true, merge: 'checks', proof: true, own: ['agents.Tasks', 'review', 'merge'] },
-    { key: 'vm:/home/sam/clients/acme/shop', folder: '/home/sam/clients/acme/shop', machine: 'vm', name: 'shop', spaces: [P.vmShop], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'now', proof: true, own: ['merge'] },
-    { key: 'vm:/home/sam/dev/garden-app', folder: '/home/sam/dev/garden-app', machine: 'vm', name: 'garden-app', spaces: [P.garden], tasks: 2, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: true, own: [] },
-    { key: '/Users/sam/dev/blog', folder: '/Users/sam/dev/blog', machine: null, name: 'blog', spaces: [P.blog], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: true, own: [] },
-    { key: '/Users/sam/notes', folder: '/Users/sam/notes', machine: null, name: 'notes', spaces: [P.notes], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: false, own: ['proof'] },
-    { key: 'vm:/', folder: '/', machine: 'vm', name: '/', spaces: [P.vmRoot], tasks: 0, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, merge: 'done', proof: true, own: [] },
+    { key: '/Users/sam/dev/shop', folder: '/Users/sam/dev/shop', machine: null, name: 'shop', spaces: [P.shop], tasks: 6, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'xhigh'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: true, reviewBoth: true, merge: 'checks', proof: true, own: ['agents.Tasks', 'review', 'merge'] },
+    { key: 'vm:/home/sam/clients/acme/shop', folder: '/home/sam/clients/acme/shop', machine: 'vm', name: 'shop', spaces: [P.vmShop], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'now', proof: true, own: ['merge'] },
+    { key: 'vm:/home/sam/dev/garden-app', folder: '/home/sam/dev/garden-app', machine: 'vm', name: 'garden-app', spaces: [P.garden], tasks: 2, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, own: [] },
+    { key: '/Users/sam/dev/blog', folder: '/Users/sam/dev/blog', machine: null, name: 'blog', spaces: [P.blog], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, own: [] },
+    { key: '/Users/sam/notes', folder: '/Users/sam/notes', machine: null, name: 'notes', spaces: [P.notes], tasks: 1, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: false, own: ['proof'] },
+    { key: 'vm:/', folder: '/', machine: 'vm', name: '/', spaces: [P.vmRoot], tasks: 0, agents: { Chats: cc('sonnet', 'medium'), Tasks: cc('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, own: [] },
   ],
   secrets: [{ name: 'GITHUB_TOKEN', scope: 'all' }, { name: 'STRIPE_KEY', scope: P.shop }],
   plugins: [['tasks', 'Tasks', true], ['artifacts', 'Artifacts', true], ['terminal', 'Terminal', false], ['screens', 'Screens', false], ['voice', 'Voice', false], ['schedules', 'Schedules', false], ['reactions', 'Reactions', false], ['search', 'Search', true], ['alerts', 'Alerts', true]].map(([id, name, always]) => ({ id: id as string, name: name as string, on: true, ...(always ? { always: true } : {}) })),
@@ -142,6 +143,12 @@ const pcts = (lo: number, hi: number, by: number) => Array.from({ length: (hi - 
 const LIMIT_DEMO: [string, string, string[]][] = [['start_memory', '80%', pcts(10, 100, 5)], ['start_load', '100%', pcts(25, 400, 25)], ['start_disk', '90%', pcts(10, 100, 5)]]
 /** a machine's start-limit rows as the service gives them (machine.<field>@<machine>); own: the ones it set itself */
 const limitRows = (at: string, own: Record<string, string>) => LIMIT_DEMO.map(([f, d, steps]) => ({ label: f, key: `machine.${f}@${at}`, value: own[f] ?? d, steps, stepFrom: d, group: at, ...(f in own ? { inherits: { value: d, from: 'all machines' } } : { from: 'all machines' }) }))
+// SHEP-565: a machine's memory by task, what a task kept running for you (Stop), and what was stopped after its task
+const LEFTOVER_DEMO: SettingRow[] = [
+  { label: 'Memory by task', key: 'machine.memtasks@vm', value: '', fixed: true, group: 'vm', hint: "Bigger checkout button on phones · 1.4 GB · working\nshop's browser · 820 MB\nGarden planner · 310 MB · ready" },
+  { label: 'Shop preview', key: 'machine.stopkept.k18f2@vm', value: '', button: 'Stop', group: 'vm', hint: 'The checkout you try on your phone · 180 MB' },
+  { label: 'Stopped after its task finished', key: 'machine.stopped@vm', value: '', fixed: true, group: 'vm', hint: 'node vite preview · 240 MB\npython3 -m http.server · 12 MB' },
+]
 const oneMachine = (s: Snapshot): Snapshot => ({ ...s, machines: s.machines.slice(0, 1), places: s.places.filter((p) => p.machine === s.host), warnings: [] })
 const fiveMachines = (s: Snapshot): Snapshot => ({
   ...s,
@@ -195,7 +202,7 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
       { id: 'al-rev', at: NOW - min / 2, title: 'Product page reviews · Approval code', what: 'Approval code', body: 'The guard asks for code 482 913 to let the review import run. Approve it in the terminal.', chat: 'SHOP-19/worker', task: 'SHOP-19', place: P.shop, notify: true },
     ] } : {}),
     // #1547: each machine's start limits, as the service's Machines section keeps them
-    settings: [{ name: 'Machines', rows: limitRows('local', {}).concat(limitRows('vm', { start_memory: '70%', start_disk: 'Off' })) },
+    settings: [{ name: 'Machines', rows: [...limitRows('local', {}), ...limitRows('vm', { start_memory: '70%', start_disk: 'Off' }), ...LEFTOVER_DEMO] },
       // Settings › Secrets: every kept secret by name and where, a machine's own too (#1560)
       { name: 'Secrets', level: 'all', rows: [], vault: [
         { name: 'GITHUB_TOKEN', at: NOW - 9 * day, scope: 'everywhere', machine: null, space: null, where: 'Everywhere' },
@@ -247,6 +254,8 @@ const relay = (dir: 'to' | 'from', name: string, text: string, at: number, x: Pa
 const LONG_NOTE = 'The supplier quotes are in. Short version: the second supplier is cheapest per unit but ships in six weeks; the first ships in one.\n\n' +
   'Before the checkout change merges, can you check whether the bigger button still fits the order summary on the smallest phones? The last change pushed the total below the fold on a 360 px screen, and people missed it.\n\n' +
   'Nothing else needs you today. I will tell you here when the quotes task is ready.'
+/** an MCP Apps view in a task's chat: its call (web/demo/serve.ts serves it) */
+export const VIEW_ID = 'abcdef0123456789abcd'
 const chat = (key: string, messages: Message[], agent: Chat['agent'], x: Partial<Chat> = {}): Chat => ({ key, messages, cli: agent?.kind ?? 'claude', top: true, agent, ...x })
 const sonnet = { kind: 'claude', model: 'sonnet', modelLabel: 'Sonnet 5.5', effort: 'medium' }
 const opus = { kind: 'claude', model: 'opus', modelLabel: 'Opus 5.5', effort: 'high', speed: 'fast' }
@@ -262,7 +271,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
       me('', { at: today(9, 11), file: { name: 'supplier-quotes-november.pdf', path: '/demo/supplier-quotes-november.pdf' } }),
       me('Nice. Add a task to make the checkout button bigger on phones.', { at: today(9, 12), reactions: [{ emoji: '👀', by: 'them' }] }),
       a('Added Bigger checkout button on phones to #shop and started it.', { at: today(9, 12), reactions: [{ emoji: '🎉', by: 'me' }] }),
-      did(today(9, 12), [['run', 'herdr-task add', '"Bigger checkout button on phones"'], ['run', 'herdr-task start', '"Bigger checkout button on phones"']]),
+      did(today(9, 12), [['run', 'shepherdr-task add', '"Bigger checkout button on phones"'], ['run', 'shepherdr-task start', '"Bigger checkout button on phones"']]),
       a("I'll tell you here when it's ready.", { at: today(9, 13), reactions: [{ emoji: '👍', by: 'me' }] }),
       // a heads-up its CLI wrote, and a recap when you came back (Recaps)
       { id: `m${++n}`, who: 'agent', at: today(9, 13), recap: 'heads', text: 'Compacted while idle, before the prompt cache expired' },
@@ -290,7 +299,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
       a('Noted: https://example.com/releases/2026/november/checkout-redesign-final-final-v2-with-the-bigger-button is the one, and Pneumonoultramicroscopicsilicovolcanoconiosis stays.', { reactions: [{ emoji: '👍', by: 'me' }] }),
       // a wide table (#1442): readable columns that scroll sideways in their box on a phone, never one letter wide
       a('The broken links I found:\n\n| # | Page | Old link | New link | Status | Redirect | Last edited | Owner | Next step |\n|---|---|---|---|---|---|---|---|---|\n| 1 | November recipes roundup | `/2025/11/recipes` | `/archive/2025/november-recipes` | Broken (404) | Missing | 3 weeks ago | Sam | Add a permanent redirect and update the sidebar link |\n| 2 | Shop | `/shop/old` | `/shop` | Moved | 301 | today | Alex | None |'),
-      // links to the app itself, as `herdr-artifact link` prints them: they open in the app (SHEP-339)
+      // links to the app itself, as `shepherdr-artifact link` prints them: they open in the app (SHEP-339)
       a('The quotes are compared: [Supplier quotes compared](APP/?artifact=a-quotes). Its task: [Compare supplier quotes](APP/?task=NOTES-4). The [shop space](APP/?place=p:mac-mini:shop). The suppliers\' own site: [example.com](https://example.com/), the sheet: [`quotes/compare.csv`](https://example.com/compare.csv).', { suggests: ['Show me what needs me', 'Start the Adyen paperwork anyway, just in case', 'status?'] }),
     ], sonnet),
     chat(P.shop, [relay('from', 'Everything', LONG_NOTE, today(9, 20) - 2 * min), relay('to', 'Everything', LONG_NOTE, today(9, 20), { how: 'assistant', state: 'delivered' }),
@@ -304,7 +313,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     chat(P.garden, [a('GARDEN-3 is in progress, about 20 minutes left.'), { id: `m${++n}`, who: 'agent', news: { task: 'vm:GARDEN-4', ref: 'GARDEN-4', mark: 'needs', what: '', text: 'I need an image library to resize the photos.' } }, ask('q-pil', 'Run a command', byPhoto, ['Allow once', 'Decline'], { command: 'pip install pillow' })], gpt),
     chat('SHOP-14/worker', [a('I compared both for the shop. Stripe is already used for your invoices. Adyen gets cheaper above 50k a month but needs two weeks of paperwork.'), ...payQ().map((x, i) => (i ? x : { ...x, suggests: ['Go with Stripe', 'Compare the fees again'] }))], opus),
     // said after it handed in (#1475): its Ready card still comes last
-    chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opus),
+    chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), { id: `m${++n}`, who: 'agent', at: NOW - 8 * hour, app: { id: VIEW_ID, server: process.env.SHEPHERDR_DEMO_VIEW_SERVER ?? 'workbench', tool: 'show' } }, me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opus),
     chat('BLOG-12/worker', [ask('scr-t42-1', 'Trust this folder?', undefined, ['Trust this folder and start', 'No, stop the task'], { press: true, noNote: true,
       trust: { cli: 'Claude Code', folder: '/Users/sam/dev/blog', waits: "Claude Code won't start in /Users/sam/dev/blog until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run." } })], opus),
     chat('BLOG-10/worker', [a('Fixed it straight in the blog folder, as this space is set up.')], opus),

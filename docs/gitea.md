@@ -4,8 +4,8 @@ The fork's Gitea layer ([FORK.md](../FORK.md)): a task in a repo whose remote is
 request there, as a GitHub repo's task does through GitHub. Upstream knows only GitHub, so without this a Gitea repo's
 tasks merged into the local base branch and nothing was pushed.
 
-It runs through [tea](https://gitea.com/gitea/tea), Gitea's command line, where `gh` runs for GitHub: herdr-task
-(`mods/tasks/bin/herdr_task/gitea.py`) and the Pull request views (`core/worktree.js` `giteaPr`, read by the web app's
+It runs through [tea](https://gitea.com/gitea/tea), Gitea's command line, where `gh` runs for GitHub: shepherdr-task
+(`mods/tasks/bin/shepherdr_task/gitea.py`) and the Pull request views (`core/worktree.js` `giteaPr`, read by the web app's
 service and the window's `mods/task-pr`) ask Gitea's API with `tea api --login <login>`.
 
 ## Setting it up
@@ -53,7 +53,7 @@ The answer is kept for an hour per repo (as upstream keeps GitHub's).
   commit unless the repo says otherwise), only at the head it read, and deletes its branch there. Then, as for GitHub,
   the base branch here catches up (fetch, fast-forward when it's checked out and clean), and the worktree and branch go.
 - A Gitea repo's task is never merged locally: with no pull request (ready couldn't open one) Accept and
-  `herdr-task merge` refuse and say why; fix that (often a tea login) and have its agent run ready again.
+  `shepherdr-task merge` refuse and say why; fix that (often a tea login) and have its agent run ready again.
 - The Pull request view (web and window) reads it through tea, with "Open on Gitea".
 
 ## Not done (yet)

@@ -29,10 +29,10 @@ function world() {
     "spaces-chat": { icons: { spA: "🏠", "vm/sp1": "📦" }, sections: [{ id: "g1", name: "Work", spaces: ["spB", "vm/sp1"] }], order: { vm: ["vm/sp2", "vm/sp1"] } },
   };
   const hub: any = { terminals: new Map<string, any>([
-    live("t1", { "herdr.role": "coordinator", "herdr.coordinator.space": "spA" }), live("t2", { "herdr.role": "coordinator", "herdr.coordinator.space": "spB" }),
-    live("vm/t1", { "herdr.role": "coordinator", "herdr.coordinator.space": "sp1" }), live("vm/t7", { "herdr.task": "api#4" }, { parent: "vm/t1" }),
+    live("t1", { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "spA" }), live("t2", { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "spB" }),
+    live("vm/t1", { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1" }), live("vm/t7", { "shepherdr.task": "api#4" }, { parent: "vm/t1" }),
     // another machine's space with the same bare id as one here: never mixed up
-    live("box/t1", { "herdr.role": "coordinator", "herdr.coordinator.space": "sp1" }),
+    live("box/t1", { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1" }),
   ]) };
   const ids = () => shared.spaces.map((x: any) => (x.machine ? `${x.machine}/${x.id}` : x.id));
   const compat: any = {
@@ -100,7 +100,7 @@ test("Everything can't be removed: refused in plain words, nothing changed, its 
   const w = world();
   // this computer's home folder, written with a trailing slash: still Everything
   w.shared.spaces = [{ id: "home", name: "Home", folder: `${HOME}/`, machine: null }, ...w.shared.spaces];
-  w.hub.terminals.set("t0", { address: "t0", state: "live", labels: { "herdr.role": "coordinator", "herdr.coordinator.space": "home" } });
+  w.hub.terminals.set("t0", { address: "t0", state: "live", labels: { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "home" } });
   const before = structuredClone(w.shared);
   await expect(act(w.hub, { type: "space-remove", place: "home", stop: true }, w.compat)).rejects.toThrow("Everything is the root chat, so it can't be removed or archived.");
   expect(w.shared).toEqual(before);
@@ -268,7 +268,7 @@ test("history counts the old session's finished coordinators: the update stops t
   const { Model } = await import("./model.ts");
   const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any);
   const coord = (address: string, space: string, log: string, more: Record<string, unknown>): any => ({
-    address, labels: { "herdr.role": "coordinator", "herdr.coordinator.space": space, "herdr.resume": JSON.stringify({ kind: "claude", log }) }, ...more });
+    address, labels: { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": space, "shepherdr.resume": JSON.stringify({ kind: "claude", log }) }, ...more });
   const terminals = [
     coord("t1", "sp1", "/old/one.jsonl", { state: "finished", finished_ms: 100 }),
     coord("t2", "sp2", "/old/older.jsonl", { state: "finished", finished_ms: 50 }),

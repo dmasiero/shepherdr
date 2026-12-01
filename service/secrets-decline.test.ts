@@ -1,7 +1,7 @@
 // SHEP-76: a secret card's Decline (the web's, as the window's): keep(level, name, null, card) tells the agent it was
-// declined, clears its ask and leaves a quiet "Declined" line in its chat; it never runs herdr-secret (no rm of a kept
-// secret). An agent with a dialog open (hc's "blocked") gets the line held in herdr-task's held messages (as upstream's
-// Mark up notes, #1213), never typed into the dialog. A fake hub, hc, herdr-secret and hold: nothing reaches a real agent.
+// declined, clears its ask and leaves a quiet "Declined" line in its chat; it never runs shepherdr-secret (no rm of a kept
+// secret). An agent with a dialog open (hc's "blocked") gets the line held in shepherdr-task's held messages (as upstream's
+// Mark up notes, #1213), never typed into the dialog. A fake hub, hc, shepherdr-secret and hold: nothing reaches a real agent.
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ function world(send: { code: number; stdout: string; stderr: string } = { code: 
   writeFileSync(hc, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o755 });
   const sent: { to: string; text: string }[] = [], holds: { to: string; text: string }[] = [], secret: string[][] = [];
   const hub = {
-    terminals: new Map([[ADDR, { address: ADDR, state: "live", labels: { "herdr.secret.ask.UNITED_SMS_CODE": "the code by text" } }]]),
+    terminals: new Map([[ADDR, { address: ADDR, state: "live", labels: { "shepherdr.secret.ask.UNITED_SMS_CODE": "the code by text" } }]]),
     async send(to: string, text: string) { sent.push({ to, text }); return send; },
   };
   const s = new Secrets(hub as any, () => ({ count: 0, remote: false }), null,
@@ -38,8 +38,8 @@ test("Decline with a card: the agent hears it was declined, its ask is cleared, 
   expect(w.sent).toHaveLength(1);
   expect(w.sent[0].to).toBe(ADDR);
   expect(w.sent[0].text).toContain("Declined: UNITED_SMS_CODE");
-  expect(w.hcLog()).toEqual([`label ${ADDR} herdr.secret.ask.UNITED_SMS_CODE=`]);
-  // herdr-secret never ran: no rm (nor anything else) for a card's Decline
+  expect(w.hcLog()).toEqual([`label ${ADDR} shepherdr.secret.ask.UNITED_SMS_CODE=`]);
+  // shepherdr-secret never ran: no rm (nor anything else) for a card's Decline
   expect(w.secret).toEqual([]);
   expect(w.holds).toEqual([]);
   expect(w.s.declinedOf(ADDR).map((e) => e.name)).toEqual(["UNITED_SMS_CODE"]);
@@ -62,7 +62,7 @@ test("an agent with a dialog open: the declined line is held for it, never force
   await withHc(w.hc, () => w.s.keep("all", "UNITED_SMS_CODE", null, { address: ADDR }));
   expect(w.holds).toHaveLength(1);
   expect(w.holds[0]).toEqual({ to: ADDR, text: w.sent[0].text });
-  expect(w.hcLog()).toEqual([`label ${ADDR} herdr.secret.ask.UNITED_SMS_CODE=`]);
+  expect(w.hcLog()).toEqual([`label ${ADDR} shepherdr.secret.ask.UNITED_SMS_CODE=`]);
   expect(w.secret).toEqual([]);
 });
 

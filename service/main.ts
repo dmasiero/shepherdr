@@ -31,6 +31,7 @@ import { Live } from "./live.ts";
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
 import { checkFlags } from "./flags.ts";
+import { watchOldNames } from "./old-names.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, resumeOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
@@ -52,6 +53,7 @@ import type { HearIO } from "./voice-hear.ts";
 import type { VoiceIO } from "./voice-tools.ts";
 import { Artifacts, artifactAction, artifactRoute } from "./artifacts.ts";
 import { mcpAppsRoute } from "./mcp-apps.ts";
+import { LocalPages } from "./local-pages.ts";
 import { RemoteCalls, hubExec } from "./mcp/remote.ts";
 import { CallIndex } from "./mcp/records.ts";
 import { phoneSwitch } from "./phone.ts"; // fork: SHEP-58, the phone calls (below, after Bun.serve)
@@ -119,6 +121,7 @@ export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8
 
 ensureData();
 const release = await holdLock(SOCK);
+watchOldNames();   // 3.2.27: any old herdr- name left here goes on the warnings line (service/old-names.ts)
 if (!release) {
   console.log("Shepherdr's service is already running.");
   process.exit(0);
@@ -181,7 +184,7 @@ push.quiet = (node) => glance.quiet(node);
 push.looking = (node) => live.looking(node);
 glance.looking = (device) => live.looking(device);
 live.onPushDevice = (endpoint, device) => push.nodeOf(endpoint, device);
-// an agent's herdr-artifact open (service/show.ts): the serving machine's screen the person is on opens the artifact
+// an agent's shepherdr-artifact open (service/show.ts): the serving machine's screen the person is on opens the artifact
 const shows = new Shows();
 hub.on((e) => {
   if (e.type !== "reset" && e.type !== "labels" && e.type !== "created") return;
@@ -270,7 +273,7 @@ machines.start();
 const secrets = new Secrets(hub);
 compat.secrets = secrets;
 (compat as any).terminalsOf = (a: string) => hub.terminals.get(a);
-// MCP Apps: the calls herdr-mcp kept, for the chats to find their views (service/mcp/records.ts)
+// MCP Apps: the calls shepherdr-mcp kept, for the chats to find their views (service/mcp/records.ts)
 const mcpIndex = new CallIndex(DATA);
 (compat as any).mcpCalls = () => mcpIndex.list();
 (compat as any).terminalsAll = () => [...hub.terminals.values()];
@@ -319,16 +322,17 @@ setInterval(() => {
   void moveSecrets(null).catch(() => {});
 }, 30_000);
 const settings = new Settings();
+settings.usage = (m) => machines.stats.get(m)?.tasks ?? null;
 // a space's Assistant runs the agent Settings chooses for it (#1051) unless the person chose in its chat before its
 // first message (the model menu: core/agents.js CHOICE_KEY, SHEP-263)
 compat.assistantPick = (space) => choiceOf(model.value(CHOICE_KEY), space) ?? settings.role(space, "coordinator");
 // Settings › Agents' model menu and buttons (core/settings.js choicesFrom), from each CLI's own settings here, read
-// again every ten minutes; a CLI herdr-task's check finds missing here isn't offered
+// again every ten minutes; a CLI shepherdr-task's check finds missing here isn't offered
 const readDefaults = async () => {
   try {
     let check: any = {};
     try { check = JSON.parse(readFileSync(where()["cli-check"], "utf8"))?.machines?.[""] ?? {}; } catch {}
-    settings.choices = SC.choicesFrom(await compat.agents!.ownDefaults(), { claude: check.claude !== "missing", codex: check.codex !== "missing" });
+    settings.choices = SC.choicesFrom(await compat.agents!.ownDefaults(), { claude: check.claude !== "missing", codex: check.codex !== "missing" }, SC.codexPermOf(readSettings()));
     model.rebuild();
   } catch {}
 };
@@ -343,7 +347,7 @@ function secretsPage(spaces: any[]) {
     const t: any = hub.terminals.get(a.address);
     const machine = String(a.address).includes("/") ? String(a.address).split("/")[0] : null;
     const l = t?.labels ?? {};
-    const sp = l["herdr.space"] || l["herdr.task.space"] || l["herdr.coordinator.space"];
+    const sp = l["shepherdr.space"] || l["shepherdr.task.space"] || l["shepherdr.coordinator.space"];
     const space = sp ? (machine && !String(sp).includes("/") ? `${machine}/${sp}` : sp) : null;
     return { address: a.address, name: a.name, why: a.why ?? "", who: t?.name || a.address, scope: space ?? `m:${machine ?? ""}` };
   });
@@ -358,8 +362,9 @@ settings.fetchBranch = async (s) => {
 };
 setTimeout(() => void readDefaults(), 3000);
 setInterval(() => void readDefaults(), 10 * 60_000);
-// a change made here goes to the other machines' herdr-task (one push at a time)
+// a change made here goes to the other machines' shepherdr-task (one push at a time)
 let pushing: Promise<unknown> = Promise.resolve();
+onWritten(() => void readDefaults());  // Settings' Codex permission is part of the menus' defaults (SHEP-565)
 onWritten((file) => { pushing = pushing.then(() => Promise.all(model.machineNames().map((m) => exec(hub, ["sh", "-c", PUSH, "sh", pushBody(file, m)], m).catch(() => null)))); });
 settings.on(() => { model.rebuild(); void tailnet(); });
 settings.start();
@@ -386,6 +391,15 @@ mcpRemote.appsOn = () => pluginOn("mcp-apps");
 (compat as any).mcpCallsOn = (m: string) => mcpRemote.of(m);
 mcpRemote.on(() => { model.rebuild(); live.chats?.refreshAll(); });
 mcpRemote.start();
+// a view's links to a server on its agent's machine, opened privately on the tailnet (local-pages.ts)
+const localPages = new LocalPages({
+  data: DATA,
+  me: () => me,
+  exec: hubExec(() => hub),
+  trusted: (caller, listen) => trustedPeer(caller, listen, () => settings.webIgnoreAccounts()),
+  machines: () => model.machineNames(),
+});
+if (process.env.SHEPHERDR_WEB !== "off") localPages.start();
 const asks = new Asks();
 compat.asks = asks;
 asks.on(() => { model.rebuild(); live.chats?.refreshAll(); });
@@ -482,7 +496,7 @@ const screens = createScreens({
   machine: here(),
   send: (m) => void hub.send(m.address, m.text).catch(() => null),
   changed: () => model.rebuild(),
-  // a Mac's Screen Sharing password: the secret SCREEN_SHARING_PASSWORD (Settings › Secrets), as herdr-desktop's doctor names it
+  // a Mac's Screen Sharing password: the secret SCREEN_SHARING_PASSWORD (Settings › Secrets), as shepherdr-desktop's doctor names it
   password: () => secretValue(SCREEN_PASSWORD, hub),
   machines: async () => ((await hub.call<{ machines: any[] }>("machine.list", {}, 8000)).machines ?? []).map((m) => ({ name: String(m.name), target: String(m.target ?? ""), via: !!m.via, state: String(m.state ?? "") })),
 });
@@ -726,7 +740,7 @@ const voiceIO: VoiceIO = {
         return folders(hub, machine, path || "~", home);
       }
       case "me": return { machine: hereName(), link: ownLink(), version: VERSION, off: offPlugins() };
-      // personal analytics, as `herdr-task analytics` sums them up (service/analytics.ts)
+      // personal analytics, as `shepherdr-task analytics` sums them up (service/analytics.ts)
       case "insights": return action({ type: "analytics", do: "show", days: path === "day" ? 1 : path === "week" ? 7 : 30 });
     }
     throw new Error(`No such data: ${source}.`);
@@ -789,11 +803,11 @@ async function doAction(body: any): Promise<Response> {
     const at = scheduleOf(body.id);
     if (!at) return json({ ok: false, error: "That schedule isn't here any more." });
     const tool = async (args: string[]) => {
-      const p = spawn(["herdr-task", ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+      const p = spawn(["shepherdr-task", ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
       const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
       let j: any = null;
       try { j = JSON.parse(out); } catch {}
-      if ((await p.exited) !== 0 || j?.error) throw new Error(j?.error ?? (err.trim().split("\n").pop()?.replace(/^herdr-task: /, "") || "The schedule didn't change."));
+      if ((await p.exited) !== 0 || j?.error) throw new Error(j?.error ?? (err.trim().split("\n").pop()?.replace(/^shepherdr-task: /, "") || "The schedule didn't change."));
       return j;
     };
     try {
@@ -821,7 +835,7 @@ async function doAction(body: any): Promise<Response> {
         const lines = [word(body.when) && `- when it runs: ${word(body.when)}`, word(body.what) && `- what to do: ${word(body.what)}`, to && `- its space: ${to.name}${to.machine ? ` on ${to.machine}` : ""} (${to.folder})`,
           agentArgs.length && `- its agent choices: include these exact arguments in the same auto edit command: ${agentArgs.map((arg) => arg.startsWith("--") ? arg : JSON.stringify(arg)).join(" ")}`].filter(Boolean);
         if (!lines.length) return json({ ok: true });
-        const text = `Change the schedule “${word(body.name)}” (herdr-task auto id ${at.id}, in ${at.folder}):\n${lines.join("\n")}\nSet it with herdr-task auto edit. If you can't make sense of the words, say so here and leave the schedule as it is.`;
+        const text = `Change the schedule “${word(body.name)}” (shepherdr-task auto id ${at.id}, in ${at.folder}):\n${lines.join("\n")}\nSet it with shepherdr-task auto edit. If you can't make sense of the words, say so here and leave the schedule as it is.`;
         return json(await act(hub, { type: "send", chat: placeKey(sp.id), text, human: true, cid: `sched-${Date.now().toString(36)}` }, compat));
       } else return json({ ok: false, error: "A schedule can't do that." });
       void model.refresh();
@@ -847,10 +861,10 @@ async function doAction(body: any): Promise<Response> {
       const stoppedWords = stopped.length ? ` ${stopped.map((t) => `“${t}”`).join(", ")} ${stopped.length === 1 ? "was" : "were"} stopped.` : "";
       if (failed.length) return json({ ok: false, error: `Couldn't stop ${failed.map((t) => `“${t}”`).join(", ")}. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
       // an archived or removed space's schedules stop
-      const paused = await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
+      const paused = await spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
       if (paused !== 0) return json({ ok: false, error: `Couldn't stop its schedules. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
     } else if (sp && body.type === "space-archive") {
-      await spawn(["herdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
+      await spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
     }
   }
   if (body?.type === "space-archive" && typeof body.place === "string") {
@@ -862,7 +876,7 @@ async function doAction(body: any): Promise<Response> {
     return json({ ok: true });
   }
   if (body?.type === "secret" && typeof body.name === "string" && typeof body.level === "string") {
-    // a value goes straight to the vault (herdr-secret set, from stdin); the agent hears its name only
+    // a value goes straight to the vault (shepherdr-secret set, from stdin); the agent hears its name only
     try {
       // fork: SHEP-76: a value is a string, or null: a card's Decline (with its card), or Settings' Remove (without);
       // a card that isn't one never falls through to Remove
@@ -889,16 +903,24 @@ async function doAction(body: any): Promise<Response> {
   }
   if (body?.type === "setting" && typeof body.key === "string") {
     try {
-      // a space's own: its name, machine and repo folder go with it (herdr-task finds a space's settings by folder)
+      // a space's own: its name, machine and repo folder go with it (shepherdr-task finds a space's settings by folder)
       const level = typeof body.place === "string" ? body.place : "all";
       const sp = level !== "all" && !level.startsWith("m:") ? model.spaceById(level) : null;
       const folder = sp ? (await exec(hub, ["git", "-C", sp.folder || "~", "rev-parse", "--show-toplevel"], sp.machine ?? null).catch(() => null))?.stdout.trim() || sp.folder : null;
       let value = typeof body.value === "string" ? body.value : null;
-      // Home Assistant's Make home space (and turning it on): herdr-task's home round makes one
+      // Home Assistant's Make home space (and turning it on): shepherdr-task's home round makes one
       const home = /^machine\.(makehome|home)@([\w.-]+)$/.exec(body.key);
       if (home && (home[1] === "makehome" || value === "on")) await store.set("home.makereq", { machine: home[2] === "local" ? null : home[2], at: Date.now() });
       if (home?.[1] === "makehome") return json({ ok: true });
-      // Extra flags (#1222): herdr-task checks them and says how it keeps them (a list); "none": none, empty: the level above's
+      // SHEP-565: Settings › Machines' Stop on what a task kept running for you: shepherdr-task stops it there
+      const stopKept = /^machine\.stopkept\.(k[0-9a-f]+)@([\w.-]+)$/.exec(body.key);
+      if (stopKept) {
+        const m = stopKept[2] === "local" ? null : stopKept[2];
+        const r = await exec(hub, ["sh", "-c", 'PATH="$HOME/.local/bin:$PATH" exec shepherdr-task keep --stop "$1" --json', "sh", stopKept[1]], m, 60).catch(() => null);
+        void machines.checkNow();
+        return json(r?.code === 0 ? { ok: true } : { ok: false, error: "Couldn't stop it there now. Try again." });
+      }
+      // Extra flags (#1222): shepherdr-task checks them and says how it keeps them (a list); "none": none, empty: the level above's
       const fl = /^tasks\.(claude|codex)_flags$/.exec(body.key);
       if (fl && value !== null) value = /^\s*none\s*$/i.test(value) ? "[]" : value.trim() ? JSON.stringify(await checkFlags(fl[1], value)) : null;
       // Base branch: checked before it's saved, here or on origin as git last fetched it
@@ -1088,7 +1110,7 @@ const server = Bun.serve<{ who: string }>({
     const art = path.startsWith("/api/artifacts/") ? await artifactRoute(req, url) : null;
     if (art) return art;
     // MCP Apps views (service/mcp-apps.ts): a call's data, its view's HTML and sandbox, and the view's own calls
-    const app = path.startsWith("/api/mcp-apps/") ? (pluginOn("mcp-apps") ? await mcpAppsRoute(req, path, DATA, mcpRemote) : new Response("MCP Apps is off", { status: 404 })) : null;
+    const app = path.startsWith("/api/mcp-apps/") ? (pluginOn("mcp-apps") ? await mcpAppsRoute(req, path, DATA, mcpRemote, localPages) : new Response("MCP Apps is off", { status: 404 })) : null;
     if (app) return app;
     if (path === "/api/screen/shot") {
       // the picture now of an agent's browser tab or desktop: a card's and a thread's small live picture
@@ -1123,7 +1145,7 @@ const server = Bun.serve<{ who: string }>({
     }
     if (path === "/api/reach") {
       // the "#" list above the box (core/mentions.js): the spaces the machine running this chat's agent can reach, from
-      // its herdr-task reach map (what tell-assistant follows); a chat with no agent yet: its space's machine
+      // its shepherdr-task reach map (what tell-assistant follows); a chat with no agent yet: its space's machine
       const key = url.searchParams.get("chat") ?? "", a = compat.addrOf(key);
       const sp = !a ? compat.allSpaces().find((s) => placeKey(s.id) === key) : null;
       const machine = a ? (a.includes("/") ? a.split("/")[0] : null) : sp?.machine ?? null;

@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 J = lambda *p: os.path.join(ROOT, *p)
 sys.dont_write_bytecode = True
 sys.path.insert(0, J("mods", "tasks", "bin"))
-from herdr_task import base, machines  # noqa: E402
+from shepherdr_task import base, machines  # noqa: E402
 
 # Built here, never written out whole: a real store path in the source makes Nix refuse the fetched tree
 # (renix's fetchFromGitHub), and this all-zero hash matches no real path (test_repo's test_no_nix_store_paths).
@@ -52,34 +52,34 @@ class PortableScript(unittest.TestCase):
             self.assertIs(base.portable_script(data), data)
 
     def test_standalone_copies_equal_the_one_source(self):
-        src = function_source(J("mods", "tasks", "bin", "herdr_task", "base.py"), "portable_script")
+        src = function_source(J("mods", "tasks", "bin", "shepherdr_task", "base.py"), "portable_script")
         self.assertTrue(src)
-        for path in (J("bin", "herdr-secret"), J("mods", "artifacts", "bin", "herdr-artifact")):
+        for path in (J("bin", "shepherdr-secret"), J("mods", "artifacts", "bin", "shepherdr-artifact")):
             self.assertEqual(function_source(path, "portable_script"), src, f"{path}: edit base.portable_script, then copy it here")
 
     def test_herdr_secret_and_herdr_artifact_send_portable_bytes(self):
-        for path, needle in ((J("bin", "herdr-secret"), "body = portable_script(f.read())"),
-                             (J("mods", "artifacts", "bin", "herdr-artifact"), "body = portable_script(f.read())")):
+        for path, needle in ((J("bin", "shepherdr-secret"), "body = portable_script(f.read())"),
+                             (J("mods", "artifacts", "bin", "shepherdr-artifact"), "body = portable_script(f.read())")):
             with open(path) as f:
                 self.assertIn(needle, f.read(), path)
 
 
 class Sync(unittest.TestCase):
-    """The machine sync (herdr-task machines sync): what it sends, and what the other side accepts."""
+    """The machine sync (shepherdr-task machines sync): what it sends, and what the other side accepts."""
 
     def test_manifest_sends_portable_first_lines(self):
         with tempfile.TemporaryDirectory() as home:
             bins = os.path.join(home, ".local", "bin")
             os.makedirs(bins)
-            for name, head in (("herdr-secret", NIX_PY), ("herdr-browser", NIX_SH)):
+            for name, head in (("shepherdr-secret", NIX_PY), ("shepherdr-browser", NIX_SH)):
                 with open(os.path.join(bins, name), "wb") as f:
                     f.write(head + b"body\n")
             with mock.patch.object(machines, "HOME", home), mock.patch.object(machines, "secrets_main_here", return_value=False):
                 files = {f["path"]: f for f in machines.manifest()["files"]}
-        self.assertEqual(files[".local/bin/herdr-secret"]["data"], b"#!/usr/bin/env python3\nbody\n")
-        self.assertEqual(files[".local/bin/herdr-browser"]["data"], b"#!/bin/sh\nbody\n")
-        self.assertEqual(files[".local/bin/herdr-secret"]["sha"], hashlib.sha256(b"#!/usr/bin/env python3\nbody\n").hexdigest())
-        self.assertTrue(files[".local/bin/herdr-task"]["data"].startswith(b"#!/usr/bin/env python3\n"))
+        self.assertEqual(files[".local/bin/shepherdr-secret"]["data"], b"#!/usr/bin/env python3\nbody\n")
+        self.assertEqual(files[".local/bin/shepherdr-browser"]["data"], b"#!/bin/sh\nbody\n")
+        self.assertEqual(files[".local/bin/shepherdr-secret"]["sha"], hashlib.sha256(b"#!/usr/bin/env python3\nbody\n").hexdigest())
+        self.assertTrue(files[".local/bin/shepherdr-task"]["data"].startswith(b"#!/usr/bin/env python3\n"))
 
     def install_there(self, data):
         """The sync's INSTALL script, run as the other machine would (here, in a throwaway home)."""
@@ -102,29 +102,29 @@ class Sync(unittest.TestCase):
         self.assertEqual(self.install_there(b"#!/bin/sh\necho hi\n"), ("installed", True))
 
 
-# What renix's Nix build does to bin/herdr-browser (pkgs/shepherdr.nix, substituteInPlace --replace-fail): its own
+# What renix's Nix build does to bin/shepherdr-browser (pkgs/shepherdr.nix, substituteInPlace --replace-fail): its own
 # agent-browser's path in place of the PATH's on the fork's `packaged` line.
-RENIX_FROM = "bin=${HERDR_BROWSER_BIN:-$(command -v agent-browser)}"
+RENIX_FROM = "bin=${SHEPHERDR_BROWSER_BIN:-$(command -v agent-browser)}"
 
 
 class Browser(unittest.TestCase):
     def fake(self, path, says):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
-            # 3.2's herdr-browser starts a space's browser and joins it first (fake_ab answers that)
+            # 3.2's shepherdr-browser starts a space's browser and joins it first (fake_ab answers that)
             f.write(fake_ab.script(f'echo "{says}: $all"'))
         os.chmod(path, 0o755)
 
     def run_browser(self, tmp, packaged=None):
-        """herdr-browser as installed: as it is, or as renix's build patches it to name `packaged`."""
-        script = J("bin", "herdr-browser")
+        """shepherdr-browser as installed: as it is, or as renix's build patches it to name `packaged`."""
+        script = J("bin", "shepherdr-browser")
         if packaged:
             with open(script) as f:
                 src = f.read()
             self.assertEqual(src.count(RENIX_FROM), 1, "renix's substitution no longer finds its line")
-            script = os.path.join(tmp, "herdr-browser")
+            script = os.path.join(tmp, "shepherdr-browser")
             with open(script, "w") as f:
-                f.write(src.replace(RENIX_FROM, "bin=${HERDR_BROWSER_BIN:-%s}" % packaged))
+                f.write(src.replace(RENIX_FROM, "bin=${SHEPHERDR_BROWSER_BIN:-%s}" % packaged))
         self.fake(os.path.join(tmp, "path", "agent-browser"), "path")
         env = {"HOME": tmp, "PATH": f"{tmp}/path:{os.environ.get('PATH', '/usr/bin:/bin')}", **fake_ab.ENV}
         r = subprocess.run(["sh", script, "--task", "t#1", "--own", "get", "url"], capture_output=True, text=True, env=env)
@@ -135,17 +135,17 @@ class Browser(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             pkg = os.path.join(tmp, "pkg", "agent-browser")
             self.fake(pkg, "packaged")
-            self.assertIn("packaged: --session herdr-t-1", self.run_browser(tmp, pkg))
+            self.assertIn("packaged: --session shepherdr-t-1", self.run_browser(tmp, pkg))
 
     def test_a_missing_packaged_agent_browser_falls_back_to_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.run_browser(tmp, "/nix/store/gone-shepherdr/libexec/agent-browser/bin/agent-browser")
-        self.assertIn("path: --session herdr-t-1", out)
+        self.assertIn("path: --session shepherdr-t-1", out)
 
     def test_unpackaged_shepherdrs_own_comes_before_the_path_as_upstream(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.fake(os.path.join(tmp, ".local", "share", "shepherdr", "agent-browser", "0.41.1", "agent-browser"), "own")
-            self.assertIn("own: --session herdr-t-1", self.run_browser(tmp))
+            self.assertIn("own: --session shepherdr-t-1", self.run_browser(tmp))
 
 
 if __name__ == "__main__":

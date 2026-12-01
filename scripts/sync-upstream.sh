@@ -16,7 +16,7 @@ script=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/$(basename -- "$0")
 
 # The fork's checks in the current folder (the sync worktree), which the script runs at the lowest priority after the
 # merge: what CI's Check workflow builds on (dependencies, generated plugin list, types, the shared copies), the Python
-# tests (the repo's rules, the installer, herdr-task, the layer's own), the layer's Bun tests (the test files FORK.md's
+# tests (the repo's rules, the installer, shepherdr-task, the layer's own), the layer's Bun tests (the test files FORK.md's
 # table names) and the layer itself (scripts/fork_layer.py: every file it names is there, every hook keeps its `fork:`
 # comment). Not the whole Bun suite and the build: GitHub's Check workflow runs those, on the sync pull request.
 # SHEPHERDR_SYNC_CHECK, a shell command, replaces all of it (test/test_sync_upstream.py).
@@ -133,7 +133,7 @@ case "$branch" in sync/upstream-*) ;; *) die "$dir is on $branch, not a sync/ups
 git merge-base --is-ancestor "$ref" HEAD || die "$branch does not have upstream's $ref merged"
 
 # The fork's checks, at the lowest priority: what CI's Check workflow builds on (dependencies, generated plugin list,
-# types, the shared copies), the Python tests (the repo's rules, the installer, herdr-task, the layer's own), the
+# types, the shared copies), the Python tests (the repo's rules, the installer, shepherdr-task, the layer's own), the
 # layer's Bun tests (the test files FORK.md's table names) and the layer itself (scripts/fork_layer.py: every file it
 # names is there, every hook keeps its `fork:` comment). Not the whole Bun suite and the build: GitHub's Check workflow
 # runs those, on the sync pull request. SHEPHERDR_SYNC_CHECK, a shell command, replaces all of it

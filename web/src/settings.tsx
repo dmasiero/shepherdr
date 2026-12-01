@@ -224,7 +224,24 @@ function Agents({ snap, place, only }: { snap: Snapshot; place: string; only?: R
     )
   }
   const rows: [Role, string][] = [['Chats', 'Chats run on'], ['Tasks', 'Tasks run on'], ['Reviews', 'Reviews run on']]
-  return <>{rows.filter(([r]) => !only || only.includes(r)).map(([r, t]) => row(r, t))}</>
+  return (
+    <>
+      {rows.filter(([r]) => !only || only.includes(r)).map(([r, t]) => row(r, t))}
+      {place === 'all' && !only && <CodexPerm value={c.codexPerm ?? 'auto'} />}
+    </>
+  )
+}
+
+/** SHEP-565: what Codex starts in when no mode is picked for that task, Assistant or chat (Everywhere's only) */
+const CODEX_PERMS: [string, string][] = [['auto', 'Auto'], ['read-only', 'Read only'], ['approve', 'Approve'], ['full', 'Full access']]
+function CodexPerm({ value }: { value: string }) {
+  const words = CODEX_PERMS.map(([, w]) => w)
+  return (
+    <SRow label={<>Codex permission<small>When no mode is picked for it. Full access runs without asking or a sandbox.</small></>} wrap>
+      <Seg label="Codex permission" values={words} value={CODEX_PERMS.find(([id]) => id === value)?.[1] ?? 'Auto'}
+        onChange={(w) => void set('all', 'codexPerm', CODEX_PERMS.find(([, x]) => x === w)?.[0] ?? null)} />
+    </SRow>
+  )
 }
 
 const MERGE: [LevelConfig['merge'], string][] = [['done', 'When I mark it as done'], ['checks', 'When all checks pass'], ['now', 'Right away']]
@@ -248,6 +265,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
   return (
     <>
       <SRow label={<>Review by a second agent<Own place={place} own={own('review')} k="review" /></>}><Tgl label="Review by a second agent" on={lv.review} onChange={(v) => void set(place, 'review', v)} /></SRow>
+      {lv.review && <SRow label={<>Review by both Claude Code and Codex<Own place={place} own={own('reviewBoth')} k="reviewBoth" /></>}><Tgl label="Review by both Claude Code and Codex" on={lv.reviewBoth} onChange={(v) => void set(place, 'reviewBoth', v)} /></SRow>}
       <SRow label={<>Merge<Own place={place} own={own('merge')} k="merge" /></>} wrap>
         <Seg label="Merge" values={MERGE.map((m) => m[1])} value={MERGE.find((m) => m[0] === lv.merge)?.[1] ?? MERGE[0]![1]} onChange={(v) => void set(place, 'merge', MERGE.find((m) => m[1] === v)![0])} />
       </SRow>
@@ -365,7 +383,7 @@ const agentsOn = (snap: Snapshot, m: Mach) =>
   snap.tasks.filter((t) => (t.on || snap.host) === m.machine && (t.status === 'work' || t.status === 'need')).length +
   snap.places.filter((p) => p.machine === m.machine && (p.status === 'work' || p.status === 'need')).length
 
-/* ---------- #1547: a machine's start limits (herdr-task holds new tasks while it is busier) ---------- */
+/* ---------- #1547: a machine's start limits (shepherdr-task holds new tasks while it is busier) ---------- */
 
 const LIMITS: [string, string][] = [['start_load', 'Processor'], ['start_memory', 'Memory'], ['start_disk', 'Disk']]
 /** its three limit rows as the service keeps them (machine.<field>@<machine>, "local" for the one serving the app) */
@@ -377,6 +395,17 @@ function limitsOf(snap: Snapshot, m: Mach) {
     return row ? [{ name, row, off: /^off$/i.test(row.value), own: !!row.inherits }] : []
   })
 }
+/** SHEP-565: what uses its memory by task, what a task kept running for you (each with Stop), what was stopped lately */
+function leftoversOf(snap: Snapshot, m: Mach) {
+  const at = m.machine === snap.host ? 'local' : m.machine
+  const rows = snap.settings?.find((x) => x.name === 'Machines')?.rows ?? []
+  return {
+    memory: rows.find((r) => r.key === `machine.memtasks@${at}`),
+    kept: rows.filter((r) => r.key.startsWith('machine.stopkept.') && r.key.endsWith(`@${at}`)),
+    stopped: rows.find((r) => r.key === `machine.stopped@${at}`),
+  }
+}
+const lines = (hint?: string) => (hint ?? '').split('\n').filter(Boolean)
 const setLimit = (key: string, value: string | null) => tryAct({ type: 'setting', key, value, place: 'all' })
 /** the next word up or down its stepper's list (a value off the list starts from the nearest) */
 function stepTo(steps: string[], value: string, by: number) {
@@ -441,6 +470,7 @@ function Machines({ snap }: { snap: Snapshot }) {
         const lims = limitsOf(snap, m)
         const desk = !off && snap.config?.desktops?.includes(m.machine)
         const noUsage = noUsageOf(m.limits)
+        const lo = leftoversOf(snap, m)
         return (
           <div className="mcard" key={m.id}>
             <div>
@@ -461,6 +491,24 @@ function Machines({ snap }: { snap: Snapshot }) {
               </div>
             )}
             {!off && noUsage.map(([name, why]) => <div className="hint" key={name}>{name}. {why}</div>)}
+            {!off && lo.memory && (
+              <div className="mtasks">
+                <span className="hint">{lo.memory.label}</span>
+                {lines(lo.memory.hint).map((l) => <div key={l}>{l}</div>)}
+              </div>
+            )}
+            {lo.kept.map((r) => (
+              <div className="mkept" key={r.key}>
+                <div><div>{r.label}</div><div className="hint">{r.hint}</div></div>
+                <Btn small onClick={() => void tryAct({ type: 'setting', key: r.key, value: null, place: 'all' })}>{r.button ?? 'Stop'}</Btn>
+              </div>
+            ))}
+            {!off && lo.stopped && (
+              <div className="mtasks">
+                <span className="hint">{lo.stopped.label}</span>
+                {lines(lo.stopped.hint).map((l) => <div className="hint" key={l}>{l}</div>)}
+              </div>
+            )}
             {(desk || lims.length > 0) && (
               <div className="acts" style={{ justifyContent: 'flex-start' }}>
                 {lims.length > 0 && <Btn small onClick={() => limitsDialog(m.id)}>Start limits</Btn>}
