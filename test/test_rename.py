@@ -5,6 +5,7 @@ herdr.dev) are never touched."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -176,7 +177,12 @@ class Move(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(self.bin, "herdr-task.bak")))
         self.assertTrue(os.path.isfile(os.path.join(self.bin, "herdr-core")))   # Herdr's, untouched
         # the stand-in runs the new tool with the old agent's variable passed on
-        out = subprocess.run([os.path.join(self.bin, "herdr-task"), "status", "X-1"], env={"PATH": "/usr/bin:/bin", "HOME": self.home,
+        # fork: on NixOS (nextgate's envfs /usr/bin) a PATH of /usr/bin:/bin finds no sed or dirname: link them in
+        tools = tempfile.mkdtemp(dir=self.home)
+        for tool in ("sed", "dirname", "env"):
+            if shutil.which(tool):
+                os.symlink(shutil.which(tool), os.path.join(tools, tool))
+        out = subprocess.run([os.path.join(self.bin, "herdr-task"), "status", "X-1"], env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": self.home,
                              "HERDR_BROWSER_TASK": "dev-x#1"}, stdout=subprocess.PIPE, universal_newlines=True).stdout
         self.assertEqual(out.strip(), "shepherdr-task status X-1 task=dev-x#1")
         # the synced tools' folder moved; while the old agent runs, the old path links there
