@@ -31,7 +31,7 @@ export async function worktree(hub: Hub, w: Where, what: string, path?: string):
   if (what === "pr") {
     // as the window's Pull request (mods/task-pr ask()): { pr }, or { why } there's none, or { error }
     if (!w.pr?.number && !w.branch) return { why: VIEW_WORDS.noBranch };
-    // fork: a pull request herdr-task opened on Gitea is read through tea (core/worktree.js giteaPr)
+    // fork: a pull request shepherdr-task opened on Gitea is read through tea (core/worktree.js giteaPr)
     if (isGitea(w.pr)) {
       const res = await giteaPr((args: string[]) => sh(["tea", ...args], "/"), w.pr);
       if (!res.pr) return res;

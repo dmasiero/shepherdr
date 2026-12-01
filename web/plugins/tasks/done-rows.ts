@@ -1,6 +1,6 @@
 // fork: Ready card after chat replies. A task's menu had one Mark as done, which closes it without merging ("Done · not
 // merged"): a task with its pull request open became Done with that pull request left open, with no word. Such a task's
-// menu now has Mark as done and merge first (herdr-task accept: merged when its checks pass and it can merge, else
+// menu now has Mark as done and merge first (shepherdr-task accept: merged when its checks pass and it can merge, else
 // refused in plain words), and Done, not merged after it, the explicit choice. Others keep the one Mark as done.
 import type { Task } from '@shared/types.ts'
 

@@ -30,6 +30,8 @@ export interface Host {
   resize(height: number | undefined, width: number | undefined): void
   context(): Record<string, unknown>
   log?(params: unknown): void
+  /** the view is up (ui/notifications/initialized) */
+  ready?(): void
   /** the view asks to be closed */
   close?(): void
 }
@@ -57,7 +59,7 @@ export class Bridge {
   /** a message from the sandbox (the caller checked it came from the proxy's window) */
   async receive(m: Rpc) {
     if (!m || m.jsonrpc !== '2.0') return
-    if (m.method === 'ui/notifications/sandbox-proxy-ready') return this.sendResource()
+    if (m.method === 'ui/notifications/sandbox-proxy-ready') return this.fresh()
     if (m.method && m.id !== undefined && m.id !== null) {
       try {
         const result = await this.request(m.method, m.params ?? {})
@@ -73,6 +75,20 @@ export class Bridge {
       this.waiting.delete(m.id)
       w?.(m)
     }
+  }
+
+  /** the sandbox is (again) ready: a frame that loaded afresh holds a new view that has had nothing yet. The browser
+   *  can load a frame again on its own (Safari on an iPad does, to free memory): without this, that view waited for
+   *  an input and result the bridge thought it had already sent, and stayed on its own "Loading…" for good. */
+  fresh() {
+    this.ready = false
+    this.initialized = false
+    this.inputSent = false
+    this.resultSent = false
+    this.appModes = null
+    for (const w of this.waiting.values()) w({ jsonrpc: '2.0', result: {} })
+    this.waiting.clear()
+    this.sendResource()
   }
 
   sendResource() {
@@ -93,6 +109,9 @@ export class Bridge {
   private async request(method: string, p: any): Promise<unknown> {
     switch (method) {
       case 'ui/initialize': {
+        // a view says initialize once in its life: a second one is a new view in the same proxy (Safari on an iPad
+        // reloads the view's own frame, not the proxy's), which has had nothing yet: it gets its input and result again
+        if (this.initialized) this.ready = this.inputSent = this.resultSent = false
         const modes = p?.appCapabilities?.availableDisplayModes
         this.appModes = Array.isArray(modes) ? modes : null
         this.initialized = true
@@ -142,6 +161,7 @@ export class Bridge {
     switch (method) {
       case 'ui/notifications/initialized':
         this.ready = true
+        this.host.ready?.()
         this.sendToolData()
         return
       case 'ui/notifications/size-changed':

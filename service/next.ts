@@ -2,12 +2,14 @@
 // (web/shared/view.ts works its status out from them by plain rules: no model in that path), the settings window's
 // values for everything and each space, the picker's lists read from each agent's own catalog, the plans' use and
 // the warnings line. And the app's own actions on them. The service only says what is so; behaviour stays words the
-// agents read (herdr-task turns Settings into lines of a brief).
+// agents read (shepherdr-task turns Settings into lines of a brief).
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
 import { HOME } from "./paths.ts";
+import { oldNamesLeft } from "./old-names.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
 import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
+import * as SC from "../core/settings.js";
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on) */
@@ -61,6 +63,8 @@ function setShortcut(next: any, key: string, value: unknown) {
 const ROLE = { Chats: "coordinator", Tasks: "worker", Reviews: "reviewer" } as const;
 const MERGE: Record<string, LevelConfig["merge"]> = { ask: "done", checks: "checks", auto: "now" };
 const MERGE_BACK: Record<LevelConfig["merge"], string> = { done: "ask", checks: "checks", now: "auto" };
+// Both reviewers: the two CLIs Shepherdr runs, each reviewing every task in parallel
+const BOTH = ["claude", "codex"];
 const pickOf = (v: any): AgentPick | null => (v && typeof v === "object" && typeof v.agent === "string" ? { agent: v.agent, model: v.model ?? null, effort: v.effort ?? null, fast: v.fast === "ultrafast" ? "ultrafast" : !!v.fast, perm: v.perm ?? null } : null);
 
 /** What an unset role runs: the first installed agent's own defaults; reviews, the other agent where there is one. */
@@ -78,6 +82,9 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
   if (has("review_rounds")) own.push("review");
   if (has("merge")) own.push("merge");
   if (has("proof")) own.push("proof");
+  // several reviewers (reviewer.agents, a list of CLIs: shepherdr-task's settings.reviewer_picks); [] is "one", set here
+  const several = Array.isArray(layer?.reviewer?.agents) ? layer.reviewer.agents : null;
+  if (several) own.push("reviewBoth");
   return {
     own,
     lv: {
@@ -85,6 +92,7 @@ function levelOf(layer: any, base: LevelConfig): { lv: LevelConfig; own: string[
       review: has("review_rounds") ? Number(t.review_rounds) > 0 : base.review,
       merge: has("merge") ? MERGE[t.merge] ?? base.merge : base.merge,
       proof: has("proof") ? !!t.proof : base.proof,
+      reviewBoth: several ? BOTH.every((a) => several.includes(a)) : base.reviewBoth,
     },
   };
 }
@@ -111,7 +119,7 @@ export const spaceRepo = (sp: { folder?: string; machine?: string | null; git?: 
 
 /** The repos and folders tasks work in or a space sits on, per machine (spaces: Shepherdr's, their machine null here; tasks:
  *  the snapshot's, `on` their machine by name; host: this machine's name). A space in a repo's subfolder or worktree is
- *  on the repo's main checkout, as herdr-task keys a folder's tasks. Most tasks first. */
+ *  on the repo's main checkout, as shepherdr-task keys a folder's tasks. Most tasks first. */
 export function reposOf(spaces: { id: string; folder?: string; machine?: string | null; git?: { repo?: string } | null; archived?: boolean }[],
   tasks: { on?: string; taskFolder?: string }[], host: string | null): RepoInfo[] {
   const out = new Map<string, RepoInfo>();
@@ -128,7 +136,7 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
 
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {
   const f = file();
-  const start: LevelConfig = { agents: input.defaults, review: false, merge: "done", proof: true };
+  const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "done", proof: true };
   const all = levelOf(f.everywhere, start).lv;
   const spaces: Config["spaces"] = {};
   // a space keeps only what is about itself (its Assistant: Chats); its tasks' settings are its repo's
@@ -151,6 +159,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     plugins: PLUGINS.map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}) })),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
+    codexPerm: (SC as any).codexPermOf(f),
     ...(input.addMachine ? { addMachine: input.addMachine } : {}),
     ...(input.desktops?.length ? { desktops: input.desktops } : {}),
   };
@@ -177,6 +186,17 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     setShortcut(next, key, value);
     return writeSettings(next);
   }
+  if (key === "codexPerm") {
+    // SHEP-565: Settings › Agents › Codex permission, for every machine; Auto (Shepherdr's default) unsets it
+    if (place !== "all") throw new Error("The Codex permission is set for every space at once.");
+    const id = value === null ? "auto" : String(value);
+    if (!(SC as any).CODEX_PERMS.some(([x]: string[]) => x === id)) throw new Error("Not one of its choices.");
+    const e = (next.everywhere ??= {});
+    const a = { ...(e.agents ?? {}) };
+    if (id === "auto") delete a.codex_perm; else a.codex_perm = id;
+    if (Object.keys(a).length) e.agents = a; else delete e.agents;
+    return writeSettings(next);
+  }
   if (key === "analytics.on" || key === "analytics.noted") {
     // Settings › Personal analytics (SHEP-453): its switch, and its first-time note seen; for every machine
     const e = (next.everywhere ??= {});
@@ -186,7 +206,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "merge", "proof"].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof"].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -209,7 +229,14 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const p = value === null ? null : pickOf(value);
     if (value !== null && (!p || !/^[\w.-]{1,40}$/.test(p.agent) || [p.model, p.effort, p.perm].some((x) => x != null && !/^[\w.\[\]:/ -]{1,80}$/.test(String(x))))) throw new Error("Not an agent.");
     const role = ROLE[m[1] as keyof typeof ROLE];
-    if (p) layer[role] = p; else delete layer[role];
+    // the reviewers' list (reviewBoth) stays when the pick changes
+    const several = role === "reviewer" && Array.isArray(layer.reviewer?.agents) ? { agents: layer.reviewer.agents } : null;
+    if (p) layer[role] = { ...p, ...several }; else if (several) layer[role] = several; else delete layer[role];
+  } else if (key === "reviewBoth") {
+    // on: Claude Code and Codex both review (reviewer.agents); off: one ([] says so over a level below); null: inherit
+    const rv = { ...(layer.reviewer ?? {}) };
+    if (value === null) delete rv.agents; else rv.agents = value ? [...BOTH] : [];
+    if (Object.keys(rv).length) layer.reviewer = rv; else delete layer.reviewer;
   } else if (key === "review") {
     // on: a second agent reviews (the rounds set before, else one); off: none
     const was = Number(layer.tasks?.review_rounds ?? next.everywhere?.tasks?.review_rounds) || 0;
@@ -273,8 +300,10 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<
     const w = [...p.windows].sort((a, b) => b.used - a.used)[0];
     if (w && w.used > 75) out.push({ id: `u:${p.name}:${w.name}`, kind: "usage", text: `You've used ${w.used}% of ${/week/i.test(w.name) ? "this week's" : "your"} ${p.name.split(" ")[0]} plan` });
   }
+  const old = oldNamesLeft();
+  if (old.length) out.push({ id: "rename", kind: "machine", text: `Old herdr- names are left on this computer (${old.length}): run shepherdr-task rename` });
   for (const m of snap.machines) {
-    if (m.status === "off" && !m.connecting) { out.push({ id: `m:${m.machine}:down`, kind: "machine", text: `Can't reach ${m.name}${m.unreachableSince ? ` · last seen ${m.unreachableSince}` : ""}${m.linkWhy ? " · its link is broken: run herdr-task carry-over to link it again" : ""}` }); continue; }
+    if (m.status === "off" && !m.connecting) { out.push({ id: `m:${m.machine}:down`, kind: "machine", text: `Can't reach ${m.name}${m.unreachableSince ? ` · last seen ${m.unreachableSince}` : ""}${m.linkWhy ? " · its link is broken: run shepherdr-task carry-over to link it again" : ""}` }); continue; }
     const hot = m.health?.meters.find((x) => /disk|memory/i.test(x.name) && x.pct > 90);
     if (hot) out.push({ id: `m:${m.machine}:${hot.name.toLowerCase()}`, kind: "machine", text: `${m.name}: ${/disk/i.test(hot.name) ? "disk" : "memory"} nearly full` });
   }
@@ -302,7 +331,7 @@ export interface Facts {
   screens?: Snapshot["screens"];
   /** the screen keys ("task:<id>") waiting for a Mac's one desktop */
   waiting?: string[];
-  /** every schedule as herdr-task keeps it (its list's folder and machine with it) */
+  /** every schedule as shepherdr-task keeps it (its list's folder and machine with it) */
   schedules?: any[];
 }
 
@@ -443,10 +472,10 @@ export function scheduleOf(id: string): { machine: string | null; folder: string
   return folder?.startsWith("/") && own && /^[\w.-]{1,60}$/.test(own) && (!machine || /^[\w.-]{1,80}$/.test(machine)) ? { machine: machine || null, folder, id: own } : null;
 }
 
-// fork: SHEP-120: what a schedule's own Resume runs (herdr-task auto resume, which clears its space's stop too), or why
+// fork: SHEP-120: what a schedule's own Resume runs (shepherdr-task auto resume, which clears its space's stop too), or why
 // not: refused only while the space it's under is really archived. A schedule whose space is gone (removed, its folder
 // made a space again under a new id) moves to the space it shows under (schedulesOf: its folder's), so archiving that
-// one stops it later. a: the schedule as herdr-task lists it, with its folder and machine; archived: spaces-chat's.
+// one stops it later. a: the schedule as shepherdr-task lists it, with its folder and machine; archived: spaces-chat's.
 export function resumeOf(a: any, spaces: any[], archived: string[]): { args: string[] } | { error: string } {
   const machine = a?.machine ?? null, own = String(a?.id ?? "");
   const named = a?.space ? spaces.find((s) => (s.machine ?? null) === machine && String(s.id).split("/").pop() === String(a.space).split("/").pop()) : null;

@@ -6,7 +6,7 @@
 // in ~/.claude.json (or $CLAUDE_CONFIG_DIR/.claude.json), the folder only, never one above it, and never the home
 // folder or / (a trusted folder may cover the ones under it). A config that isn't there (Claude Code never ran on
 // that machine) is left alone.
-// Run on the space's machine as `python3 -c TRUST <folder>` (herdr-task needs python3 on every machine Shepherdr
+// Run on the space's machine as `python3 -c TRUST <folder>` (shepherdr-task needs python3 on every machine Shepherdr
 // runs on): the service (service/spaces.ts, service/actions.ts) and the window (lib/coordinator.js) alike. Claude
 // Code writes the file often, so it is replaced only if it still reads as it did, and tried again otherwise.
 // It prints what it did: "set", "trusted" (already), "skipped" (home or /), "none" (no config), "busy" (kept changing; nothing written).
@@ -31,7 +31,7 @@ for i in range(5):
     if not isinstance(e, dict): print("none"); sys.exit(0)
     if e.get("hasTrustDialogAccepted") is True: print("trusted"); sys.exit(0)
     e["hasTrustDialogAccepted"] = True
-    t = "%s.herdr-trust-%d" % (f, os.getpid())
+    t = "%s.shepherdr-trust-%d" % (f, os.getpid())
     with open(t, "w") as h: json.dump(c, h, indent=2, ensure_ascii=False)
     os.chmod(t, os.stat(f).st_mode & 0o777)
     with open(f, "rb") as h: now = h.read()

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The PermissionRequest hook of Claude Code (~/.claude/settings.json) and Codex (~/.codex/hooks.json,
-# and a task worker's own `herdr-task _allow`, which hands it what it doesn't allow itself, also on a
-# machine that only runs tasks, where a sync keeps a copy in ~/.local/share/herdr/ask/): lets
+# and a task worker's own `shepherdr-task _allow`, which hands it what it doesn't allow itself, also on a
+# machine that only runs tasks, where a sync keeps a copy in ~/.local/share/shepherdr-tools/ask/): lets
 # the person answer a permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the
 # agent's chat card, wherever they read it: the window, the web app, a phone.
 #
@@ -40,15 +40,15 @@ watch=0
 command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && watch=1
 # Without hc and jq it can't see the terminal answered: only while a chat shows the agent.
 [ "$watch" = 1 ] || fresh || exit 0
-# A task worker runs its own hook too (herdr-task _allow: Codex's in its argv, Claude's in its
-# --settings, SHEP-139), which hands this what it doesn't allow itself ($HERDR_ASK_CHAINED): the
-# agent waits for both, so this copy steps aside. herdr-task labels such a worker herdr.asks=chained
+# A task worker runs its own hook too (shepherdr-task _allow: Codex's in its argv, Claude's in its
+# --settings, SHEP-139), which hands this what it doesn't allow itself ($SHEPHERDR_ASK_CHAINED): the
+# agent waits for both, so this copy steps aside. shepherdr-task labels such a worker shepherdr.asks=chained
 # (fork: SHEP-40): its argv is no sure sign, as a fish shell gets the agent's whole command as one string.
 # Workers started before the label: Codex's hook is inside a -c value (hooks.PermissionRequest=...),
 # never a word of its own (matching only a bare "_allow" put two cards up for each ask, #866), and
 # Claude's is the --settings after the flag, or inside a shell's one-string command (fish).
-if [ -z "${HERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
-  && hc get "$t" --json 2>/dev/null | jq -e '((.labels // {})["herdr.asks"] == "chained")
+if [ -z "${SHEPHERDR_ASK_CHAINED:-}" ] && [ "$watch" = 1 ] \
+  && hc get "$t" --json 2>/dev/null | jq -e '((.labels // {})["shepherdr.asks"] == "chained")
        or ((.argv // []) as $a | ($a | index("_allow")) != null
          or any($a[]; tostring | startswith("hooks.PermissionRequest=") and contains(" _allow --command "))
          or (($a | index("--settings")) as $i | $i != null and (($a[$i + 1] // "") | tostring | contains(" _allow --command ")))
@@ -86,7 +86,7 @@ cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
 # Codex's request (its turn_id): how long a card may go unread before Codex asks in its terminal.
 unseen=-1
 if grep -q '"turn_id"' "$req" 2>/dev/null; then
-  w="${HERDR_ASK_SEEN_WAIT:-20}"
+  w="${SHEPHERDR_ASK_SEEN_WAIT:-20}"
   case "$w" in ''|*[!0-9]*) w=20 ;; esac
   unseen=$((w * 10 / 3))
 fi
@@ -109,9 +109,9 @@ how() {
 armed=0
 
 # Until it's answered (fork: SHEP-40: the card closed after 30 minutes, leaving the person the terminal):
-# up to a week, the hook's timeout in settings.json and herdr-task's ASK_TIMEOUT, less a minute so
+# up to a week, the hook's timeout in settings.json and shepherdr-task's ASK_TIMEOUT, less a minute so
 # it says why itself. Every 0.3 s for two minutes, then every 2 s.
-until=$((start + ${HERDR_ASK_WAIT:-604740}))
+until=$((start + ${SHEPHERDR_ASK_WAIT:-604740}))
 i=0
 while [ "$(date +%s)" -lt "$until" ]; do
   if [ -f "$ans" ]; then

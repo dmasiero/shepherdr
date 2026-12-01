@@ -62,13 +62,13 @@ class RemoteRestart(unittest.TestCase):
         return r, d
 
     def test_runs_on_its_machine(self):
-        r, d = self.run_script("connected", {"HERDR_RESTART_CHAT": "pane1", "HERDR_RESTART_RESUME": "1"})
+        r, d = self.run_script("connected", {"SHEPHERDR_RESTART_CHAT": "pane1", "SHEPHERDR_RESTART_RESUME": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "vmb/t9")
         args = read(os.path.join(d, "exec-args")).split("\n")
         self.assertEqual(args[:3], ["exec", "--on", "vmb"])
-        self.assertIn("HERDR_RESTART_CHAT=pane1", args)
-        self.assertIn("HERDR_RESTART_RESUME=1", args)
+        self.assertIn("SHEPHERDR_RESTART_CHAT=pane1", args)
+        self.assertIn("SHEPHERDR_RESTART_RESUME=1", args)
         # the script itself goes over, with that machine's own address for the agent
         tail = args[args.index("--") + 1:]
         self.assertEqual(tail[:3], ["bash", "-s", "t2"])
@@ -79,9 +79,9 @@ class RemoteRestart(unittest.TestCase):
 
     def test_asks_goes_over_to_its_machine(self):
         # fork: question cards for Assistants on other machines: the hook's label is that machine's restart's to add
-        r, d = self.run_script("connected", {"HERDR_RESTART_ASKS": "1"})
+        r, d = self.run_script("connected", {"SHEPHERDR_RESTART_ASKS": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("HERDR_RESTART_ASKS=1", read(os.path.join(d, "exec-args")).split("\n"))
+        self.assertIn("SHEPHERDR_RESTART_ASKS=1", read(os.path.join(d, "exec-args")).split("\n"))
 
     def test_no_env_without_a_chat(self):
         r, d = self.run_script("connected")
@@ -99,7 +99,7 @@ class RemoteRestart(unittest.TestCase):
 LOCAL_HC = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_DIR/calls"
 case $1 in
-  get) echo '{"address":"t2","cwd":"/tmp","labels":{"herdr.chat":"vmb/p7","herdr.role":"coordinator"}}' ;;
+  get) echo '{"address":"t2","cwd":"/tmp","labels":{"shepherdr.chat":"vmb/p7","shepherdr.role":"coordinator"}}' ;;
   run) printf '%s\n' "$@" >"$FAKE_DIR/run-args"; echo '{"address":"t9"}' ;;
   ls) echo '{"terminals":[]}' ;;
 esac
@@ -107,7 +107,7 @@ esac
 
 
 class ChatLabel(unittest.TestCase):
-    """The new agent's herdr.chat holds its pane as its own machine names it, never a window's "<machine>/<pane>"
+    """The new agent's shepherdr.chat holds its pane as its own machine names it, never a window's "<machine>/<pane>"
     (GitHub #761: another machine's window then misses the pane and ends the agent)."""
 
     def restart(self, env):
@@ -122,7 +122,7 @@ class ChatLabel(unittest.TestCase):
             found = shutil.which(tool)
             if found:
                 os.symlink(found, os.path.join(d, "bin", tool))
-        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "HERDR_RESTART_RESUME": "1", **env}
+        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "SHEPHERDR_RESTART_RESUME": "1", **env}
         r = subprocess.run(["bash", SCRIPT, "t2", json.dumps(["claude", "--resume", "s1"])], env=e,
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -130,12 +130,12 @@ class ChatLabel(unittest.TestCase):
         return read(os.path.join(d, "run-args")).split("\n")
 
     def test_window_name_from_the_chat(self):
-        self.assertIn("herdr.chat=p7", self.restart({"HERDR_RESTART_CHAT": "vmb/p7"}))
+        self.assertIn("shepherdr.chat=p7", self.restart({"SHEPHERDR_RESTART_CHAT": "vmb/p7"}))
 
     def test_window_name_from_its_label(self):
         args = self.restart({})
-        self.assertIn("herdr.chat=p7", args)
-        self.assertNotIn("herdr.chat=vmb/p7", args)
+        self.assertIn("shepherdr.chat=p7", args)
+        self.assertNotIn("shepherdr.chat=vmb/p7", args)
 
 
 class NoTab(unittest.TestCase):
@@ -153,39 +153,39 @@ class NoTab(unittest.TestCase):
             f.write(LOCAL_HC.replace(LOCAL_HC.split("\n")[3], f"  get) echo '{rec}' ;;"))
         os.chmod(hc, 0o755)
         link_tools(d)  # fork: NixOS (TOOLS)
-        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "HERDR_RESTART_RESUME": "1", **(env or {})}
+        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "SHEPHERDR_RESTART_RESUME": "1", **(env or {})}
         r = subprocess.run(["bash", SCRIPT, "t2", json.dumps(list(argv))], env=e, capture_output=True, text=True, timeout=30)
         p = os.path.join(d, "run-args")
         return r, (read(p).split("\n") if os.path.exists(p) else None)
 
     def test_a_space_alone_restarts_in_the_background(self):
-        r, args = self.restart({"herdr.space": "sp1", "herdr.coordinator.space": "sp1", "herdr.role": "coordinator"})
+        r, args = self.restart({"shepherdr.space": "sp1", "shepherdr.coordinator.space": "sp1", "shepherdr.role": "coordinator"})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "t9")
         self.assertIn("--keep", args)
-        for label in ("herdr.space=sp1", "herdr.coordinator.space=sp1", "herdr.role=coordinator"):
+        for label in ("shepherdr.space=sp1", "shepherdr.coordinator.space=sp1", "shepherdr.role=coordinator"):
             self.assertIn(label, args)
-        self.assertFalse(any(a.startswith("herdr.tab=") for a in args), "no empty tab label")
+        self.assertFalse(any(a.startswith("shepherdr.tab=") for a in args), "no empty tab label")
 
     def test_its_own_hook_keeps_its_label(self):
         # fork: question cards for Assistants on other machines: argv carries the hook, and the new one says so, so a
-        # global copy of the hook there steps aside (ask-hook.sh); without HERDR_RESTART_ASKS, no label
-        labels = {"herdr.space": "sp1", "herdr.coordinator.space": "sp1", "herdr.role": "coordinator"}
-        r, args = self.restart(labels, {"HERDR_RESTART_ASKS": "1"})
+        # global copy of the hook there steps aside (ask-hook.sh); without SHEPHERDR_RESTART_ASKS, no label
+        labels = {"shepherdr.space": "sp1", "shepherdr.coordinator.space": "sp1", "shepherdr.role": "coordinator"}
+        r, args = self.restart(labels, {"SHEPHERDR_RESTART_ASKS": "1"})
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("herdr.asks=chained", args)
+        self.assertIn("shepherdr.asks=chained", args)
         r, args = self.restart(labels)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("herdr.asks=chained", args)
+        self.assertNotIn("shepherdr.asks=chained", args)
 
     def test_chat_picker_does_not_restart_a_busy_assistant(self):
-        r, args = self.restart({"herdr.space": "sp1"}, {"HERDR_RESTART_WHEN_IDLE": "1"}, state="working")
+        r, args = self.restart({"shepherdr.space": "sp1"}, {"SHEPHERDR_RESTART_WHEN_IDLE": "1"}, state="working")
         self.assertEqual(r.returncode, 1)
         self.assertIn("Wait for this turn to finish", r.stderr)
         self.assertIsNone(args)
 
     def test_nowhere_to_go_says_why(self):
-        r, args = self.restart({"herdr.role": "coordinator"})
+        r, args = self.restart({"shepherdr.role": "coordinator"})
         self.assertEqual(r.returncode, 1)
         self.assertIn("t2 has no space, tab or chat to restart into.", r.stderr)
         self.assertIsNone(args)
@@ -234,14 +234,14 @@ class Bash32(unittest.TestCase):
         return r, read(os.path.join(d, "run-args")).split("\n")
 
     def test_resume(self):
-        r, args = self.restart({"HERDR_RESTART_RESUME": "1"})
+        r, args = self.restart({"SHEPHERDR_RESTART_RESUME": "1"})
         self.assertNotIn("command not found", r.stderr)
-        self.assertEqual(args[args.index("herdr-clean") + 1:][:3], ["claude", "--model", "a b"])
+        self.assertEqual(args[args.index("shepherdr-clean") + 1:][:3], ["claude", "--model", "a b"])
 
     def test_handoff(self):
         r, args = self.restart({})
         self.assertNotIn("command not found", r.stderr)
-        self.assertIn("herdr.agent=claude", args)
+        self.assertIn("shepherdr.agent=claude", args)
 
 
 # fork: SHEP-92: a fake hc whose `run` keeps the command the new terminal would run (the handoff template's too, read
@@ -252,11 +252,11 @@ case $1 in
   get)
     if [ "$2" = t9 ]; then
       if [ -n "${FAKE_DEAD:-}" ]; then echo '{"address":"t9","exit_code":127,"finished_ms":1}'; else echo '{"address":"t9","state":"live"}'; fi
-    else echo '{"address":"t2","cwd":"/tmp","template":"assistant","labels":{"herdr.space":"sp1","herdr.tab":"tab1","herdr.role":"coordinator"}}'; fi ;;
+    else echo '{"address":"t2","cwd":"/tmp","template":"assistant","labels":{"shepherdr.space":"sp1","shepherdr.tab":"tab1","shepherdr.role":"coordinator"}}'; fi ;;
   run)
     printf '%s\n' "$@" >"$FAKE_DIR/run-args"
     for a in "$@"; do last=$a; done
-    case $last in herdr-handoff-*) cp "$XDG_CONFIG_HOME/herdr-core/templates/$last.md" "$FAKE_DIR/template" ;; esac
+    case $last in shepherdr-handoff-*) cp "$XDG_CONFIG_HOME/herdr-core/templates/$last.md" "$FAKE_DIR/template" ;; esac
     echo '{"address":"t9","first_message":{"sent":true}}' ;;
   read) [ "$2" = t9 ] && printf 'sh: line 1: exec: claude: not found\n\n' ;;
   ls) echo '{"terminals":[]}' ;;
@@ -308,12 +308,12 @@ class BarePathTerminal(unittest.TestCase):
         return read(p).splitlines() if os.path.exists(p) else None
 
     def test_resume_finds_the_cli(self):
-        r, d = self.restart({"HERDR_RESTART_RESUME": "1"})
+        r, d = self.restart({"SHEPHERDR_RESTART_RESUME": "1"})
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "t9"), r.stderr)
         args = read(os.path.join(d, "run-args")).split("\n")[:-1]
-        self.assertIn("herdr.agent=claude", args)
+        self.assertIn("shepherdr.agent=claude", args)
         tail = args[args.index("--") + 1:]
-        self.assertEqual(tail[tail.index("herdr-clean") + 1:], [os.path.join(d, "agents", "claude"), "--resume", "s1"])
+        self.assertEqual(tail[tail.index("shepherdr-clean") + 1:], [os.path.join(d, "agents", "claude"), "--resume", "s1"])
         ran = self.start_it(d, tail)
         self.assertIsNotNone(ran, "the CLI never ran under the core's bare PATH")
         self.assertEqual(ran[0], "ran --resume s1")
@@ -324,7 +324,7 @@ class BarePathTerminal(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "t9"), r.stderr)
         tpl = read(os.path.join(d, "template"))
         cmd = re.search(r"^command: (.*)$", tpl, re.M).group(1)
-        # upstream 3.2.25's MCP Apps start: the argv goes in `set --`, then herdr-mcp's wrap, then `exec "$@"`
+        # upstream 3.2.25's MCP Apps start: the argv goes in `set --`, then shepherdr-mcp's wrap, then `exec "$@"`
         self.assertIn(f"set -- {d}/agents/claude --resume s1", cmd)
         ran = self.start_it(d, ["sh", "-c", cmd])
         self.assertIsNotNone(ran, "the CLI never ran under the core's bare PATH")
@@ -342,7 +342,7 @@ class BarePathTerminal(unittest.TestCase):
         self.assertEqual(ran[0], "ran --permission-mode auto")
 
     def test_a_new_one_that_ends_at_once_is_no_restart(self):
-        r, d = self.restart({"HERDR_RESTART_RESUME": "1", "FAKE_DEAD": "1"})
+        r, d = self.restart({"SHEPHERDR_RESTART_RESUME": "1", "FAKE_DEAD": "1"})
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stdout, "")
         self.assertEqual(r.stderr.strip(), "The new agent ended as it started: sh: line 1: exec: claude: not found")
@@ -353,7 +353,7 @@ class BarePathTerminal(unittest.TestCase):
 
 BARE_HC = r"""#!/usr/bin/env bash
 case $1 in
-  get) echo '{"address":"t2","cwd":"/tmp","labels":{"herdr.space":"s1","herdr.tab":"t1"}}' ;;
+  get) echo '{"address":"t2","cwd":"/tmp","labels":{"shepherdr.space":"s1","shepherdr.tab":"t1"}}' ;;
   run) printf '%s\n' "$@" >"$FAKE_DIR/run-args"
        for a in "$@"; do f="$HOME/.config/herdr-core/templates/$a.md"; [ -f "$f" ] && cp "$f" "$FAKE_DIR/one.md"; done
        echo '{"address":"t9","first_message":{"sent":true}}' ;;
@@ -372,7 +372,7 @@ class BarePath(unittest.TestCase):
         own = os.path.join(d, ".local", "bin")
         os.makedirs(own)
         os.makedirs(os.path.join(d, ".config", "herdr-core", "templates"))
-        tools = [("hc", BARE_HC), ("claude", "#!/bin/sh\necho \"claude ran $*\"\n")] + ([("herdr-mcp", mcp)] if mcp else [])
+        tools = [("hc", BARE_HC), ("claude", "#!/bin/sh\necho \"claude ran $*\"\n")] + ([("shepherdr-mcp", mcp)] if mcp else [])
         for name, body in tools:
             with open(os.path.join(own, name), "w") as f:
                 f.write(body)
@@ -392,17 +392,17 @@ class BarePath(unittest.TestCase):
         return d, bare, read(os.path.join(d, "run-args")).split("\n")
 
     def test_resume(self):
-        d, bare, args = self.restart({"HERDR_RESTART_RESUME": "1"})
+        d, bare, args = self.restart({"SHEPHERDR_RESTART_RESUME": "1"})
         cmd = args[args.index("--") + 1:-1]
         ran = subprocess.run(cmd, env=bare, capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.stdout.strip(), "claude ran --model sonnet", ran.stderr)
 
-    # MCP Apps: the restarted agent's MCP servers go behind herdr-mcp (its --wrap there), in the resume and the handoff
+    # MCP Apps: the restarted agent's MCP servers go behind shepherdr-mcp (its --wrap there), in the resume and the handoff
     FAKE_WRAP = ("#!/bin/sh\n[ \"$1\" = --wrap ] || exit 2; shift 2\n"
                  "a=$1; shift; printf \"%s --mcp-config '/x/a b.json'\" \"$a\"; for w; do printf \" %s\" \"$w\"; done; echo\n")
 
     def test_resume_wraps_its_mcp_servers(self):
-        d, bare, args = self.restart({"HERDR_RESTART_RESUME": "1"}, mcp=self.FAKE_WRAP)
+        d, bare, args = self.restart({"SHEPHERDR_RESTART_RESUME": "1"}, mcp=self.FAKE_WRAP)
         cmd = args[args.index("--") + 1:-1]
         ran = subprocess.run(cmd, env=bare, capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.stdout.strip(), "claude ran --mcp-config /x/a b.json --model sonnet", ran.stderr)
@@ -434,6 +434,45 @@ class BarePath(unittest.TestCase):
         line = next(x for x in read(os.path.join(d, "one.md")).splitlines() if x.startswith("command: "))
         ran = subprocess.run(["sh", "-c", line[len("command: "):]], env=bare, capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.stdout.strip(), "claude ran --model sonnet", ran.stderr)
+
+
+class Reset(unittest.TestCase):
+    """Reset (a space's menu, Agents.reset): the Assistant starts again with a new conversation and only its starting
+    instructions, the template's words, never a handoff from the old one (its screen or log); a plain restart that
+    can't resume still gets the handoff."""
+
+    def restart(self, env):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, "bin"))
+        tpl = os.path.join(d, ".config", "herdr-core", "templates")
+        os.makedirs(tpl)
+        with open(os.path.join(tpl, "assistant.md"), "w") as f:
+            f.write("---\nname: assistant\ncommand: claude\n---\nYou are Shepherdr in this space.\n")
+        rec = json.dumps({"address": "t2", "cwd": "/tmp", "template": "assistant",
+                          "labels": {"shepherdr.space": "sp1", "shepherdr.coordinator.space": "sp1", "shepherdr.role": "coordinator"}})
+        with open(os.path.join(d, "bin", "hc"), "w") as f:
+            f.write(BARE_HC.replace(BARE_HC.split("\n")[2], f"  get) echo '{rec}' ;;"))
+        os.chmod(os.path.join(d, "bin", "hc"), 0o755)
+        link_tools(d)  # fork: NixOS (TOOLS, and cp for the fake hc)
+        if shutil.which("cp") and not os.path.lexists(os.path.join(d, "bin", "cp")):
+            os.symlink(shutil.which("cp"), os.path.join(d, "bin", "cp"))
+        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, **env}
+        r = subprocess.run(["bash", SCRIPT, "t2", json.dumps(["claude", "--model", "sonnet"])], env=e, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "t9")
+        one = read(os.path.join(d, "one.md"))
+        return one[one.index("\n---\n") + 5:], d
+
+    def test_reset_gets_only_its_instructions(self):
+        body, d = self.restart({"SHEPHERDR_RESTART_FRESH": "1"})
+        self.assertEqual(body.strip(), "You are Shepherdr in this space.")
+        self.assertFalse(os.path.exists(os.path.join(d, "data", "coordinator", "handoff")), "no screen kept for a reset")
+        self.assertTrue(any(a.startswith("shepherdr-reset-") for a in read(os.path.join(d, "run-args")).split("\n")), "its chat says New session")
+
+    def test_a_restart_still_hands_over(self):
+        body, _ = self.restart({})
+        self.assertTrue(body.startswith("You are Shepherdr in this space.\n\nYou are taking over this tab"), body)
 
 
 if __name__ == "__main__":

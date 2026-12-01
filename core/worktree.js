@@ -105,7 +105,7 @@ export const CHANGE_WORDS = { A: "Added", M: "Changed", D: "Deleted", U: "Confli
 export const CHECK_WORDS = { pass: "Passed", fail: "Failed", pending: "Running", skip: "Skipped" };
 export const PR_STATES = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
 
-// fork (dmasiero/shepherdr): a task's pull request on Gitea, which herdr-task opened through tea (herdr_task/gitea.py:
+// fork (dmasiero/shepherdr): a task's pull request on Gitea, which shepherdr-task opened through tea (shepherdr_task/gitea.py:
 // its record says forge "gitea" and the tea login that reaches it). tea(args) runs tea on the task's machine and gives
 // { code, stdout, stderr }; the answer is prOf's shape, its checks the commit statuses on its head (warning passes, as
 // on Gitea). FORK.md, docs/gitea.md.
