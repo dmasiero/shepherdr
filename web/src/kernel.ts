@@ -37,6 +37,8 @@ export interface MenuRow {
   label: string
   /** quiet words at the row's right */
   value?: string
+  /** fork: a quiet second line under the label (Scan's "Pages to one PDF") */
+  hint?: string
   danger?: boolean
   /** a line above it */
   line?: boolean

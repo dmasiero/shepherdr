@@ -150,6 +150,7 @@ export function MenuRows({ rows, close: done, cap, top }: { rows: MenuRow[]; clo
             <Row
               icon={r.icon}
               label={r.label}
+              sub={r.hint} // fork: Scan's "Pages to one PDF" line in the + menu
               value={r.value}
               danger={r.danger}
               // a view it opens: a check at its end while that view is open

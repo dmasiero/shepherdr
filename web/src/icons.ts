@@ -75,6 +75,10 @@ export const IC = {
   "agent": "<rect x=\"4\" y=\"6\" width=\"12\" height=\"9\" rx=\"2\"/><path d=\"M10 3.5V6M7.5 10v.2M12.5 10v.2\"/>",
   "keyboard": "<rect x=\"2.5\" y=\"5\" width=\"15\" height=\"10\" rx=\"2\"/><path d=\"M5.5 8h.1M8.5 8h.1M11.5 8h.1M14.5 8h.1M5.5 10.5h.1M14.5 10.5h.1M7.5 12.5h5\"/>",
   "up": "<path d=\"m6.5 12 3.5-3.5 3.5 3.5\"/>",
+  // fork: Scan in the chat's + menu (web/plugins/chat/scan): its row, and the review grid's Crop and Rotate
+  "scan": "<path d=\"M3 6.5V5a2 2 0 0 1 2-2h1.5M13.5 3H15a2 2 0 0 1 2 2v1.5M17 13.5V15a2 2 0 0 1-2 2h-1.5M6.5 17H5a2 2 0 0 1-2-2v-1.5M6.5 7h7M6.5 10h7M6.5 13h4\"/>",
+  "crop": "<path d=\"M5.5 2.5v10a2 2 0 0 0 2 2h10M2.5 5.5h10a2 2 0 0 1 2 2v10\"/>",
+  "rotate": "<path d=\"M4.5 10a5.5 5.5 0 1 0 1.7-4M4.5 3.5v3h3\"/>",
   "toend": "<path d=\"M10 4v12M5 11l5 5 5-5\"/>",
 } as const
 
