@@ -276,7 +276,8 @@ export class Compat {
   machineStats: ((m: string | null) => any) | null = null;
 
   /** Update <agent> (service/agent-update.ts), set by main. */
-  updates: { available(kind: string, t: any, meta: any, machine: string | null): string | null; update(addr: string, reader: any): Promise<{ terminal: string; version: string; words: string }> } | null = null;
+  // fork: available() gives an offer, a restart alone for a Nix install (FORK.md "Update button on Nix installs")
+  updates: { available(kind: string, t: any, meta: any, machine: string | null): { to: string; restart?: boolean } | null; update(addr: string, reader: any): Promise<{ terminal: string; version: string; words: string }> } | null = null;
   /** The model menu and restarts (service/agents.ts), set by main. */
   /** The agent Shepherdr settings choose for a space's Assistant (main.ts: Settings.role), for a start from the web. */
   assistantPick: ((space: string) => any) | null = null;
@@ -954,7 +955,8 @@ export class Compat {
       if (agent.model) agent = { ...agent, runtime: { model: agent.model, modelLabel: agent.modelLabel, ...(agent.effort ? { effort: agent.effort } : {}), speed: agent.speed, source: "session", at: Date.now() } };
       // a newer version of its CLI (Update <agent>: service/agent-update.ts)
       const up = this.updates?.available(kind, t, reader.conv?.meta, machine);
-      if (up) agent = { ...agent, update: up };
+      // fork: a Nix install offers a restart onto the version it already has (FORK.md "Update button on Nix installs")
+      if (up) agent = { ...agent, update: up.to, ...(up.restart ? { updateRestart: true } : {}) };
     } catch {}
     // the first row: the log's very start, or earlier pages to load as it scrolls up
     const head = reader.start === 0 ? { top: true } : reader.start ? { earlier: true } : {};

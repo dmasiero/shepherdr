@@ -9,11 +9,13 @@ import type { Chat } from '@shared/types.ts'
 
 const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' }
 
-/** what a chat's agent can update to, and its name; null when there is nothing to update */
-export function updateOf(chat: Chat | undefined): { name: string; to: string } | null {
+/** what a chat's agent can update to, and its name; null when there is nothing to update. fork: `restart` when that
+ *  version is installed already (a Nix install, which can't run the CLI's own update): only a restart is offered
+ *  (FORK.md "Update button on Nix installs") */
+export function updateOf(chat: Chat | undefined): { name: string; to: string; restart: boolean } | null {
   const a = chat?.agent
   if (!a?.update || !NAMES[a.kind] || chat?.finished) return null
-  return { name: NAMES[a.kind], to: a.update }
+  return { name: NAMES[a.kind], to: a.update, restart: !!a.updateRestart }
 }
 
 const going = new Set<string>()
@@ -22,37 +24,45 @@ const going = new Set<string>()
 export function askUpdate(key: string) {
   const u = updateOf(getState().chats[key])
   if (!u || going.has(key)) return
-  confirm({
+  // fork: a restart alone when the newer version is installed already (Nix)
+  confirm(u.restart ? {
+    title: `Restart to use ${u.to}?`,
+    body: `${u.name} ${u.to} is installed on this machine. ${u.name} closes and opens again on this same conversation, on ${u.to}.`,
+    ok: 'Restart',
+    run: () => go(key, u),
+  } : {
     title: `Update ${u.name}?`,
     body: `${u.name} ${u.to} is out. ${u.name} closes, updates and opens again on this same conversation. If the update fails, it keeps running as it is.`,
     ok: 'Update',
-    run: async () => {
-      going.add(key)
-      const spin = notice(`Updating ${u.name}…`, { busy: true })
-      try {
-        const r = await act<{ ok?: boolean; error?: string; words?: string }>({ type: 'agent-update', chat: key })
-        dismissNotice(spin)
-        if (r.ok === false) notice(r.error || 'The update did not work.', { tone: 'error' })
-        else notice(r.words || `${u.name} is updated.`, { tone: 'ok' })
-      } catch (e) {
-        dismissNotice(spin)
-        notice(e instanceof Error && e.message ? e.message : 'The update did not work.', { tone: 'error' })
-      } finally {
-        going.delete(key)
-      }
-    },
+    run: () => go(key, u),
   })
 }
 
-/** the chat's menu row: "Update Claude Code", the new version at its right */
+async function go(key: string, u: { name: string; to: string; restart: boolean }) {
+  going.add(key)
+  const spin = notice(u.restart ? `Restarting ${u.name}…` : `Updating ${u.name}…`, { busy: true })
+  try {
+    const r = await act<{ ok?: boolean; error?: string; words?: string }>({ type: 'agent-update', chat: key })
+    dismissNotice(spin)
+    if (r.ok === false) notice(r.error || 'The update did not work.', { tone: 'error' })
+    else notice(r.words || `${u.name} is updated.`, { tone: 'ok' })
+  } catch (e) {
+    dismissNotice(spin)
+    notice(e instanceof Error && e.message ? e.message : 'The update did not work.', { tone: 'error' })
+  } finally {
+    going.delete(key)
+  }
+}
+
+/** the chat's menu row: "Update Claude Code", the new version at its right (fork: "Restart to use 2.1.334" on Nix) */
 export function updateRows(key: string): MenuRow[] {
   const u = updateOf(getState().chats[key])
-  return u ? [{ icon: 'reload', label: `Update ${u.name}`, value: u.to, run: () => askUpdate(key) }] : []
+  return u ? [{ icon: 'reload', label: u.restart ? `Restart to use ${u.to}` : `Update ${u.name}`, ...(u.restart ? {} : { value: u.to }), run: () => askUpdate(key) }] : []
 }
 
 /** the quiet hint beside the agent line: a small update button, only while a newer version is out */
 export function UpdateHint({ chat }: { chat: Chat | undefined }) {
   const u = updateOf(chat)
   if (!u || !chat) return null
-  return <IB icon="reload" className="agent-upd" label={`Update ${u.name} to ${u.to}`} onClick={() => askUpdate(chat.key)} />
+  return <IB icon="reload" className="agent-upd" label={u.restart ? `Restart to use ${u.name} ${u.to}` : `Update ${u.name} to ${u.to}`} onClick={() => askUpdate(chat.key)} />
 }
