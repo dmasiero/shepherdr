@@ -994,7 +994,8 @@ export interface Chat {
 export interface ChatAgent { kind: string; model?: string; modelLabel?: string; effort?: string; speed?: string; perm?: string; runtime?: AgentRuntime; planned?: PlannedAgent; /** the window's model button: "Opus 5.5 · High" */ words?: string
     /** #1222: the extra flags it was started with, one word each ("--advisor=opus") */ flags?: string[]
     /** a newer version of its CLI it can update to (Update <agent>: service/agent-update.ts) */ update?: string
-    /** fork: that version is installed already (a Nix install): a restart alone gets it, no update runs */ updateRestart?: boolean }
+    /** fork: that version is installed already (a Nix install): a restart alone gets it, no update runs */ updateRestart?: boolean
+    /** fork: other chats of this agent on its machine still run an older version than `to`, installed there: Restart all */ restartAll?: { to: string; n: number } }
 
 /** no agent yet: what Settings will start it on, said as that and never as what runs (docs/runtime-state.md) */
 export interface PlannedAgent {
@@ -1419,6 +1420,8 @@ export type Action =
   | { type: 'restart-info'; chat: string }
   /** Update <agent>: its CLI's own update, then the chat reopens on the same conversation */
   | { type: 'agent-update'; chat: string }
+  // fork: Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code")
+  | { type: 'agent-restart-all'; chat: string; dry?: boolean }
   /** start a coordinator or a task's agent again on this CLI, model and effort (none: the CLI's own; no kind: all as
       Settings say for its role); save: as its space's Settings for its role too */
   /** speed: normal, fast or ultrafast, '' for the CLI's own; left out keeps what it was started on. It lasts as long as this chat, and save leaves it out of Settings. */

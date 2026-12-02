@@ -7,7 +7,7 @@ import * as AU from "../core/agent-update.js";
 import { AGENT_PATH } from "../core/clean-env.js";
 import { kindOf } from "../core/chat-reader.js";
 
-const { UPDATERS, newer, runningVersion, doneWords, offerOf, INSTALLED_SH, parseInstalled } = AU as any;
+const { UPDATERS, newer, runningVersion, doneWords, offerOf, INSTALLED_SH, parseInstalled, behindOf, planRestart, holdOf, restartAllWords } = AU as any;
 const HOUR = 3_600_000, TEN_MIN = 600_000;
 
 type Seen<T> = { at: number; value: T | null };
@@ -15,6 +15,11 @@ type Seen<T> = { at: number; value: T | null };
 type Installed = { version: string | null; channel: string; path: string | null; managed: string | null; broken: boolean };
 /** what a chat is offered: the version, and whether a restart alone gets it (a Nix install already has it) */
 export type Offer = { to: string; restart?: boolean };
+// fork: Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code")
+/** a chat that runs an older version than the one installed on its machine */
+export type Behind = { addr: string; name: string; running: string; state: string | null };
+/** what Restart all does, or did: the version, the chats restarted, those left (and why), those that didn't start */
+export type RestartAll = { name: string; version: string; go: string[]; skip: { name: string; why: string }[]; done?: string[]; failed?: string[]; words?: string };
 
 export class Updates {
   constructor(private hub: Hub, private revive: (addr: string, reader: any) => Promise<string>) {}
@@ -25,6 +30,13 @@ export class Updates {
   private latest = new Map<string, Seen<string>>();
   /** chats being updated now: no second tap starts another */
   private busy = new Set<string>();
+  /** fork: how a chat nobody has open is read (its log, for the version it runs) and named as the app names it;
+   *  set by main. A terminal with no name (a helper, a plain shell) is no chat here and never counted or restarted. */
+  chats: { reader(addr: string): Promise<any>; name(addr: string): string | null } | null = null;
+  /** fork: the chats behind on a machine, as last read (a chat's menu offers Restart all from it) */
+  private behindSeen = new Map<string, Seen<{ to: string; n: number }>>();
+  /** fork: machines whose Restart all runs now */
+  private restarting = new Set<string>();
 
   /** what is installed on a machine, and the channel it updates from: the same `claude` an agent starts with
    *  (AGENT_PATH, as cleanCommand), where it really lives, and whether it runs at all (fork: core/agent-update.js) */
@@ -113,12 +125,85 @@ export class Updates {
       }
       // reopened on the same CLI, model, level and conversation (the Stopped card's Restart)
       const next = await this.revive(addr, reader);
-      const others = [...this.hub.terminals.values()].filter((x: any) => x.address !== addr && x.address !== next && x.state === "live" && kindOf(x) === kind
-        && (x.address.includes("/") ? x.address.split("/")[0] : null) === machine).length;
+      // fork: only the other chats that still run an older version, by name (FORK.md "Restart all chats onto a new
+      // Claude Code"); upstream counted every other live terminal of that agent there
+      const behind: Behind[] = await this.behind(kind, machine, after.version, [addr, next]).catch(() => []);
+      this.behindSeen.delete(`${machine ?? ""}|${kind}`);
       this.onChange?.();
-      return { terminal: next, version: after.version, words: doneWords(u.name, after.version, others) };
+      return { terminal: next, version: after.version, words: doneWords(u.name, after.version, behind), behind: behind.map((c) => c.name) };
     } finally {
       this.busy.delete(addr);
     }
+  }
+
+  // fork: Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code")
+
+  /** The named chats of an agent on a machine that run an older version than `version` (core behindOf), each read
+   *  from its own log as the update button reads it. */
+  async behind(kind: string, machine: string | null, version: string, except: (string | null)[] = []): Promise<Behind[]> {
+    const look = this.chats;
+    if (!look || !version) return [];
+    const mine = [...this.hub.terminals.values()].filter((x: any) => x.state === "live" && !except.includes(x.address) && kindOf(x) === kind
+      && (String(x.address).includes("/") ? String(x.address).split("/")[0] : null) === machine);
+    const rows = await Promise.all(mine.map(async (t: any) => {
+      const name = look.name(t.address);
+      if (!name) return null;
+      const r = await look.reader(t.address).catch(() => null);
+      return { addr: t.address, name, meta: r?.conv?.meta ?? null, startedMs: t.created_ms, state: t.status?.state ?? null };
+    }));
+    return behindOf(rows.filter(Boolean), version).map((c: any) => ({ addr: c.addr, name: c.name, running: c.running, state: c.state }));
+  }
+
+  /** What a chat's menu offers: Restart all onto the version installed on its machine, while other chats there run
+   *  an older one; read in the background, at most every few minutes, as available() is. */
+  restartAllOffer(kind: string, machine: string | null): { to: string; n: number } | null {
+    if (!UPDATERS[kind] || !this.chats) return null;
+    const inst = this.installed.get(`${machine ?? ""}|${kind}`)?.value;
+    if (!inst?.version || inst.broken) return null;
+    const to = inst.version;
+    const seen = this.kept(this.behindSeen, `${machine ?? ""}|${kind}`, 5 * 60_000, async () => {
+      const b = await this.behind(kind, machine, to);
+      return b.length ? { to, n: b.length } : null;
+    });
+    return seen && seen.to === to ? seen : null;
+  }
+
+  /** Restart all: every chat of the agent at addr's kind on its machine that runs an older version than the one
+   *  installed there, reopened on its own conversation (Agents.revive, as update() does). Never one that works or
+   *  asks (said, with why), never a key pressed in an agent. `dry` only says what it would do (the confirm dialog). */
+  async restartAll(addr: string, dry = false): Promise<RestartAll> {
+    const t: any = this.hub.terminals.get(addr);
+    const kind = kindOf(t);
+    const u = UPDATERS[kind];
+    if (!t || !u) throw new Error("This agent can't be restarted onto a new version from here.");
+    const machine = addr.includes("/") ? addr.split("/")[0] : null, key = `${machine ?? ""}|${kind}`;
+    const inst = await this.readInstalled(kind, machine);
+    this.installed.set(key, { at: Date.now(), value: inst });
+    if (inst.broken || !inst.version) throw new Error(`${u.name} doesn't run on this machine${inst.path ? ` (${inst.path})` : ""}. Nothing was restarted.`);
+    const version = inst.version as string;
+    const { go, skip } = planRestart(await this.behind(kind, machine, version));
+    const said = (x: any[]) => x.map((c) => ({ name: c.name, why: c.why }));
+    if (dry) return { name: u.name, version, go: go.map((c: Behind) => c.name), skip: said(skip) };
+    if (this.restarting.has(key)) throw new Error("Restart all runs already.");
+    this.restarting.add(key);
+    const done: string[] = [], failed: string[] = [], left = [...skip];
+    try {
+      for (const c of go as Behind[]) {
+        // as it is now: one that began a turn or a question meanwhile waits too
+        const now: any = this.hub.terminals.get(c.addr);
+        const why = !now || now.state !== "live" ? "ended" : this.busy.has(c.addr) ? "updating already" : holdOf(now.status?.state);
+        if (why) { left.push({ ...c, why }); continue; }
+        this.busy.add(c.addr);
+        try { await this.revive(c.addr, await this.chats!.reader(c.addr).catch(() => null)); done.push(c.name); }
+        catch { failed.push(c.name); }
+        finally { this.busy.delete(c.addr); }
+      }
+    } finally {
+      this.restarting.delete(key);
+      this.behindSeen.delete(key);
+      this.onChange?.();
+    }
+    const r = { name: u.name, version, go: go.map((c: Behind) => c.name), skip: said(left), done, failed };
+    return { ...r, words: restartAllWords(version, r) };
   }
 }

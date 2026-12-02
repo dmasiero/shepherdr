@@ -214,6 +214,14 @@ function action(a: Record<string, any>): unknown {
   if (a.type === 'archive' && t) return patchTask(t.id, { archived: a.on ? Date.now() : undefined }), { ok: true }
   if (a.type === 'task-rename' && t) return patchTask(t.id, { name: a.name }), { ok: true }
   if (a.type === 'task-move' && t) return patchTask(t.id, { place: a.place }), { ok: true }
+  // fork: (Restart all chats onto a new Claude Code) a Claude Code chat names the chats still on an older version,
+  // and Restart all leaves the working and asking ones as they are
+  if (a.type === 'agent-update' && chats[a.chat]?.agent?.kind === 'claude') return { ok: true, version: '2.1.334', words: 'Claude Code is now 2.1.334. 5 other chats still run 2.1.332: #shop, #blog, #notes, Bigger checkout button on phones and Switch payment provider.', behind: ['#shop', '#blog', '#notes', 'Bigger checkout button on phones', 'Switch payment provider'] }
+  if (a.type === 'agent-restart-all') {
+    const plan = { name: 'Claude Code', version: '2.1.334', go: ['#shop', '#blog', '#notes'], skip: [{ name: 'Bigger checkout button on phones', why: 'working' }, { name: 'Switch payment provider', why: 'waiting on an answer' }] }
+    if (a.dry) return { ok: true, ...plan }
+    return new Promise((r) => setTimeout(() => r({ ok: true, ...plan, done: plan.go, failed: [], words: '#shop, #blog and #notes run 2.1.334 now. Left as they were: Bigger checkout button on phones (working) and Switch payment provider (waiting on an answer). Restart them once done.' }), 1500))
+  }
   if (a.type === 'agent-update') return { ok: true, words: 'Codex is now 0.172.0. 1 other chat on this machine gets it when it restarts.' }
   if (a.type === 'task-start' && t) { patchTask(t.id, { status: 'work', started: Date.now() - 15 * 60_000, report: { msg: 'Just started', progress: 50 }, agent: { chat: `${t.id}/worker`, role: 'worker', cli: 'claude', status: 'work', running: true, age: '', note: '' } }); say(`${t.id}/worker`, { text: "Started. I'll tell you when it's ready for review." }); return { ok: true } }
   if (a.type === 'stop' && t) return patchTask(t.id, { status: 'need', stopped: { by: 'you' } }), { ok: true }
@@ -359,7 +367,8 @@ Bun.serve<Sock['data'], never>({
     }
     // fork: the "@~/" list's folders (SHEP-50), a fictional home
     if (path === '/api/paths') return Response.json({ entries: DEMO_HOME[(url.searchParams.get('dir') ?? '~/').replace(/^~\//, '')] ?? [] })
-    if (path === '/api/action') return Response.json(action((await req.json()) as Record<string, any>) ?? { ok: true })
+    // fork: an action may answer later (Restart all's wait)
+    if (path === '/api/action') return Response.json((await action((await req.json()) as Record<string, any>)) ?? { ok: true })
     if (path === '/api/upload') {
       const f = (await req.formData()).get('file') as File | null
       const name = (f?.name || 'file').replace(/[^\w.-]/g, '_')

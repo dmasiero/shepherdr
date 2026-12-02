@@ -58,7 +58,8 @@ export const NOT_DATA: Record<string, string> = {
  *  sends (web/src, web/plugins) or the Action type lists, and the service answers. */
 export const WRITES = [
   // chats: a message, a reaction, an answer to a question or permission card, a secret given, Stop, Restart, Recap
-  "send", "held-now", "held-drop", "react", "answer", "secret", "secret-saved", "stop", "stop-job", "restart", "agent-update", "agent-restart", "assistant-close", "assistant-reset", "read", "keys", "text", "model", "effort", "call", "recap",
+  // (fork: agent-restart-all, FORK.md "Restart all chats onto a new Claude Code")
+  "send", "held-now", "held-drop", "react", "answer", "secret", "secret-saved", "stop", "stop-job", "restart", "agent-update", "agent-restart-all", "agent-restart", "assistant-close", "assistant-reset", "read", "keys", "text", "model", "effort", "call", "recap",
   // tasks: the review card (Mark as done [and merge]), Start task, the row's menu
   "accept", "close", "delete", "archive", "reopen", "task-start", "task-resume", "task-rename", "task-move", "schedule", "pause", "pin",
   // fork: an agent's alert card, Close (actions.ts closeAlert)
