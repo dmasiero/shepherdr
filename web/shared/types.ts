@@ -993,7 +993,8 @@ export interface Chat {
  *  first message starts it on */
 export interface ChatAgent { kind: string; model?: string; modelLabel?: string; effort?: string; speed?: string; perm?: string; runtime?: AgentRuntime; planned?: PlannedAgent; /** the window's model button: "Opus 5.5 · High" */ words?: string
     /** #1222: the extra flags it was started with, one word each ("--advisor=opus") */ flags?: string[]
-    /** a newer version of its CLI it can update to (Update <agent>: service/agent-update.ts) */ update?: string }
+    /** a newer version of its CLI it can update to (Update <agent>: service/agent-update.ts) */ update?: string
+    /** fork: that version is installed already (a Nix install): a restart alone gets it, no update runs */ updateRestart?: boolean }
 
 /** no agent yet: what Settings will start it on, said as that and never as what runs (docs/runtime-state.md) */
 export interface PlannedAgent {
