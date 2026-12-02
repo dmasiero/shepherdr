@@ -42,7 +42,10 @@ export function makePdf(pages: PdfPage[], opts: { title?: string; date?: Date } 
   obj(2, () => put(`<< /Type /Pages /Kids [${pages.map((_, i) => `${pageNo(i)} 0 R`).join(' ')}] /Count ${pages.length} >>`))
   const d = opts.date ?? new Date()
   const p2 = (n: number) => String(n).padStart(2, '0')
-  const when = `D:${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`
+  // local time with its offset from UTC (D:YYYYMMDDHHmmSS+HH'mm'), so a reader shows the time it was made
+  const off = -d.getTimezoneOffset()
+  const zone = `${off >= 0 ? '+' : '-'}${p2(Math.floor(Math.abs(off) / 60))}'${p2(Math.abs(off) % 60)}'`
+  const when = `D:${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}${zone}`
   obj(3, () => put(`<< /Producer (Shepherdr Scan) /CreationDate (${when})${opts.title ? ` /Title (${pdfText(opts.title)})` : ''} >>`))
   pages.forEach((p, i) => {
     const n = pageNo(i)

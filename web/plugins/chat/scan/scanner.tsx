@@ -165,7 +165,7 @@ async function pageFromFile(f: File): Promise<Page> {
   const px = c.getContext('2d')!.getImageData(0, 0, w, h)
   let quad = fullQuad(w, h)
   try {
-    const cv = await loadCv()
+    const { cv } = await loadCv()
     const small = shrink(c, LOOK_SIDE)
     const q = findPage(cv, small.px)
     if (q) quad = scaleQuad(q, 1 / small.k)
@@ -244,7 +244,10 @@ function Camera({ pages, retake, where, onShot, onDone, onClose }: { pages: Page
   useEffect(() => {
     if (!cvOn || cam.at !== 'on') return
     let cv: unknown
-    void loadCv().then((c) => (cv = c))
+    // braces: a callback that returned the module would hand its self-resolving `then` to the promise (detect.ts)
+    void loadCv().then((c) => {
+      cv = c.cv
+    })
     let last: Quad | null = null
     const t = setInterval(() => {
       const v = video.current
@@ -642,7 +645,7 @@ function Crop({ page, n, onCancel, onDone }: { page: Page; n: number; onCancel: 
     let gone = false
     void (async () => {
       try {
-        const cv = await loadCv()
+        const { cv } = await loadCv()
         const bmp = await createImageBitmap(page.shot)
         const small = shrink(bmp as unknown as CanvasImageSource & { width: number; height: number }, LOOK_SIDE)
         bmp.close?.()
@@ -718,7 +721,7 @@ function Crop({ page, n, onCancel, onDone }: { page: Page; n: number; onCancel: 
         </button>
         <div className="sht">
           <b>Crop page {n}</b>
-          <span>Drag the corners to the page’s</span>
+          <span>Drag each corner onto the page’s corner</span>
         </div>
         <button type="button" className="btn pri" disabled={saving} onClick={() => void save()}>
           {saving ? 'Saving…' : 'Done'}

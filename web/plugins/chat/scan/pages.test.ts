@@ -37,6 +37,8 @@ test('words for the review grid', () => {
   expect(sizeWords(380_000)).toBe('about 380 KB')
 })
 
+const scanner_src = () => readFileSync(new URL('./scanner.tsx', import.meta.url), 'utf8')
+
 test('the + menu has Scan, which loads the scanner (and OpenCV) only when tapped', () => {
   const client = readFileSync(new URL('../client.tsx', import.meta.url), 'utf8')
   expect(client).toContain("{ icon: 'scan', label: 'Scan', hint: 'Pages to one PDF'")
@@ -46,6 +48,11 @@ test('the + menu has Scan, which loads the scanner (and OpenCV) only when tapped
   // vendored: the build copies the npm file beside the app, never a CDN
   expect(detect).toContain("from '@techstark/opencv-js/dist/opencv.js?url'")
   expect(detect).not.toMatch(/https?:\/\//)
+  // OpenCV's module is a thenable that resolves to itself: handed over bare, the load never settles and the page hangs
+  expect(detect).toContain('resolve({ cv })')
+  expect(detect).not.toMatch(/resolve\(cv\)/)
+  // nor may a `then` callback return it (an arrow without braces): the same endless adoption
+  expect(scanner_src()).not.toMatch(/\.then\(\(\w+\) => \(\w+ = \w+\.cv\)\)/)
   // capture is a tap only: nothing takes a page but the shutter's own handler
   const scanner = readFileSync(new URL('./scanner.tsx', import.meta.url), 'utf8')
   expect(scanner.match(/shoot\(\)/g)?.length).toBe(2)

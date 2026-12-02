@@ -22,7 +22,7 @@ test('one PDF, a page for each picture, in order, each the picture’s shape', (
   expect(s).toContain(`/MediaBox [0 0 ${PAGE_W} ${PAGE_W}]`)
   expect(s).toContain('/Width 2200 /Height 1700')
   expect(s).toContain('/Filter /DCTDecode /Length 14')
-  expect(s).toContain('/CreationDate (D:20261202173005)')
+  expect(s).toMatch(/\/CreationDate \(D:20261202173005[+-]\d\d'\d\d'\)/)
 })
 
 test('the cross-reference table points at every object', () => {

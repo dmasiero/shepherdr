@@ -9,17 +9,18 @@ import { orderCorners, isConvex, area, type Quad } from './geom.ts'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type CV = any
 
-let loading: Promise<CV> | null = null
+let loading: Promise<{ cv: CV }> | null = null
 
-/** OpenCV.js, loaded once: its script tag, then its WebAssembly start */
-export function loadCv(): Promise<CV> {
+/** OpenCV.js, loaded once: its script tag, then its WebAssembly start. It comes wrapped ({ cv }): the module has a
+ *  `then` of its own that hands back itself, so a promise resolved with it bare never settles and the page hangs. */
+export function loadCv(): Promise<{ cv: CV }> {
   if (loading) return loading
-  loading = new Promise<CV>((resolve, reject) => {
+  loading = new Promise<{ cv: CV }>((resolve, reject) => {
     const w = window as unknown as { cv?: CV }
     const ready = () => {
       const cv = w.cv
       if (cv && typeof cv.Mat === 'function') {
-        resolve(cv)
+        resolve({ cv })
         return true
       }
       return false

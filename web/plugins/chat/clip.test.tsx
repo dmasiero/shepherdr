@@ -36,5 +36,7 @@ test('the plus menu is Photos then Files: no Paste image item, and no chip that 
   expect(src).not.toContain('Paste copied picture')
   expect(src).not.toContain('clipboard.read')
   const menu = src.slice(src.indexOf('export function AddButtons'), src.indexOf("{ label: 'Add' }"))
-  expect([...menu.matchAll(/label: '([^']+)'/g)].map((m) => m[1])).toEqual(['Photos', 'Files'])
+  // fork: Scan's row is defined first and comes third, after Files (scan/)
+  expect([...menu.matchAll(/label: '([^']+)'/g)].map((m) => m[1])).toEqual(['Scan', 'Photos', 'Files'])
+  expect(menu).toMatch(/label: 'Files'[^\n]*\n\s*scan,/)
 })
