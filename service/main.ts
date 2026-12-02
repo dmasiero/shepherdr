@@ -257,6 +257,8 @@ compat.agents = new Agents(hub);
 };
 compat.updates = new Updates(hub, (addr, reader) => (compat.agents as Agents).revive(addr, reader));
 (compat.updates as Updates).onChange = () => live.refresh();
+// fork: Restart all reads chats nobody has open and names them as the app does (FORK.md "Restart all chats onto a new Claude Code")
+(compat.updates as Updates).chats = { reader: async (a) => live.chats?.readOnce(a) ?? null, name: (a) => compat.chatNameOf(a) };
 const machines = new Machines(hub, () => model.machineNames());
 machines.onChange = () => model.rebuild();
 compat.machineStats = (m) => machines.of(m);

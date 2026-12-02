@@ -558,6 +558,12 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     const a = chat(b.chat);
     return { ok: true, ...(await compat.updates.update(a, compat.reader?.(a))) };
   }
+  // fork: Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code"): every chat of that agent
+  // on the chat's machine that runs an older version than the one installed there; `dry` says which first
+  if (b?.type === "agent-restart-all" && typeof b.chat === "string" && compat.updates?.restartAll) {
+    const a = chat(b.chat);
+    return { ok: true, ...(await compat.updates.restartAll(a, b.dry === true) as object) };
+  }
   if (b?.type === "agent-restart" && typeof b.chat === "string" && compat.agents?.revive) {
     // Restart in a chat's menu: a running agent, even a stuck or busy one, closes and opens again on the same CLI,
     // model and conversation (Agents.revive, as Update <agent> and the Stopped card do)

@@ -277,7 +277,9 @@ export class Compat {
 
   /** Update <agent> (service/agent-update.ts), set by main. */
   // fork: available() gives an offer, a restart alone for a Nix install (FORK.md "Update button on Nix installs")
-  updates: { available(kind: string, t: any, meta: any, machine: string | null): { to: string; restart?: boolean } | null; update(addr: string, reader: any): Promise<{ terminal: string; version: string; words: string }> } | null = null;
+  // fork: restartAllOffer/restartAll, Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code")
+  updates: { available(kind: string, t: any, meta: any, machine: string | null): { to: string; restart?: boolean } | null; update(addr: string, reader: any): Promise<{ terminal: string; version: string; words: string; behind?: string[] }>;
+    restartAllOffer?(kind: string, machine: string | null): { to: string; n: number } | null; restartAll?(addr: string, dry?: boolean): Promise<unknown> } | null = null;
   /** The model menu and restarts (service/agents.ts), set by main. */
   /** The agent Shepherdr settings choose for a space's Assistant (main.ts: Settings.role), for a start from the web. */
   assistantPick: ((space: string) => any) | null = null;
@@ -404,6 +406,17 @@ export class Compat {
   }
 
   addrOf(key: string) { return this.chats.get(key) ?? null; }
+
+  /** fork: a running agent's chat as the app names it: its space's Assistant "#name", a task's chat its title; else
+   *  null (a helper, a plain terminal). FORK.md "Restart all chats onto a new Claude Code". */
+  chatNameOf(addr: string): string | null {
+    for (const [k, a] of this.chats) {
+      if (a !== addr) continue;
+      if (k.startsWith("p:")) { const p = this.last?.places.find((x) => x.chat === k); if (p) return `#${p.name}`; }
+      if (k.endsWith("/worker")) { const r = this.rows.find((x) => x.worker === addr); if (r?.title) return r.title; }
+    }
+    return null;
+  }
 
   /** Whether this agent is a task's worker whose task has finished (Ready, merging, done or archived): what it asked
    *  for no longer waits (Secrets.sweep). */
@@ -957,6 +970,10 @@ export class Compat {
       const up = this.updates?.available(kind, t, reader.conv?.meta, machine);
       // fork: a Nix install offers a restart onto the version it already has (FORK.md "Update button on Nix installs")
       if (up) agent = { ...agent, update: up.to, ...(up.restart ? { updateRestart: true } : {}) };
+      // fork: other chats there still run an older version than the one installed (FORK.md "Restart all chats onto a
+      // new Claude Code"): its menu offers Restart all
+      const all = t?.state === "live" ? this.updates?.restartAllOffer?.(kind, machine) : null;
+      if (all) agent = { ...agent, restartAll: all };
     } catch {}
     // the first row: the log's very start, or earlier pages to load as it scrolls up
     const head = reader.start === 0 ? { top: true } : reader.start ? { earlier: true } : {};

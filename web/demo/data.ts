@@ -262,7 +262,8 @@ const opus = { kind: 'claude', model: 'opus', modelLabel: 'Opus 5.5', effort: 'h
 // a newer Codex is out: the chat shows Update Codex (plugins/chat/update.tsx)
 const gpt = { kind: 'codex', model: 'gpt-6.2-sol', modelLabel: 'GPT-6.2 Sol', effort: 'xhigh', speed: 'ultrafast', update: '0.172.0' }
 // fork: (Update button on Nix installs) a Claude Code from Nix whose installed 2.1.334 is newer than the chat's: Restart to use it
-const opusNix = { ...opus, update: '2.1.334', updateRestart: true }
+// fork: (Restart all chats onto a new Claude Code) and five other chats on this machine still run 2.1.332: Restart all
+const opusNix = { ...opus, update: '2.1.334', updateRestart: true, restartAll: { to: '2.1.334', n: 5 } }
 const payQ = () => [a("Which provider should I switch to, Stripe or Adyen? I'd go with Stripe."), ask('q-pay', '', undefined, ['Stripe', 'Adyen'])]
 const permQ = (by?: typeof byPhoto) => [a('I need an image library to resize the photos.'), ask('q-pil', 'Run a command', by, ['Allow once', 'Decline'], { command: 'pip install pillow' })]
 

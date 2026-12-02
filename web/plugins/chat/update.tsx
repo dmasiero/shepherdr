@@ -42,9 +42,12 @@ async function go(key: string, u: { name: string; to: string; restart: boolean }
   going.add(key)
   const spin = notice(u.restart ? `Restarting ${u.name}…` : `Updating ${u.name}…`, { busy: true })
   try {
-    const r = await act<{ ok?: boolean; error?: string; words?: string }>({ type: 'agent-update', chat: key })
+    const r = await act<{ ok?: boolean; error?: string; words?: string; version?: string; behind?: string[] }>({ type: 'agent-update', chat: key })
     dismissNotice(spin)
     if (r.ok === false) notice(r.error || 'The update did not work.', { tone: 'error' })
+    // fork: the other chats still on an older version, by name, and Restart all for them (FORK.md "Restart all chats
+    // onto a new Claude Code")
+    else if (r.behind?.length) notice(r.words || `${u.name} is updated.`, { tone: 'ok', ms: 30_000, act: { label: 'Restart all', run: () => askRestartAll(key) } })
     else notice(r.words || `${u.name} is updated.`, { tone: 'ok' })
   } catch (e) {
     dismissNotice(spin)
@@ -54,10 +57,79 @@ async function go(key: string, u: { name: string; to: string; restart: boolean }
   }
 }
 
-/** the chat's menu row: "Update Claude Code", the new version at its right (fork: "Restart to use 2.1.334" on Nix) */
+/** the chat's menu row: "Update Claude Code", the new version at its right (fork: "Restart to use 2.1.334" on Nix;
+ *  "Restart all onto 2.1.334" while other chats on its machine run an older version than the one installed there) */
 export function updateRows(key: string): MenuRow[] {
-  const u = updateOf(getState().chats[key])
-  return u ? [{ icon: 'reload', label: u.restart ? `Restart to use ${u.to}` : `Update ${u.name}`, ...(u.restart ? {} : { value: u.to }), run: () => askUpdate(key) }] : []
+  const c = getState().chats[key], u = updateOf(c), all = c?.finished ? null : c?.agent?.restartAll
+  const rows: MenuRow[] = [
+    ...(u ? [{ icon: 'reload' as const, label: u.restart ? `Restart to use ${u.to}` : `Update ${u.name}`, ...(u.restart ? {} : { value: u.to }), run: () => askUpdate(key) }] : []),
+    // fork: FORK.md "Restart all chats onto a new Claude Code"
+    ...(all ? [{ icon: 'reload' as const, label: `Restart all onto ${all.to}`, value: String(all.n), run: () => askRestartAll(key) }] : []),
+  ]
+  return rows
+}
+
+// fork: Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code"). Every chat of this agent
+// on the chat's machine that runs an older version than the one installed there closes and opens again on its own
+// conversation (service/agent-update.ts restartAll). Asked once, naming them; one that works or asks is never
+// interrupted, only left as it is, and said.
+type Plan = { ok?: boolean; error?: string; name?: string; version?: string; go?: string[]; skip?: { name: string; why: string }[]; done?: string[]; failed?: string[]; words?: string }
+let restarting = false
+
+/** names one per line */
+const Names = ({ list }: { list: string[] }) => <>{list.map((n, i) => <span key={i}><br />{n}</span>)}</>
+
+/** asks which chats first (a dry run), then, once the person says yes, restarts them */
+export async function askRestartAll(key: string) {
+  if (restarting) return
+  let p: Plan
+  const spin = notice('Finding the chats on an older version…', { busy: true })
+  try {
+    p = await act<Plan>({ type: 'agent-restart-all', chat: key, dry: true })
+  } catch (e) {
+    dismissNotice(spin)
+    return void notice(e instanceof Error && e.message ? e.message : 'Restart all did not work.', { tone: 'error' })
+  }
+  dismissNotice(spin)
+  if (p.ok === false) return void notice(p.error || 'Restart all did not work.', { tone: 'error' })
+  const go = p.go ?? [], skip = p.skip ?? [], v = p.version ?? ''
+  if (!go.length && !skip.length) return void notice(`Every chat here already runs ${p.name ?? ''} ${v}.`.replace('  ', ' '), { tone: 'ok' })
+  if (!go.length) return void notice(`Nothing to restart now: ${skip.map((s) => `${s.name} (${s.why})`).join(', ')}. Restart all again once they're done.`, { tone: 'ok', ms: 15_000 })
+  confirm({
+    title: go.length === 1 ? `Restart 1 chat onto ${v}?` : `Restart ${go.length} chats onto ${v}?`,
+    body: (
+      <>
+        {go.length === 1 ? 'This chat closes' : 'These chats close'} and {go.length === 1 ? 'opens' : 'open'} again on {go.length === 1 ? 'its' : 'their'} own conversation{go.length === 1 ? '' : 's'}, on {p.name} {v}:
+        <Names list={go} />
+        {skip.length > 0 && (
+          <>
+            <br />
+            <br />
+            Left as {skip.length === 1 ? 'it is' : 'they are'}, so nothing is cut off:
+            <Names list={skip.map((s) => `${s.name} (${s.why})`)} />
+          </>
+        )}
+      </>
+    ),
+    ok: 'Restart all',
+    run: () => restartAll(key, go.length),
+  })
+}
+
+async function restartAll(key: string, n: number) {
+  restarting = true
+  const spin = notice(n === 1 ? 'Restarting 1 chat…' : `Restarting ${n} chats…`, { busy: true })
+  try {
+    const r = await act<Plan>({ type: 'agent-restart-all', chat: key })
+    dismissNotice(spin)
+    if (r.ok === false) notice(r.error || 'Restart all did not work.', { tone: 'error' })
+    else notice(r.words || 'Restarted.', { tone: r.failed?.length ? 'error' : 'ok', ...(r.skip?.length || r.failed?.length ? { sticky: true } : {}) })
+  } catch (e) {
+    dismissNotice(spin)
+    notice(e instanceof Error && e.message ? e.message : 'Restart all did not work.', { tone: 'error' })
+  } finally {
+    restarting = false
+  }
 }
 
 /** the quiet hint beside the agent line: a small update button, only while a newer version is out */

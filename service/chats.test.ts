@@ -159,3 +159,18 @@ test("an open chat is told when its agent finishes without writing to its log", 
   for (let i = 0; i < 30 && seen.at(-1) !== "done"; i++) await Bun.sleep(100);
   expect(seen.at(-1)).toBe("done");
 });
+
+// fork: Restart all chats onto a new Claude Code (FORK.md): a chat no page has open is read once for the version its
+// agent runs, and not kept
+test("readOnce reads the version of a chat nobody has open, and keeps nothing", async () => {
+  mkdirSync(join(home, ".claude", "projects", "-work-v"), { recursive: true });
+  writeFileSync(join(home, ".claude", "sessions", "4343.json"), JSON.stringify({ pid: 4343, sessionId: "0000bbbb-1111-2222-3333-444455556666" }));
+  writeFileSync(join(home, ".claude", "projects", "-work-v", "0000bbbb-1111-2222-3333-444455556666.jsonl"),
+    JSON.stringify({ parentUuid: null, isSidechain: false, version: "2.1.332", type: "user", message: { role: "user", content: "hi" }, uuid: "u1", timestamp: "2026-11-30T10:00:00Z" }) + "\n");
+  const h = hub();
+  feed(h, "restarted", "t9", { address: "t9", state: "live", argv: ["claude"], cwd: "/work/v", labels: {}, foreground: { name: "claude", pid: 4343, argv: ["claude"], cwd: "/work/v" } });
+  const chats = new Chats(h);
+  const r: any = await chats.readOnce("t9");
+  expect(r.conv.meta.version).toBe("2.1.332");
+  expect(chats.reader("t9")).toBeNull();
+});

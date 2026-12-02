@@ -120,6 +120,17 @@ export class Chats {
   /** The agents whose chats pages follow now (a page open on them). */
   addresses() { return [...this.followed].filter(([, f]) => f.pages.size).map(([a]) => a); }
 
+  /** fork: a chat read once, for what it says of itself now (the version its agent runs: FORK.md "Restart all chats
+   *  onto a new Claude Code"): the followed reader when a page has it open, else its log's newest page, not kept. */
+  async readOnce(addr: string) {
+    const f = this.followed.get(addr);
+    if (f?.ready) return f.reader;
+    const r = readerFor(this.io, addr);
+    await r.locate(await withForeground(addr, this.hub.terminals.get(addr)));
+    await r.pull();
+    return r;
+  }
+
   /** The reader of a chat someone follows now, else null. */
   reader(addr: string) { return this.followed.get(addr)?.reader ?? null; }
 

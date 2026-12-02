@@ -44,6 +44,8 @@ export function updateTo(running, latest) {
 /** The toast after an update: the new version, and what the other chats of that agent on that machine do. */
 export function doneWords(name, version, others) {
   const first = `${name} is now ${version}.`;
+  // fork: the chats still behind, by name (FORK.md "Restart all chats onto a new Claude Code")
+  if (Array.isArray(others)) return others.length ? `${first} ${behindWords(others)}` : first;
   if (!others) return first;
   return `${first} ${others === 1 ? "1 other chat" : `${others} other chats`} on this machine get${others === 1 ? "s" : ""} it when ${others === 1 ? "it restarts" : "they restart"}.`;
 }
@@ -88,4 +90,53 @@ export function parseInstalled(kind, text) {
     // found but won't run (NixOS and a generic Linux build: "Could not start dynamically linked executable")
     broken: path !== "" && !ran,
   };
+}
+
+// fork: Restart all onto a new version (FORK.md "Restart all chats onto a new Claude Code"). After one chat updates,
+// the others of that agent on that machine that still run an older version than the one installed there: named as
+// the app names them, counted, and restarted together on their own conversations, never one mid-turn or asking.
+
+/** The chats that run an older version than `installed` (the same runningVersion() rule as the update button). Each
+ *  chat: { addr, name, meta, startedMs, state }; -> those behind, each with the version it runs. A chat whose version
+ *  can't be told counts as running what is installed (a process just started runs that), so it is never counted. */
+export function behindOf(chats, installed) {
+  if (!installed) return [];
+  return (chats ?? []).map((c) => ({ ...c, running: runningVersion(c.meta, c.startedMs, installed) }))
+    .filter((c) => c.running && newer(installed, c.running));
+}
+
+/** why a chat isn't restarted now, else null: one never interrupted mid-turn or while it asks */
+export function holdOf(state) {
+  return state === "working" ? "working" : state === "blocked" ? "waiting on an answer" : null;
+}
+
+/** Which of the behind chats restart now and which wait, with why: { go, skip: [{ ...chat, why }] } */
+export function planRestart(behind) {
+  const go = [], skip = [];
+  for (const c of behind ?? []) { const why = holdOf(c.state); if (why) skip.push({ ...c, why }); else go.push(c); }
+  return { go, skip };
+}
+
+/** names as a list a person reads: "a", "a and b", "a, b and c" */
+export function listWords(names) {
+  const n = (names ?? []).filter(Boolean);
+  return n.length <= 1 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
+
+/** "5 other chats still run 2.1.332: #a, #b, …", or "" when none: the versions they run when all the same */
+export function behindWords(behind) {
+  const n = (behind ?? []).length;
+  if (!n) return "";
+  const vers = [...new Set(behind.map((c) => c.running))];
+  const ver = vers.length === 1 ? vers[0] : "an older version";
+  return `${n === 1 ? "1 other chat still runs" : `${n} other chats still run`} ${ver}: ${listWords(behind.map((c) => c.name))}.`;
+}
+
+/** What Restart all did, in words: restarted, skipped (and why), failed. */
+export function restartAllWords(version, r) {
+  const parts = [];
+  if (r.done?.length) parts.push(`${listWords(r.done)} ${r.done.length === 1 ? "runs" : "run"} ${version} now.`);
+  if (r.skip?.length) parts.push(`Left as ${r.skip.length === 1 ? "it was" : "they were"}: ${listWords(r.skip.map((s) => `${s.name} (${s.why})`))}. Restart ${r.skip.length === 1 ? "it" : "them"} once done.`);
+  if (r.failed?.length) parts.push(`${listWords(r.failed)} didn't start again: open ${r.failed.length === 1 ? "its chat" : "each chat"} and press Restart.`);
+  return parts.join(" ") || `Every chat already runs ${version}.`;
 }
