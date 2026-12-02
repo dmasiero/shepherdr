@@ -1302,7 +1302,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
         />
       </div>
       <div className="cbar">
-        <AddButtons finger={finger} onFiles={(f) => attach(key, key, f)} />
+        <AddButtons finger={finger} onFiles={(f) => attach(key, key, f)} where={thread.task ? thread.task.name : spaceLabel(snap, thread.place)} />
         <AgentLine
           pick={pick}
           machine={machine}
@@ -1330,14 +1330,18 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
 
 /** +: on a desktop it opens files; on a phone or tablet a menu first: Photos, Files. Photos opens Android's
  *  photo picker straight away, newest first, and one tap on a picture attaches it (one at a time: picking several needs an
- *  Add tap more, measured on Android 15); Files takes several pictures at once */
-export function AddButtons({ finger, onFiles }: { finger: boolean; onFiles: (f: File[]) => void }) {
+ *  Add tap more, measured on Android 15); Files takes several pictures at once. fork: Scan, a third row, opens the
+ *  scanner (scan/scanner.tsx), which hands its PDF to `onFiles` like a picked file; on a desktop + is a menu of Files
+ *  and Scan only where a camera is plugged in, else it opens files as before */
+export function AddButtons({ finger, onFiles, where }: { finger: boolean; onFiles: (f: File[]) => void; where?: string }) {
   const pickFile = useRef<HTMLInputElement>(null)
   const pickPhoto = useRef<HTMLInputElement>(null)
+  const camera = useHasCamera(!finger)
   const take = (e: { target: HTMLInputElement }) => {
     onFiles([...(e.target.files ?? [])])
     e.target.value = ''
   }
+  const scan: MenuRow = { icon: 'scan', label: 'Scan', hint: 'Pages to one PDF', run: () => void openScan(onFiles, where) }
   const plus = (e: { currentTarget: Element }) =>
     finger
       ? openMenu(
@@ -1345,17 +1349,53 @@ export function AddButtons({ finger, onFiles }: { finger: boolean; onFiles: (f: 
           [
             { icon: 'image', label: 'Photos', run: () => pickPhoto.current?.click() },
             { icon: 'doc', label: 'Files', run: () => pickFile.current?.click() },
+            scan,
           ],
           { label: 'Add' },
         )
-      : pickFile.current?.click()
+      : camera
+        ? openMenu(e.currentTarget, [{ icon: 'doc', label: 'Files', run: () => pickFile.current?.click() }, scan], { label: 'Add' })
+        : pickFile.current?.click()
   return (
     <>
-      <IB icon="plus" label={finger ? 'Add' : 'Add files'} onClick={plus} />
+      <IB icon="plus" label={finger || camera ? 'Add' : 'Add files'} onClick={plus} />
       <input ref={pickFile} type="file" multiple hidden onChange={take} />
       {finger && <input ref={pickPhoto} type="file" accept="image/*" hidden data-photo="" onChange={take} />}
     </>
   )
+}
+
+/** fork: the scanner, and OpenCV after it, load only now (scan/scanner.tsx) */
+async function openScan(onFiles: (f: File[]) => void, where?: string) {
+  try {
+    const { openScanner } = await import('./scan/scanner.tsx')
+    openScanner(onFiles, where)
+  } catch {
+    notice('The scanner didn’t load. Check the connection and try again.', { tone: 'error' })
+  }
+}
+
+/** fork: a camera is plugged in (asked only on a desktop: a phone always offers Scan). The device list says so
+ *  without asking for the camera itself. */
+function useHasCamera(ask: boolean): boolean {
+  const [has, setHas] = useState(false)
+  useEffect(() => {
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined
+    if (!ask || !md?.enumerateDevices) return
+    let gone = false
+    const look = () =>
+      void md
+        .enumerateDevices()
+        .then((ds) => !gone && setHas(ds.some((d) => d.kind === 'videoinput')))
+        .catch(() => undefined)
+    look()
+    md.addEventListener?.('devicechange', look)
+    return () => {
+      gone = true
+      md.removeEventListener?.('devicechange', look)
+    }
+  }, [ask])
+  return has
 }
 
 /** what Android's Share sheet put in this box: where it goes, and Change to send it to another space or task */
