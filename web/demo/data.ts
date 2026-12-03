@@ -319,6 +319,13 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     chat('SHOP-12/worker', [a('Search is done. I added an index and cached the top queries.', { at: NOW - 8 * hour - min }), { id: `m${++n}`, who: 'agent', at: NOW - 8 * hour, app: { id: VIEW_ID, server: process.env.SHEPHERDR_DEMO_VIEW_SERVER ?? 'workbench', tool: 'show' } }, me('Does it still find misspelled names?', { at: NOW - hour }), a('Yes: the fuzzy match runs before the cache. I added a test for it.', { at: NOW - hour + 2 * min, suggests: ['Looks good, merge it', 'Show me the diff', 'status?'] })], opusNix),
     chat('BLOG-12/worker', [ask('scr-t42-1', 'Trust this folder?', undefined, ['Trust this folder and start', 'No, stop the task'], { press: true, noNote: true,
       trust: { cli: 'Claude Code', folder: '/Users/sam/dev/blog', waits: "Claude Code won't start in /Users/sam/dev/blog until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run." } })], opus),
+    // fork: (Multi-select picks don't show) a question that takes several answers, alone and as the first step of two
+    chat('EV-13/worker', [a('The level select is drawn. A few choices before I wire it up.'),
+      ask('q-lv', 'Which worlds should show on the level select?', undefined, ['World 1', 'World 2', 'Bonus world', 'Secret world'], { multi: true, other: true }),
+      ask('q-lv2', '', undefined, [], { other: true, parts: [
+        { title: 'Which levels should show a lock?', header: 'Locks', multi: true, choices: [{ label: 'Boss levels' }, { label: 'Bonus levels' }, { label: 'Time trials' }] },
+        { title: 'Show the star count on each level?', header: 'Stars', choices: [{ label: 'Yes' }, { label: 'No' }] },
+      ] })], opus),
     chat('BLOG-10/worker', [a('Fixed it straight in the blog folder, as this space is set up.')], opus),
     chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.')], opus),
     chat('vm:GARDEN-4/worker', permQ().map((x, i) => (i ? x : { ...x, suggests: ['Allow it once'] })), opus),
