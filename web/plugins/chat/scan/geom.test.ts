@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { apply, area, contain, fullQuad, homography, isConvex, orderCorners, outSize, steady, turned, warp, type Quad } from './geom.ts'
+import { apply, area, contain, fromBox, fromSmall, fullQuad, homography, isConvex, orderCorners, outSize, steady, toBox, turned, warp, type Quad } from './geom.ts'
 
 // fork: Scan in the chat's + menu: the page's corners and the straightening
 
@@ -105,4 +105,49 @@ test('a quarter turn swaps width and height', () => {
   expect(turned(30, 40, 90)).toEqual({ w: 40, h: 30 })
   expect(turned(30, 40, 180)).toEqual({ w: 30, h: 40 })
   expect(turned(30, 40, 270)).toEqual({ w: 40, h: 30 })
+})
+
+// fork: Scan capture crops the wrong page: the picture's pixels, the small copy the page is looked for in, the screen
+
+test('a quad found in a rounded small copy lands on the full picture’s own pixels, each axis by its own ratio', () => {
+  // 1080×1920 shrunk to a 400 long side is 225×400 exactly; 1440×1920 is 300×400; 1366×1024 rounds to 400×300 (299.9)
+  for (const [w, h] of [[1080, 1920], [1440, 1920], [1366, 1024], [1920, 1080], [3840, 2160]]) {
+    const k = 400 / Math.max(w, h)
+    const sw = Math.round(w * k)
+    const sh = Math.round(h * k)
+    const corners: Quad = [{ x: 0, y: 0 }, { x: sw, y: 0 }, { x: sw, y: sh }, { x: 0, y: sh }]
+    expect(fromSmall(corners, sw, sh, w, h)).toEqual(fullQuad(w, h))
+    const mid = fromSmall([{ x: sw / 2, y: sh / 2 }, corners[1], corners[2], corners[3]], sw, sh, w, h)[0]
+    near(mid.x, w / 2)
+    near(mid.y, h / 2)
+  }
+})
+
+test('a point of the camera’s picture to the screen and back (contain), portrait and landscape, phone and Fold', () => {
+  const cases = [
+    { w: 1080, h: 1920, bw: 390, bh: 714 }, // a phone, a portrait camera: full width, bands above and below
+    { w: 1920, h: 1080, bw: 390, bh: 714 }, // a phone, a landscape picture: bands above and below
+    { w: 1440, h: 1920, bw: 412, bh: 670 }, // the Fold folded
+    { w: 1920, h: 1080, bw: 841, bh: 571 }, // the Fold open: bands at the sides
+  ]
+  for (const { w, h, bw, bh } of cases) {
+    const f = contain(w, h, bw, bh)
+    // the picture's corners sit on the shown picture's edges, centred in the box
+    const tl = toBox({ x: 0, y: 0 }, w, h, bw, bh)
+    const br = toBox({ x: w, y: h }, w, h, bw, bh)
+    near(tl.x, f.ox)
+    near(tl.y, f.oy)
+    near(br.x, bw - f.ox)
+    near(br.y, bh - f.oy)
+    expect(Math.min(f.ox, f.oy)).toBeLessThan(1e-9)
+    // and back, for any point of the picture
+    for (const p of [{ x: w * 0.22, y: h * 0.2 }, { x: w * 0.84, y: h * 0.8 }, { x: w / 2, y: h / 2 }]) {
+      const back = fromBox(toBox(p, w, h, bw, bh), w, h, bw, bh)
+      near(back.x, p.x, 1e-6)
+      near(back.y, p.y, 1e-6)
+    }
+  }
+  // a finger in the band outside the picture moves a corner only to the picture's edge
+  expect(fromBox({ x: 195, y: 0 }, 1920, 1080, 390, 714)).toEqual({ x: 960, y: 0 })
+  expect(fromBox({ x: -50, y: 900 }, 1080, 1920, 390, 714)).toEqual({ x: 0, y: 1920 })
 })

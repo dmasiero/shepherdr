@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as RKe
 import { confirm, escapeFirst, layersNow, openDialog, openMenu } from '@client/overlay.tsx'
 import { notice } from '@client/kernel.ts'
 import { cx, I } from '@client/ui.tsx'
-import { contain, fullQuad, orderCorners, outSize, scaleQuad, steady, turned, warp, type Quad } from './geom.ts'
+import { contain, fromBox, fromSmall, fullQuad, orderCorners, outSize, steady, toBox, turned, warp, type Quad } from './geom.ts'
 import { makePdf, scanName } from './pdf.ts'
 import { cellAt, move, pageWords, removeAt, replaceAt, sizeWords, turn, type Page } from './pages.ts'
 import { findPage, loadCv } from './detect.ts'
@@ -163,16 +163,21 @@ async function pageFromFile(f: File): Promise<Page> {
   c.getContext('2d')!.drawImage(bmp, 0, 0, w, h)
   bmp.close?.()
   const px = c.getContext('2d')!.getImageData(0, 0, w, h)
-  let quad = fullQuad(w, h)
+  // no OpenCV: the whole photo, cropped by hand
+  return pageFrom(await toBlob(c, 0.92), px, (await pageIn(c)) ?? fullQuad(w, h))
+}
+
+/** fork: Scan capture crops the wrong page. The page in a full-size picture, found as the crop's "Find the page" finds
+ *  it (a small copy, scaled back up), or null: none found, or OpenCV not there (yet). */
+async function pageIn(src: HTMLCanvasElement): Promise<Quad | null> {
   try {
     const { cv } = await loadCv()
-    const small = shrink(c, LOOK_SIDE)
+    const small = shrink(src, LOOK_SIDE)
     const q = findPage(cv, small.px)
-    if (q) quad = scaleQuad(q, 1 / small.k)
+    return q ? up(q, small) : null
   } catch {
-    /* no OpenCV: the whole photo, cropped by hand */
+    return null
   }
-  return pageFrom(await toBlob(c, 0.92), px, quad)
 }
 
 /** a small copy of a picture, its long side `side`, and how much smaller it is */
@@ -183,8 +188,11 @@ function shrink(src: CanvasImageSource & { width?: number; height?: number; vide
   const c = canvas(Math.round(W * k), Math.round(H * k))
   const g = c.getContext('2d', { willReadFrequently: true })!
   g.drawImage(src, 0, 0, c.width, c.height)
-  return { px: g.getImageData(0, 0, c.width, c.height), k }
+  return { px: g.getImageData(0, 0, c.width, c.height), W, H }
 }
+
+/** fork: Scan capture crops the wrong page. A quad found in a small copy, in the full picture's pixels. */
+const up = (q: Quad, small: ReturnType<typeof shrink>) => fromSmall(q, small.px.width, small.px.height, small.W, small.H)
 
 /* ---------- the camera ---------- */
 
@@ -249,14 +257,25 @@ function Camera({ pages, retake, where, onShot, onDone, onClose }: { pages: Page
       cv = c.cv
     })
     let last: Quad | null = null
+    // fork: Scan capture crops the wrong page. One look that misses the page (a blur, a shadow) no longer blinks the
+    // outline away: it goes after three in a row.
+    let misses = 0
+    let dims = ''
     const t = setInterval(() => {
       const v = video.current
       if (!cv || !v || v.readyState < 2 || !v.videoWidth) return
+      // the picture turned or changed size (the phone turned, the Fold opened): the last outline is of another picture
+      const d = `${v.videoWidth}x${v.videoHeight}`
+      if (d !== dims) {
+        dims = d
+        last = null
+      }
       try {
         const small = shrink(v, LOOK_SIDE)
         const q = findPage(cv, small.px)
-        const full = q ? scaleQuad(q, 1 / small.k) : null
-        last = full ? steady(last, full, Math.max(v.videoWidth, v.videoHeight)) : null
+        const full = q ? up(q, small) : null
+        misses = full ? 0 : misses + 1
+        last = full ? steady(last, full, Math.max(v.videoWidth, v.videoHeight)) : misses < 3 ? last : null
         quadRef.current = last
         setQuad(last)
       } catch {
@@ -266,9 +285,13 @@ function Camera({ pages, retake, where, onShot, onDone, onClose }: { pages: Page
     return () => clearInterval(t)
   }, [cvOn, cam.at])
 
+  // fork: Scan capture crops the wrong page. A ref, not only the state: two taps before React draws again both saw
+  // busy false and took two pages.
+  const shooting = useRef(false)
   const shoot = async () => {
     const v = video.current
-    if (busy || !v || !v.videoWidth) return
+    if (shooting.current || !v || !v.videoWidth) return
+    shooting.current = true
     setBusy(true)
     setFlash((n) => n + 1)
     try {
@@ -279,10 +302,14 @@ function Camera({ pages, retake, where, onShot, onDone, onClose }: { pages: Page
       g.drawImage(v, 0, 0, w, h)
       const px = g.getImageData(0, 0, w, h)
       const shot = await toBlob(c, 0.92)
-      onShot(await pageFrom(shot, px, quadRef.current ?? fullQuad(w, h)))
+      // The page is looked for again in the very frame taken, as the crop's "Find the page" does: the live outline is
+      // up to a look (220 ms) old and smoothed over several, and the phone moves as the finger taps. Only where that
+      // frame shows no page is the outline last shown used, else the whole frame.
+      onShot(await pageFrom(shot, px, (cvOn ? await pageIn(c) : null) ?? quadRef.current ?? fullQuad(w, h)))
     } catch (e) {
       notice(`The page wasn’t taken: ${(e as Error).message}`, { tone: 'error' })
     } finally {
+      shooting.current = false
       setBusy(false)
     }
   }
@@ -445,6 +472,15 @@ function Review({ pages, setPages, onBack, onRetake, onCrop, onAttach }: { pages
     return cellAt(x, y, { left: t.left, top: t.top, cols, w: t.width, h: t.height, gap, count: pages.length })
   }
 
+  // fork: Scan capture crops the wrong page. A tap opens the page's crop on its click, never on pointerup: opened on
+  // pointerup, the click that the same tap still sends landed on whatever of the crop was now under the finger
+  // ("Find the page", "Whole photo", Rotate for a page low in the grid) and changed the crop by itself.
+  const noTap = useRef(0)
+  const open = (i: number) => (e: { target: EventTarget }) => {
+    if ((e.target as Element).closest('.smore') || Date.now() - noTap.current < 400) return
+    onCrop(i)
+  }
+
   /** press on a page: a finger holds it a moment to pick it up, a mouse moves it a little */
   const press = (i: number) => (e: RPointerEvent<HTMLElement>) => {
     if ((e.target as Element).closest('.smore') || e.button > 0) return
@@ -487,7 +523,10 @@ function Review({ pages, setPages, onBack, onRetake, onCrop, onAttach }: { pages
       if (held && d) {
         setPages((ps) => move(ps, d.from, d.to))
         setDrag(null)
-      } else if (u?.type === 'pointerup' && !moved) onCrop(i)
+      }
+      // fork: Scan capture crops the wrong page. A held or moved press is no tap: the click that follows it doesn't
+      // open the crop (open), which waits for the click.
+      if (held || moved || u?.type !== 'pointerup') noTap.current = Date.now()
     }
     addEventListener('pointermove', onMove)
     addEventListener('pointerup', end)
@@ -573,7 +612,7 @@ function Review({ pages, setPages, onBack, onRetake, onCrop, onAttach }: { pages
             if (held && p === held)
               return <div key={p.id} className="stile hole" aria-hidden="true" />
             return (
-              <div key={p.id} className={cx('stile', busyAt === p.id && 'busy')} onPointerDown={press(i)} onContextMenu={(e) => e.preventDefault()}>
+              <div key={p.id} className={cx('stile', busyAt === p.id && 'busy')} onPointerDown={press(i)} onClick={open(i)} onContextMenu={(e) => e.preventDefault()}>
                 <img src={p.url} alt={`Page ${at + 1}`} draggable={false} />
                 <span className="snum">{at + 1}</span>
                 <button type="button" className="smore" aria-label={`Page ${at + 1}: more`} onClick={menu(i)}>
@@ -650,7 +689,7 @@ function Crop({ page, n, onCancel, onDone }: { page: Page; n: number; onCancel: 
         const small = shrink(bmp as unknown as CanvasImageSource & { width: number; height: number }, LOOK_SIDE)
         bmp.close?.()
         const q = findPage(cv, small.px)
-        if (!gone) setFound(q ? scaleQuad(q, 1 / small.k) : null)
+        if (!gone) setFound(q ? up(q, small) : null)
       } catch {
         if (!gone) setFound(null)
       }
@@ -661,7 +700,7 @@ function Crop({ page, n, onCancel, onDone }: { page: Page; n: number; onCancel: 
   }, [page.shot])
 
   const fit = contain(page.shotW, page.shotH, room.w, room.h)
-  const toScreen = (p: { x: number; y: number }) => ({ x: fit.ox + p.x * fit.k, y: fit.oy + p.y * fit.k })
+  const toScreen = (p: { x: number; y: number }) => toBox(p, page.shotW, page.shotH, room.w, room.h)
 
   const grab = (i: number) => (e: RPointerEvent<HTMLElement>) => {
     e.preventDefault()
@@ -674,10 +713,14 @@ function Crop({ page, n, onCancel, onDone }: { page: Page; n: number; onCancel: 
     } catch {
       /* gone */
     }
+    // fork: Scan capture crops the wrong page. The corner keeps its distance from the finger: the handle is 44 px,
+    // and a finger landing off its middle used to pull the corner under the finger at the first move.
+    const at = toScreen(quad[i])
+    const dx = e.clientX - r.left - at.x
+    const dy = e.clientY - r.top - at.y
     const onMove = (m: PointerEvent) => {
-      const x = Math.min(Math.max((m.clientX - r.left - fit.ox) / fit.k, 0), page.shotW)
-      const y = Math.min(Math.max((m.clientY - r.top - fit.oy) / fit.k, 0), page.shotH)
-      setQuad((q) => q.map((p, j) => (j === i ? { x, y } : p)) as Quad)
+      const p = fromBox({ x: m.clientX - r.left - dx, y: m.clientY - r.top - dy }, page.shotW, page.shotH, room.w, room.h)
+      setQuad((q) => q.map((c, j) => (j === i ? p : c)) as Quad)
     }
     const up = () => {
       h.removeEventListener('pointermove', onMove)
