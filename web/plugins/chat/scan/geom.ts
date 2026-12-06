@@ -165,7 +165,25 @@ export function contain(w: number, h: number, bw: number, bh: number): { k: numb
   return { k, ox: (bw - w * k) / 2, oy: (bh - h * k) / 2 }
 }
 
-export const scaleQuad = (q: Quad, k: number): Quad => q.map((p) => ({ x: p.x * k, y: p.y * k })) as Quad
+
+/** fork: Scan capture crops the wrong page. The coordinate maps, each pure so it is tested (geom.test.ts). */
+
+/** a quad found in a small copy sw×sh of a picture w×h, in the picture's own pixels: each axis by its own ratio, as
+ *  the copy's sides were rounded to whole pixels (one ratio for both put a corner several pixels off) */
+export const fromSmall = (q: Quad, sw: number, sh: number, w: number, h: number): Quad =>
+  q.map((p) => ({ x: (p.x * w) / sw, y: (p.y * h) / sh })) as Quad
+
+/** a point of a picture w×h to where it shows in a box bw×bh (object-fit: contain, the camera's and the crop's) */
+export function toBox(p: Pt, w: number, h: number, bw: number, bh: number): Pt {
+  const f = contain(w, h, bw, bh)
+  return { x: f.ox + p.x * f.k, y: f.oy + p.y * f.k }
+}
+
+/** a point in that box back to the picture's pixels, kept inside the picture */
+export function fromBox(p: Pt, w: number, h: number, bw: number, bh: number): Pt {
+  const f = contain(w, h, bw, bh)
+  return { x: Math.min(Math.max((p.x - f.ox) / f.k, 0), w), y: Math.min(Math.max((p.y - f.oy) / f.k, 0), h) }
+}
 
 /** A steadier outline: the camera's page jumps a few pixels each look. A new quad near the last one (every corner
  *  within `near` of the long side) moves only part of the way; a far one (another page, the phone moved) is taken
