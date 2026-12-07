@@ -1,0 +1,73 @@
+  Listed 1 directory, ran 5 shell commands
+
+● Client matched to Hillside Grocers (repo shopsite) by sender domain; I'm renaming the task and sending the acknowledgement now. · summary
+
+  Ran 6 shell commands
+
+● Acknowledgement went out and Sam's been alerted. Now I'm checking the phone system (read-only).
+
+  Read 1 file, ran 5 shell commands
+
+● Dana's two test calls to the second store at 8:18 and 8:20 were both answered, but each lasted only about 11 seconds. I'm now checking the audio and network history. · summary
+
+  Searched for 1 pattern, listed 1 directory, ran 4 shell commands · 1 failed
+
+● No earlier ticket continues this one; the last Hillside Grocers tickets are from 2025 (intercom after a power cut). Checking which store "bravo" is, then I'll write up.
+
+  Ran 5 shell commands
+
+● T-100: Hillside Grocers – One phone on speaker, one can't talk
+
+  Done so far
+  - Acknowledgement: sent by the guarded chat helper as Pat (message 100, phone category). The ticket is a live chat in inbox 1, so it's not a Billing ticket and the inbox hasn't changed.
+  - Triage: alert, because a client says their phones aren't working. You're assigned and labelled alert-sam, and the triage note is message 101. I also added the support-voice label.
+  - Earlier tickets: none to continue. The last Hillside Grocers tickets (T-1, T-2, T-3, T-4, T-5) were all about the intercom, paging or the alarm line after power outages, and none is
+    still active.
+
+  What I checked on the phone server (read-only)
+  - Everything is registered: all 18 desk phones at both stores (Northgate 101–111, Southgate 201–207) are online with normal latency, as are the intercoms and alarm lines. No calls are in progress.
+  - Dana tested the Southgate store this morning. She called the Southgate number from her cell twice, at 8:18 and 8:20.
+    - Checkout (204) answered the first call, which hung up about 11 seconds later.
+    - Front Office 2 (202) answered the second, which also lasted about 12 seconds.
+    - Those short calls fit "can't communicate". The server shows nothing wrong with them: no errors, normal setup and the usual direct audio path.
+  - Settings look the same as before. The calls connected the same way they have for weeks, and the phones' IP addresses haven't changed.
+  - Likely cause: something on the phones themselves or at the Southgate site, such as a phone stuck in speaker or headset mode, a handset cord, or one-way audio from the site network. I can't tell
+    which phones she means yet, and the server can't show whether audio actually flowed.
+  - Possible next steps for you: place a test call to Checkout and Front Office 2, or check each phone's audio and speaker/headset settings from its web page. I haven't done either without your OK.
+
+  Reply style: email style with Pat's signature, because the contact's chat status shows offline.
+
+  Draft reply (public, as Pat Lee, to dana reed, dana@example.com, the helpdesk email continuity, no CC)
+
+  ▎ Hello Dana,
+  ▎
+  ▎ Thanks for letting us know. We checked the phone system this morning and all of the phones at both stores are connected. We can also see your two test calls to the Southgate store a little after
+  ▎ 8:15 AM, answered at Checkout and then at Front Office 2.
+  ▎
+  ▎ To narrow this down, could you let us know which phones are having trouble (the store and the name on the phone, such as Checkout or Deli)? For the phone that can't communicate, can neither side
+  ▎ hear the other, or only one side?
+  ▎
+  ▎ For the phone that answers on speaker, please check whether the speaker or headset button is lit while the phone is idle. If it is, pressing it once to turn it off should let calls be answered
+  ▎ with the handset again.
+  ▎
+  ▎ Thank you,
+  ▎ Pat Lee
+  ▎ Network Support Engineer
+  ▎ Example IT
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Send reply
+
+T-100 (Hillside Grocers phones): should I send the draft reply shown above to Dana as Pat, email style since she has left the chat?
+
+❯ 1. Send it
+     Send the draft reply as written.
+  2. Change it first
+     Tell me what to change.
+  3. Hold, I'll call
+     Don't send anything.
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

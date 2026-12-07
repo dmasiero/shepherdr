@@ -842,6 +842,8 @@ function Messages({ thread }: { thread: Thread }) {
     else if (m.text) {
       lastRef = ''
       out.push(<Bubble key={k} msg={m} chat={stub} thread={thread} gap={gap} pending={pending} failed={failed} mark={mark} />)
+      // fork: (Question card shows the message it refers to) words read from its terminal while its log lacks them
+      if (m.fromScreen) out.push(<div key={`${k}:scr`} className="ref" data-from-screen=""><I n="prompt" c="s16" /><span>{m.fromScreen.cut ? 'From its terminal, whose screen cut off the start' : 'From its terminal while it waits'}</span></div>)
     }
     for (const [i, p] of registry.messageParts.entries()) out.push(<p.View key={`${k}:p${i}`} msg={m} chat={stub} thread={thread} />)
     // In the fictional shop conversation the review follows the mock-up, before the later task messages.
