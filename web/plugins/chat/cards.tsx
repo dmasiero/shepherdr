@@ -1,7 +1,7 @@
 // The cards a chat shows when an agent needs the person, in one style: a permission (the command, Decline, Allow
 // once), a question with its quick answers, a plan, a secret asked for by name. Their words come from the agent's own
 // request or its terminal. One answer settles it wherever it shows.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { copyText } from '@client/copy.ts'
 import { focusBox } from '@client/commands.ts'
 import { attempt, has, notice, openTask, useSnap } from '@client/kernel.ts'
@@ -14,6 +14,7 @@ import { terminalQuestion } from '@shared/alerts.ts'
 import { machineLabel, placeDown, placeOf, spaceLabel } from '@shared/view.ts'
 import { SignInCard } from './sign-in.tsx'
 import { Markdown } from './markdown.tsx'
+import { typedInto } from './box-answer.ts'
 
 /** a quiet line where a card was, once it is settled */
 export function DoneRow({ icon = 'check', children }: { icon?: 'check' | 'warn'; children: React.ReactNode }) {
@@ -82,6 +83,15 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
   const [answers, setAnswers] = useState<Step[]>([])
   // "Other…" opened: a box on the card for your own answer
   const [other, setOther] = useState<string | null>(null)
+  // fork: (Typed message answers an open question) the chat box's words go where Other… on the card sends them now:
+  // set below by ways(), for the step showing; none on a card with no Other or one already settled
+  const typed = useRef<((o: string) => void) | null>(null)
+  typed.current = null
+  useEffect(() => {
+    const f = (o: string) => (typed.current ? (typed.current(o), true) : false)
+    typedInto.set(q.id, f)
+    return () => void (typedInto.get(q.id) === f && typedInto.delete(q.id))
+  }, [q.id])
   const down = downLine(snap, place)
   if (q.login) return down || <SignInCard key={q.id} question={q} login={q.login} />
   if (q.sent !== undefined && q.command !== undefined) return <DoneRow>{q.sent === 0 ? 'You allowed this' : 'You declined this'}</DoneRow>
@@ -104,8 +114,10 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
     setTimeout(() => focusBox(chat), 300)
   }
   // body: what your own words answer (the card's last step); else a step of several, where they go on to the next
-  const ways = (body: ((o: string) => Record<string, unknown>) | null, onward?: (o: string) => void) =>
-    !q.other ? null : other === null ? (
+  const ways = (body: ((o: string) => Record<string, unknown>) | null, onward?: (o: string) => void) => {
+    // fork: (Typed message answers an open question) what Other… sends, for the box's words too
+    if (q.other) typed.current = (o) => (body ? void press(acts.card, acts.at, 'other', () => answer(chat, q, body(o.trim()))) : onward?.(o.trim()))
+    return !q.other ? null : other === null ? (
       <>
         <button type="button" className="chip" disabled={busy} onClick={() => setOther('')}>{q.queued && !q.choices.length ? 'Type an answer' : 'Other…'}</button>
         {!q.queued && say('talk', { talk: true }, 'Chat about this', { chip: true, then: talk })}
@@ -120,6 +132,7 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
         button={body ? say('other', body(other.trim()), 'Send', { kind: 'pri', off: !other.trim() }) : <Btn kind="pri" disabled={!other.trim()} onClick={() => onward?.(other.trim())}>Next</Btn>}
       />
     )
+  }
   // a permission: the command, Decline, Allow once
   if (q.command !== undefined) {
     const p = snap && place ? placeOf(snap, place) ?? snap.places.find((x) => x.id === place) : undefined

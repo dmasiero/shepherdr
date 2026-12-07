@@ -17,7 +17,7 @@ import { still } from '@client/motion.ts'
 import { ActBtn, ActError, Btn, cx, Empty, I, IB, useCardActs, useGrow } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
 import { isImage, isVideo } from '@shared/files.ts'
-import type { Chat, Message, Relay, Snapshot, Task, TaskBrief, TurnActivity } from '@shared/types.ts'
+import type { Chat, Message, Question, Relay, Snapshot, Task, TaskBrief, TurnActivity } from '@shared/types.ts'
 import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf } from '@shared/view.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { DoneRow, QuestionCard, SecretCard } from './cards.tsx'
@@ -49,6 +49,7 @@ import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
 import { editedDraft, heldOf, isHeld, ownAsk } from './queued.ts'
+import { ANSWER_HINT, boxRoute, otherBody, retryAnswers, typedInto, type BoxRoute } from './box-answer.ts'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
 import { toggleSpaceTerm, toggleTaskTerm } from '@plugins/terminal/menu.ts'
 
@@ -415,7 +416,7 @@ function Bubble({ msg, chat, thread, gap, pending, failed, mark, onReply }: { ms
       {failed !== undefined && msg.cid && (
         <div className="ref" style={{ justifySelf: 'end', marginTop: 0 }}>
           <span className="c-red">Not sent{failed ? ` · ${failed}` : ''}</span>
-          <span className="lk" role="button" tabIndex={0} onClick={() => retry(msg.cid!)}>Retry</span>
+          <span className="lk" role="button" tabIndex={0} onClick={() => retryOrAnswer(chat, msg.cid!)}>Retry</span>
           <span className="lk" role="button" tabIndex={0} onClick={() => dropOut(msg.cid!)}>Remove</span>
         </div>
       )}
@@ -1076,6 +1077,26 @@ export function applyPick(chat: string, was: Pick, now: Pick, names: { agent: st
   confirm({ title: `Switch to ${names.agent}?`, body: 'This chat starts again on the new agent. Earlier messages stay, above a "New session" line.', ok: 'Switch', run })
 }
 
+/** fork: (Typed message answers an open question) the box's words as the open question's own answer: its card's
+ *  Other… for the step it shows; a card not on the page answers a single question directly. False: nothing took it */
+function answerTyped(chat: string, q: Question, words: string): boolean {
+  const card = typedInto.get(q.id)
+  if (card) return card(words)
+  const body = otherBody(q, words)
+  if (!body) return false
+  void attempt({ type: 'answer', chat, question: q.id, ...body }).then((why) => why && notice(why))
+  return true
+}
+
+/** Retry on one that didn't go: while its chat's question is open, it answers it instead (fork: Typed message answers
+ *  an open question), and leaves the outbox; else it goes again */
+function retryOrAnswer(chat: Chat, cid: string) {
+  const o = getState().outbox.find((x) => x.cid === cid)
+  const q = ownAsk(chat)
+  if (o && q && retryAnswers(q, o) && answerTyped(chat.key, q, o.text)) return dropOut(cid)
+  retry(cid)
+}
+
 function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const key = thread.chat
   const snap = useSnap()!
@@ -1118,10 +1139,11 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
   const machine = snap.places.find((p) => p.id === thread.place)?.machine ?? snap.host
   const pick = pickOf(snap, chat, thread)
-  // a question of its agent's is open: answer it on its card first (nothing closes its dialog for you, so a message
-  // sent now is refused: core/send.js ASKING)
-  const asked = !!ownAsk(chat)
-  const hint = asked ? 'Answer its question above first' : placeholder
+  // a question of its agent's is open: what the box sends answers it, as Other… on its card (fork: Typed message
+  // answers an open question; nothing closes its dialog for you, so a message sent now would be refused: core/send.js
+  // ASKING)
+  const asked = ownAsk(chat)
+  const hint = asked ? ANSWER_HINT : placeholder
   // a message sent while the agent works goes in at once (it steers); only Ctrl/Cmd+Enter asks it to wait its turn.
   // The round button and Enter send only what is in the box, never a suggested reply (those are their own bubbles).
   // In a voice call the box takes no text (TEXT_IN_CALL).
@@ -1144,6 +1166,20 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
     const t = joined(text, pastes.map((p) => p.text))
     if (!t && !files?.length) return
     if (mode === 'cant') return
+    // fork: (Typed message answers an open question) the open question takes it as its own answer; what can't answer
+    // it (files, a ! command) stays in the box, saying why; Ctrl/Cmd+Enter holds it for after the question
+    // (/model never reaches the agent: it stays the picker's)
+    const route: BoxRoute = !files?.length && !pastes.length && modelTyped(t) !== undefined ? { to: 'chat' as const }
+      : boxRoute(asked, { text: t, files: files?.length ?? 0, command: mode === 'run', wait })
+    if (route.to === 'box') return void notice(route.why)
+    if (route.to === 'card') {
+      if (!answerTyped(key, asked!, t)) return void notice('Answer it on its card above')
+      if (sg) spent.add(sg.id)
+      dictatedInto.delete(key)
+      setText('')
+      setPastes(key, () => [])
+      return
+    }
     if (sg) spent.add(sg.id)
     if (mode === 'run') {
       // the command alone, first in the box: a quoted reply, files or a folded paste would go with it and it would be
@@ -1161,7 +1197,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
     }
     if (composing.current) endComposition(ref.current)
     sentRef.current = { text, at: Date.now() }
-    send(key, key, expandPicked(key, t), wait && busy, false, dictatedInto.delete(key) ? 'dictated' : 'typed')
+    send(key, key, expandPicked(key, t), (wait && busy) || (route.to === 'chat' && !!route.hold), false, dictatedInto.delete(key) ? 'dictated' : 'typed')
     setText('')
     setPastes(key, () => [])
     if (shared) putAway()
