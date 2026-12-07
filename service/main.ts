@@ -435,6 +435,10 @@ const watch = new AgentWatch(hub, hcRun, {
 });
 (compat as any).watch = watch;
 watch.start();
+// fork: (Question card shows the message it refers to) the question an agent waits on now (its hook ask, else its
+// screen's dialog card), for the words above it its log still lacks
+live.chats.asking = (a) => asks.of(a).find((x) => x.words?.kind === "questions")?.id ?? (() => { const c = watch.openCard(a); return c?.dialog ? `card:${c.id}` : null; })();
+compat.screenAbove = (a) => live.chats?.above(a) ?? null;
 const jobs = new Jobs(hub, host);
 jobs.watched = () => live.watched();
 jobs.start();

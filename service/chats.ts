@@ -9,6 +9,7 @@ import { ChatReader, kindOf } from "../core/chat-reader.js";
 import { reportMsg, subagentsOf } from "../core/chat-view.js";
 import { spawn } from "./spawn.ts";
 import { CodexQueue, type QueuedQuestion } from "./codex-queue.ts";
+import { logLacksIt, messageAbove } from "../core/screen-message.js"; // fork: (Question card shows the message it refers to)
 
 /** A page following a chat: told the reader (and the terminal now) each time the conversation changes. */
 export type Watcher = (reader: ChatReader, terminal: any) => void;
@@ -25,7 +26,15 @@ type Followed = { reader: ChatReader; pages: Set<Watcher>; busy: boolean; idleSi
   /** its subagents as last told (SHEP-54): one starting, changing state or ending is news for its chat */
   kids?: string;
   codex?: CodexQueue;
-  questions?: QueuedQuestion[] };
+  questions?: QueuedQuestion[];
+  /** fork: (Question card shows the message it refers to) the words above its open question, read from its screen
+   *  while its log lacks them: for that question (its card's id), when last read */
+  above?: Above | null };
+
+/** fork: (Question card shows the message it refers to) what a Claude Code agent wrote above its open question */
+export type Above = { ask: string; text: string; cut: boolean; read: number };
+/** a question's screen is read again at most this often while it waits (its first read may come before it's drawn) */
+const ABOVE_EVERY = 3000;
 
 /** a screen that keeps drawing (a spinner) asks for a read at most this often */
 const NUDGE = 200;
@@ -59,6 +68,9 @@ export class Chats {
   private followed = new Map<string, Followed>();
   private codex = new Set<string>();
   onQuestions: (() => void) | null = null;
+  /** fork: (Question card shows the message it refers to) the card of the question an agent waits on now, if any
+   *  (a hook ask's id, or "card:<id>" for its screen's dialog), set by main */
+  asking: ((addr: string) => string | null) | null = null;
 
   constructor(private hub: Hub) {
     const io = { sh: (script: string, args: string[], on: string | null) => sh(hub, script, args, on) };
@@ -98,6 +110,29 @@ export class Chats {
   }
 
   refresh(addr: string) { return this.tick(addr); }
+
+  /** fork: (Question card shows the message it refers to) the words a Claude Code agent wrote above the question it
+   *  waits on, while its log lacks them (Claude Code logs them only once it's answered), else null. */
+  above(addr: string): Above | null { return this.followed.get(addr)?.above ?? null; }
+
+  /** fork: (Question card shows the message it refers to) reads them from its screen (the core's read, never a key),
+   *  while a question waits and its log has no words after the turn's last step. True when they changed. */
+  private async lookAbove(addr: string, f: Followed, t: any) {
+    const ask = t?.state === "live" && f.reader.kind !== "codex" ? this.asking?.(addr) ?? null : null;
+    if (!ask || !logLacksIt(f.reader.conv?.items ?? [])) {
+      if (!f.above) return false;
+      f.above = null;
+      return true;
+    }
+    if (f.above?.ask === ask && Date.now() - f.above.read < ABOVE_EVERY) return false;
+    // the widest read the core gives: history too (a blocked agent's is its screen only)
+    const r = await this.hub.call<{ text: string }>("terminal.read", { terminal: addr, lines: 400 }, 2000).catch(() => null);
+    const got = typeof r?.text === "string" ? messageAbove(r.text, t?.cols) : null;
+    const was = f.above;
+    // a read that found none (the person scrolled its screen, it redraws) keeps what an earlier read of it found
+    f.above = got ? { ask, ...got, read: Date.now() } : was?.ask === ask ? { ...was, read: Date.now() } : null;
+    return (f.above?.text ?? null) !== (was?.text ?? null) || (f.above?.ask ?? null) !== (was?.ask ?? null);
+  }
 
   watch(addr: string, page: Watcher) {
     const f = this.follow(addr);
@@ -186,6 +221,7 @@ export class Chats {
       let changed = await f.reader.locate(t);
       if (await f.reader.pull()) changed = true;
       if (f.pages.size && await f.reader.lookJobs()) changed = true;
+      if (await this.lookAbove(addr, f, t)) changed = true; // fork: (Question card shows the message it refers to)
       let questions: QueuedQuestion[] = [];
       if (t?.state === "live" && f.reader.kind === "codex") {
         const queue = f.codex ??= new CodexQueue();

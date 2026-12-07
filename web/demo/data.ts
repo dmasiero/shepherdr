@@ -45,6 +45,8 @@ export const tasks: Task[] = [
   task('SHOP-19', 'Product page reviews', P.shop, 'work', { started: NOW - min, repo: 'branch', worktree: true, branch: 'task/product-page-reviews', base: 'main' }),
   task('BLOG-9', 'Dark mode for code blocks', P.blog, 'queued', { afterTitle: 'Fix typo on the About page', desc: 'Adds a dark theme to the code blocks on the blog', agent: undefined }),
   task('SHOP-13', 'Gift cards at checkout', P.shop, 'todo', { desc: 'Lets shoppers pay with a gift card at checkout', agent: undefined }),
+  // fork: (Question card shows the message it refers to) a question whose words Claude Code hasn't logged yet
+  task('NOTES-6', 'Reply to a refund request', P.notes, 'need', { needsAt: NOW - 3 * min, blocked: 'question', report: { msg: 'Should I send the draft reply shown above to Dana?', progress: 80, paused: true } }),
   task('NOTES-5', "Sort last year's notes", P.notes, 'todo', { desc: "Sorts last year's notes into folders by topic", agent: undefined }),
   task('SHOP-10', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 18 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),
   task('SHOP-9', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 48 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),
@@ -246,6 +248,22 @@ const LONG_BRIEF = [
   'Stay inside this change. Do not touch the payment code.',
 ].join('\n')
 
+// fork: (Question card shows the message it refers to) as messageAbove reads it back from a Claude Code screen
+const DEMO_DRAFT = [
+  'Order 1042: Dana bought the walnut desk lamp on 14 November, so she is inside the 30-day window and the lamp is unused.',
+  '',
+  'Draft reply',
+  '',
+  '> Hi Dana,',
+  '>',
+  "> Thanks for writing, and sorry the lamp wasn't what you hoped for. Your order is inside our 30-day window, so you can have a full refund of $89.00 to the card you paid with.",
+  '>',
+  "> Send it back with the prepaid label attached and we'll refund you the day it arrives. It usually shows on your statement within five working days.",
+  '>',
+  '> Thanks,  ',
+  '> Sam',
+].join('\n')
+
 const byPay = { ref: 'SHOP-14', title: 'Switch payment provider', chat: 'SHOP-14/worker' }
 const byPhoto = { ref: 'GARDEN-4', title: 'Photo upload', chat: 'vm:GARDEN-4/worker' }
 /** a message between agents (SHEP-368): one quiet row, in the sender's chat ("to") and the receiver's ("from") */
@@ -329,6 +347,10 @@ export const chats: Record<string, Chat> = Object.fromEntries(
         { title: 'Show the star count on each level?', header: 'Stars', choices: [{ label: 'Yes' }, { label: 'No' }] },
       ] })], opus),
     chat('BLOG-10/worker', [a('Fixed it straight in the blog folder, as this space is set up.')], opus),
+    // fork: (Question card shows the message it refers to) its words above the question, read from its terminal
+    chat('NOTES-6/worker', [a("Dana's refund email is in. Checking her order first.", { at: NOW - 6 * min }), did(NOW - 5 * min, [['run', 'Run grep order-1042 orders.csv', ''], ['read', 'Read refund-policy.md', '']], 'Ran 1 command · read 1 file'),
+      a(DEMO_DRAFT, { at: NOW - 3 * min - 1, fromScreen: {} }),
+      { ...ask('q-refund', 'Should I send the draft reply shown above to Dana?', undefined, ['Send it', 'Change it first', "Hold, I'll call"], { other: true }), at: NOW - 3 * min }], opus),
     chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.')], opus),
     chat('vm:GARDEN-4/worker', permQ().map((x, i) => (i ? x : { ...x, suggests: ['Allow it once'] })), opus),
     chat('SHOP-17/worker', [a("I'm downloading October's invoices. The billing portal sent a sign-in code to your phone, so I need you for this one step.")], opus),

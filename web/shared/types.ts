@@ -632,6 +632,10 @@ export interface Message {
   updated?: number
   /** plain text (yours) or markdown (the agent's) */
   text?: string
+  /** fork: (Question card shows the message it refers to) the agent's words above its open question, read from its
+   *  terminal's screen while its log lacks them (the logged message replaces it once answered); cut: its start was
+   *  above the screen */
+  fromScreen?: { cut?: boolean }
   /** "Answered “Rerun CI on main?”" */
   answered?: string
   /** answered on the question's copy in a space's chat: a link there */

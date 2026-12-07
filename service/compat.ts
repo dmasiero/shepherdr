@@ -20,6 +20,7 @@ import { mentionedIn } from "../core/send.js";
 import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
 import { codexChoice } from "../core/asks.js";
+import { logLacksIt, sameWords } from "../core/screen-message.js"; // fork: (Question card shows the message it refers to)
 import type { QueuedQuestion } from "./codex-queue.ts";
 const { SCREEN, TRUST, trustOf } = SCc as any;
 import { readFileSync } from "node:fs";
@@ -354,6 +355,9 @@ export class Compat {
   queued: ((addr: string) => QueuedQuestion[]) | null = null;
   refreshQuestions: ((addr: string) => Promise<void>) | null = null;
   questionScreen: ((addr: string) => Promise<string | null>) | null = null;
+  /** fork: (Question card shows the message it refers to) the words above an agent's open question, from its screen
+   *  (service/chats.ts above), set by main */
+  screenAbove: ((addr: string) => { ask: string; text: string; cut: boolean } | null) | null = null;
 
   /** This machine's artifacts (service/artifacts.ts), set by main: notes and answers go through it. */
   artifacts: { say(id: string, v: number, text: string, spot?: string): Promise<unknown> } | null = null;
@@ -900,7 +904,18 @@ export class Compat {
     }
     // what the agent asks now, as cards where they were asked (placeByTime below)
     const cardsFrom = messages.length;
-    for (const a of addr ? this.asks?.of(addr) ?? [] : []) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: this.question(a, key) });
+    // fork: (Question card shows the message it refers to) what the agent wrote above the question it waits on, which
+    // Claude Code logs only once it's answered: read from its screen until then, just above its card
+    const up = addr && reader.kind !== "codex" ? this.screenAbove?.(addr) ?? null : null;
+    const lastSaid = [...items].reverse().find((x: any) => x.kind === "agent" && x.text)?.text;
+    const above = (id: string, at: number) => {
+      if (up?.ask !== id || !logLacksIt(items) || sameWords(lastSaid, up.text)) return;
+      messages.push({ id: `above:${id}`, who: "agent", at: at - 1, text: up.text, fromScreen: up.cut ? { cut: true } : {} });
+    };
+    for (const a of addr ? this.asks?.of(addr) ?? [] : []) {
+      above(a.id, a.at);
+      messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: this.question(a, key) });
+    }
     if (codexCard) messages.push({ id: `ask:cq:${codexCard.id}`, who: "agent", at: codexCard.at ?? Date.now(), question: codexQuestion(codexCard, key) });
     for (const a of (this.secrets?.asks() ?? []).filter((x) => x.address === addr)) messages.push({ id: a.id, who: "agent", at: a.at, secret: this.secretAsk(a) } as Message);
     // asks that closed, as the window's quiet lines ("✓ Run: npm test · Allowed in the chat"); a question's own line is
@@ -915,7 +930,10 @@ export class Compat {
     // its start screens (core/screens.js): an open one as its card, the rest a line saying how they went
     const screens = (who: string, ref: string | null, by?: { ref: string; title: string; chat: string }) => {
       for (const c of watch?.cardsOf?.(who) ?? []) {
-        if (c.state === "open") messages.push({ id: `card:${c.id}`, who: "agent", at: c.opened, question: this.screenQuestion(c, key, by) });
+        if (c.state === "open") {
+          if (!by) above(`card:${c.id}`, c.opened); // fork: (Question card shows the message it refers to)
+          messages.push({ id: `card:${c.id}`, who: "agent", at: c.opened, question: this.screenQuestion(c, key, by) });
+        }
         else messages.push(quiet(`se:${c.id}`, c.opened, `${ref ? `${ref} · ` : ""}${SCREEN.ended(c.cli, c.how, c.dialog)}`));
       }
     };
