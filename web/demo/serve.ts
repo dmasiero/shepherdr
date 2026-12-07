@@ -148,6 +148,9 @@ function action(a: Record<string, any>): unknown {
     if (a.type === 'held-now') say(h.chat, { who: 'you', text: h.text, cid: h.cid })
     return { ok: true }
   }
+  // as core/send.js: a message for an agent blocked on its own question is refused (ASKING)
+  // (the service's own no: 400 with its words, service/main.ts)
+  if (a.type === 'send' && !a.hold && chats[a.chat]?.messages.some((m) => m.question?.other && !m.question.by && m.question.sent === undefined && !m.question.closed)) return new Response("It's asking you something. Answer that in its terminal first.", { status: 400 })
   if (a.type === 'send') {
     // as the service gives your message back from the log: its words, then each file under them, a moment later
     const paths: string[] = Array.isArray(a.attachments) ? a.attachments.filter(Boolean) : []
@@ -191,6 +194,8 @@ function action(a: Record<string, any>): unknown {
   }
   if (a.type === 'answer') {
     for (const c of Object.values(chats)) for (const m of c.messages) if (m.question?.id === a.question) { m.question = a.talk ? { ...m.question, closed: 'Left to talk over in the chat' } : { ...m.question, sent: a.other ? -1 : a.choice ?? 0, said: a.other || m.question.choices[a.choice ?? 0]?.label, ...(a.byVoice ? { via: 'voice' as const } : {}) }; pushChat(c.key) }
+    // fork: (Typed message answers an open question) the notes chat's own question: its agent answers your words
+    if (a.question === 'q-chase') return setTimeout(() => say(a.chat, { text: a.other ? 'Checking ending 7788 has $5,402.17 available. Still want me to pay the $2,213.64?' : a.choice === 1 ? "OK, I won't pay it." : 'Paid. It shows as pending on the account.' }), 800), { ok: true }
     const t = a.question === 'q-pay' ? 'SHOP-14' : 'vm:GARDEN-4'
     patchTask(t, { status: 'work', blocked: undefined, report: { msg: 'Carrying on' } })
     if (a.byVoice && a.question === 'q-pay') setTimeout(() => say('SHOP-14/worker', { text: "Going with Stripe. I'll tell you when it's ready." }), 500)
@@ -368,7 +373,7 @@ Bun.serve<Sock['data'], never>({
     // fork: the "@~/" list's folders (SHEP-50), a fictional home
     if (path === '/api/paths') return Response.json({ entries: DEMO_HOME[(url.searchParams.get('dir') ?? '~/').replace(/^~\//, '')] ?? [] })
     // fork: an action may answer later (Restart all's wait)
-    if (path === '/api/action') return Response.json((await action((await req.json()) as Record<string, any>)) ?? { ok: true })
+    if (path === '/api/action') { const r = await action((await req.json()) as Record<string, any>); return r instanceof Response ? r : Response.json(r ?? { ok: true }) }
     if (path === '/api/upload') {
       const f = (await req.formData()).get('file') as File | null
       const name = (f?.name || 'file').replace(/[^\w.-]/g, '_')

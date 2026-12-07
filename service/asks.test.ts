@@ -202,3 +202,24 @@ test("a one-question card through the answer action: a pick, several picks, or t
   const got = (id: string) => JSON.parse(readFileSync(join(dir, "ans", `${id}.json`), "utf8")).hookSpecificOutput.decision.updatedInput.answers["Which sizes?"];
   expect([got("t61.100.1"), got("t62.100.1"), got("t63.100.1")]).toEqual(["M", "S, M", "XL"]);
 });
+
+// fork: (Typed message answers an open question) the chat box's words answer another machine's question as its Other
+// (cards.tsx typedInto, chat client answerTyped): through herdr-core's link, the hook's own answer, no keys typed
+test("another machine's question answered with the chat box's words, as Other", async () => {
+  const there = mkdtempSync(join(tmpdir(), "shep-asks-m5-"));
+  const td = join(there, "data", "chat-asks");
+  for (const d of ["req", "ans", "end"]) mkdirSync(join(td, d), { recursive: true });
+  writeFileSync(join(td, "req", "t14.1700000000.9.json"), JSON.stringify({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Pay $2,213.64 to Chase?", header: "Pay", options: [{ label: "Yes, pay it" }, { label: "No" }] }] } }));
+  const hub: any = { async call(_m: string, p: any) {
+    const r = Bun.spawnSync(p.argv, { env: { ...process.env, HERDR_APP_HOME: there }, stdin: p.input ? Buffer.from(p.input, "base64") : "ignore" });
+    return { code: r.exitCode, stdout: Buffer.from(r.stdout).toString("base64") };
+  } };
+  const asks = new Asks();
+  asks.remote(hub, () => ["m5/t14"]);
+  await (asks as any).poll();
+  const { act } = await import("./actions.ts");
+  await act({} as any, { type: "answer", chat: "m5:t14", question: "m5/t14.1700000000.9", other: "what is current balance of 7788?" }, { asks } as any);
+  const d = JSON.parse(readFileSync(join(td, "ans", "t14.1700000000.9.json"), "utf8")).hookSpecificOutput.decision;
+  expect(d.updatedInput.answers).toEqual({ "Pay $2,213.64 to Chase?": "what is current balance of 7788?" });
+  expect(asks.of("m5/t14").length).toBe(0);
+});
