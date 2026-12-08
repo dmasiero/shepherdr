@@ -192,10 +192,20 @@ function action(a: Record<string, any>): unknown {
     } else setTimeout(() => say(a.chat, { text: a.chat.endsWith('/worker') ? "Thanks. I'll take that on board and carry on." : 'Got it. This demo only shows the screens: nothing is wired to a real agent.' }), 1200)
     return { ok: true, at: Date.now() }
   }
+  // fork: (Files answer an open question) the box's files for an answer: already where the demo's agent is
+  if (a.type === 'answer-files') return { ok: true, paths: Array.isArray(a.attachments) ? a.attachments : [] }
   if (a.type === 'answer') {
-    for (const c of Object.values(chats)) for (const m of c.messages) if (m.question?.id === a.question) { m.question = a.talk ? { ...m.question, closed: 'Left to talk over in the chat' } : { ...m.question, sent: a.other ? -1 : a.choice ?? 0, said: a.other || m.question.choices[a.choice ?? 0]?.label, ...(a.byVoice ? { via: 'voice' as const } : {}) }; pushChat(c.key) }
+    // fork: (Files answer an open question) as the service shows an answer that carried files: the words, each file under them
+    const lines = String(a.other ?? '').split('\n'), files = lines.filter((l) => uploaded.has(l.trim())).map((l) => l.trim())
+    const other = files.length ? lines.filter((l) => !uploaded.has(l.trim())).join('\n').trim() : a.other
+    for (const c of Object.values(chats)) for (const [i, m] of c.messages.entries()) if (m.question?.id === a.question) {
+      m.question = a.talk ? { ...m.question, closed: 'Left to talk over in the chat' } : { ...m.question, sent: a.other ? -1 : a.choice ?? 0, said: other || m.question.choices[a.choice ?? 0]?.label, ...(a.byVoice ? { via: 'voice' as const } : {}) }
+      c.messages.splice(i + 1, 0, ...files.map((path, k) => ({ id: `${m.id}:f${k}`, who: 'you', at: Date.now(), file: { name: path.split('/').pop() ?? 'image', path } }) as Message))
+      pushChat(c.key)
+      break
+    }
     // fork: (Typed message answers an open question) the notes chat's own question: its agent answers your words
-    if (a.question === 'q-chase') return setTimeout(() => say(a.chat, { text: a.other ? 'Checking ending 7788 has $5,402.17 available. Still want me to pay the $2,213.64?' : a.choice === 1 ? "OK, I won't pay it." : 'Paid. It shows as pending on the account.' }), 800), { ok: true }
+    if (a.question === 'q-chase') return setTimeout(() => say(a.chat, { text: files.length ? 'I read the statement: $2,213.64 is due Friday, Dec 11, minimum $40.00. Pay the full balance now?' : a.other ? 'Checking ending 7788 has $5,402.17 available. Still want me to pay the $2,213.64?' : a.choice === 1 ? "OK, I won't pay it." : 'Paid. It shows as pending on the account.' }), 800), { ok: true }
     const t = a.question === 'q-pay' ? 'SHOP-14' : 'vm:GARDEN-4'
     patchTask(t, { status: 'work', blocked: undefined, report: { msg: 'Carrying on' } })
     if (a.byVoice && a.question === 'q-pay') setTimeout(() => say('SHOP-14/worker', { text: "Going with Stripe. I'll tell you when it's ready." }), 500)

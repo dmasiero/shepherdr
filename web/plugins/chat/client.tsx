@@ -6,14 +6,15 @@ import { copyText } from '@client/copy.ts'
 import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
 import { boxPart, focusBox, focusChat } from '@client/commands.ts'
-import { act, attempt, definePlugin, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { act, attempt, definePlugin, dismissNotice, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { boxHint, boxSends, enterLines, hasEnterSwitch, useEnterSends } from '@client/phone-enter.ts' // fork: Enter sends on phone (SHEP-123)
 import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
-import { attach, detach, dropOut, retry, reupload, send } from '@client/send.ts'
+import { attach, boxPaths, detach, dropOut, retry, reupload, send, takeBox } from '@client/send.ts'
 import { still } from '@client/motion.ts'
+import { SHOW_AFTER } from '@client/pending.ts'
 import { ActBtn, ActError, Btn, cx, Empty, I, IB, useCardActs, useGrow } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
 import { isImage, isVideo } from '@shared/files.ts'
@@ -49,7 +50,7 @@ import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
 import { editedDraft, heldOf, isHeld, ownAsk } from './queued.ts'
-import { ANSWER_HINT, boxRoute, otherBody, retryAnswers, typedInto, type BoxRoute } from './box-answer.ts'
+import { ANSWER_HINT, boxAnswer, boxRoute, otherBody, retryAnswers, typedInto, type BoxRoute } from './box-answer.ts'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
 import { toggleSpaceTerm, toggleTaskTerm } from '@plugins/terminal/menu.ts'
 
@@ -1090,12 +1091,42 @@ function answerTyped(chat: string, q: Question, words: string): boolean {
   return true
 }
 
+/** fork: (Files answer an open question) a question being answered with files: their copy to the agent's machine is
+ *  on its way, so a second press doesn't answer it twice */
+const answering = new Set<string>()
+
+/** fork: (Files answer an open question) the box's words and files as the open question's answer (boxAnswer): the
+ *  files put where its agent is, then Other with their paths. `paths`: the files' paths here. -> why it didn't, or
+ *  null once answered */
+async function answerWithFiles(chat: string, q: Question, words: string, paths: () => Promise<string[]>): Promise<string | null> {
+  if (answering.has(q.id)) return null
+  answering.add(q.id)
+  // a copy that takes a while (a video to another machine) says so, as a slow action does (kernel tryAct)
+  let spin = 0
+  const slow = setTimeout(() => (spin = notice('Sending the files…', { busy: true })), SHOW_AFTER)
+  try {
+    const r = await boxAnswer(words, {
+      paths,
+      put: async (attachments) => (await act<{ paths: string[] }>({ type: 'answer-files', chat, question: q.id, attachments })).paths,
+      answer: (text) => answerTyped(chat, q, text),
+    })
+    return r.ok ? null : r.why
+  } finally {
+    clearTimeout(slow)
+    if (spin) dismissNotice(spin)
+    answering.delete(q.id)
+  }
+}
+
 /** Retry on one that didn't go: while its chat's question is open, it answers it instead (fork: Typed message answers
- *  an open question), and leaves the outbox; else it goes again */
+ *  an open question; with its files too: Files answer an open question), and leaves the outbox; else it goes again */
 function retryOrAnswer(chat: Chat, cid: string) {
   const o = getState().outbox.find((x) => x.cid === cid)
   const q = ownAsk(chat)
-  if (o && q && retryAnswers(q, o) && answerTyped(chat.key, q, o.text)) return dropOut(cid)
+  if (o && q && retryAnswers(q, o)) {
+    if (!o.files.length) return void (answerTyped(chat.key, q, o.text) ? dropOut(cid) : retry(cid))
+    return void answerWithFiles(chat.key, q, o.text, async () => o.files.map((f) => f.path).filter(Boolean)).then((why) => (why ? notice(why, { tone: 'error' }) : dropOut(cid)))
+  }
   retry(cid)
 }
 
@@ -1169,11 +1200,25 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
     if (!t && !files?.length) return
     if (mode === 'cant') return
     // fork: (Typed message answers an open question) the open question takes it as its own answer; what can't answer
-    // it (files, a ! command) stays in the box, saying why; Ctrl/Cmd+Enter holds it for after the question
+    // it (a ! command) stays in the box, saying why; Ctrl/Cmd+Enter holds it for after the question
     // (/model never reaches the agent: it stays the picker's)
     const route: BoxRoute = !files?.length && !pastes.length && modelTyped(t) !== undefined ? { to: 'chat' as const }
       : boxRoute(asked, { text: t, files: files?.length ?? 0, command: mode === 'run', wait })
     if (route.to === 'box') return void notice(route.why)
+    if (route.to === 'card' && route.files) {
+      // fork: (Files answer an open question) its files go where the agent is first, as a send's do; only once they
+      // all got there is it answered (the words, then their paths) and the box emptied. Else all stays in the box
+      const q = asked!
+      void answerWithFiles(key, q, t, () => boxPaths(key)).then((why) => {
+        if (why) return void notice(why, { tone: 'error' })
+        if (sg) spent.add(sg.id)
+        dictatedInto.delete(key)
+        takeBox(key)
+        setText('')
+        setPastes(key, () => [])
+      })
+      return
+    }
     if (route.to === 'card') {
       if (!answerTyped(key, asked!, t)) return void notice('Answer it on its card above')
       if (sg) spent.add(sg.id)

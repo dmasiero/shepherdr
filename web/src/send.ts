@@ -165,6 +165,20 @@ export function send(key: string, chat: string, text: string, hold = false, alon
   void deliver(cid, pending)
 }
 
+/** fork: (Files answer an open question) the paths of the files in a box (the ones that went up; one still going up
+ *  is waited for), for an answer that takes them instead of a message: they stay in the box until `takeBox` */
+export async function boxPaths(key: string): Promise<string[]> {
+  const boxed = (getState().ui.files[key] ?? []).filter((f) => !f.failed)
+  return Promise.all(boxed.map((f) => (f.path ? Promise.resolve(f.path) : (uploads.get(f.id ?? '') ?? Promise.reject(new Error('The file is gone.'))))))
+}
+
+/** fork: (Files answer an open question) empties a box's files once they went with an answer, as send() does (each
+ *  keeps its picture here for the chat's copy of it) */
+export function takeBox(key: string) {
+  const { [key]: _f, ...files } = getState().ui.files
+  setUI({ files })
+}
+
 /** send again what didn't go through: it moves down to the end, like a new message */
 export function retry(cid: string) {
   const s = getState()
