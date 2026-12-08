@@ -77,6 +77,20 @@ export function sentAs(sends: Sent[], x: { text?: string; at?: number; images?: 
   return s?.cid;
 }
 
+/** fork: (Files answer an open question) an answer's words and the files sent with it: each line that is only the path
+ *  of a file the chat box put up (service/main.ts /api/upload names them web-<time>-<name>, here or copied to the
+ *  agent's machine) is a file, the rest its words. */
+export function answerFiles(text: string): { text: string; paths: string[] } {
+  const paths: string[] = [];
+  const rest = text.split("\n").filter((l) => {
+    const t = l.trim();
+    if (!/^\/\S+$/.test(t) || t.includes("/../") || !/^web-[0-9a-z]+-[^/]+$/.test(base(t))) return true;
+    paths.push(t);
+    return false;
+  });
+  return { text: rest.join("\n").replace(/\n{3,}/g, "\n\n").trim(), paths };
+}
+
 /** The page's sends a message in the log is made of, when the agent got several as one (two sent in a row while it
  *  worked, joined in its box, with a blank line or glued): 2+ of them in the order sent, their words together being its
  *  words. Words alone (no files); each send is one message (taken). */
@@ -794,6 +808,9 @@ export class Compat {
         const mentions = chips.length ? { mentions: chips.map((r: any) => ({ task: machine ? `${machine}:${r.ref}` : r.ref, ref: r.ref ?? `#${r.id}`, title: r.title })) } : {};
         // what it replies to: the message it names, which a press on its line brings into view (the window's goTo)
         const to = x.replyTo && !x.replyTask ? items.slice(0, i).reverse().find((y: any) => (y.kind === "user" || y.kind === "agent") && y.text && names(y.text, String(x.replyTo).slice(0, 60))) : null;
+        // fork: (Files answer an open question) a question's answer that carried the chat box's files: their paths are
+        // files under its words, as a sent message's pictures show (answerFiles)
+        if (x.answer && x.text) { const af = answerFiles(x.text); x = { ...x, text: af.text, paths: [...(x.paths ?? []), ...af.paths] }; }
         if (x.text) messages.push({ id: x.id, who: "you", text: x.text, at: x.at, ...cid, ...(x.replyTo ? { reply: x.replyTask ? { text: x.replyTo, task: String(x.replyTask) } : { text: x.replyTo, ...(to ? { id: to.id, who: to.kind === "user" ? "you" : "agent" } : {}) } } : {}), ...reactions, ...mentions } as Message);
         // the images sent with it, under its words as the window shows them; only files a chat names are ever served
         // (fileOf)

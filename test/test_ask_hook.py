@@ -81,6 +81,20 @@ class AskHook(unittest.TestCase):
         self.assertEqual(json.loads(out), json.loads(ALLOW))
         self.assertFalse(os.path.exists(os.path.join(self.asks, "req", ask + ".json")), "the card closes")
 
+    # fork: (Files answer an open question) the chat box's files answer a question as its Other: the words, then each
+    # file's path on a line of its own (service/asks.ts writes the answer); the hook hands Claude Code exactly that
+    def test_an_other_answer_with_files_reaches_claude_as_written(self):
+        q = "Pay $2,213.64 to Chase?"
+        p = self.start({"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": q, "header": "Pay", "options": [{"label": "Yes"}, {"label": "No"}]}]}})
+        ask = self.waiting()
+        other = "Check the due date first\n\n/home/x/.config/herdr-app/data/chat-attach/web-mq1-statement.png\n\n/var/put/p1/web-mq2-statement.pdf"
+        ans = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedInput": {
+            "questions": [{"question": q, "header": "Pay", "options": [{"label": "Yes"}, {"label": "No"}]}], "answers": {q: other}}}}}
+        with open(os.path.join(self.asks, "ans", ask + ".json"), "w") as f:
+            json.dump(ans, f)
+        got = json.loads(self.out(p))
+        self.assertEqual(got["hookSpecificOutput"]["decision"]["updatedInput"]["answers"][q], other)
+
     def test_answered_in_the_terminal_closes_the_card(self):
         p = self.start()
         ask = self.waiting()

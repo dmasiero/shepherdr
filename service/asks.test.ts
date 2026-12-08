@@ -223,3 +223,57 @@ test("another machine's question answered with the chat box's words, as Other", 
   expect(d.updatedInput.answers).toEqual({ "Pay $2,213.64 to Chase?": "what is current balance of 7788?" });
   expect(asks.of("m5/t14").length).toBe(0);
 });
+
+// fork: (Files answer an open question) the chat box's files with its words, as the question's Other: put where the
+// asking agent is (as a send puts them: hc put to another machine), then their paths after the words in the answer.
+// A copy that fails answers nothing.
+test("the chat box's files answer a question as Other: here as they are, another machine's copied there first", async () => {
+  const { act } = await import("./actions.ts");
+  const { answerText } = await import("../web/plugins/chat/box-answer.ts");
+  const attach = join(home, "data", "chat-attach");
+  mkdirSync(attach, { recursive: true });
+  const pic = join(attach, "web-mq1-statement.png"), pdf = join(attach, "web-mq2-statement.pdf");
+  writeFileSync(pic, "png"); writeFileSync(pdf, "pdf");
+  // here: the paths as they are, then the hook's answer is the words and those paths
+  put("t70.100.1", { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Pay it?", header: "Pay", options: [{ label: "Yes" }, { label: "No" }] }] } });
+  const asks = new Asks();
+  asks.start();
+  const compat = { asks } as any;
+  const r: any = await act({} as any, { type: "answer-files", chat: "p:sp1", question: "t70.100.1", attachments: [pic, pdf] }, compat);
+  expect(r.paths).toEqual([pic, pdf]);
+  await act({} as any, { type: "answer", chat: "p:sp1", question: "t70.100.1", other: answerText("Check the due date", r.paths) }, compat);
+  const d = JSON.parse(readFileSync(join(dir, "ans", "t70.100.1.json"), "utf8")).hookSpecificOutput.decision;
+  expect(d.updatedInput.answers).toEqual({ "Pay it?": `Check the due date\n\n${pic}\n\n${pdf}` });
+  // never a file that wasn't put up from here
+  put("t71.100.1", { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Pay it?", header: "Pay", options: [{ label: "Yes" }] }] } });
+  asks.start();
+  await expect(act({} as any, { type: "answer-files", chat: "p:sp1", question: "t71.100.1", attachments: ["/etc/passwd"] }, compat)).rejects.toThrow("That file isn't one sent from here.");
+  await expect(act({} as any, { type: "answer-files", chat: "p:sp1", question: "t-gone.1.1", attachments: [pic] }, compat)).rejects.toThrow("That question was answered already.");
+
+  // another machine's: hc put to its agent, as a send does; one that fails (too big for the link) answers nothing
+  const bin = mkdtempSync(join(tmpdir(), "shep-asks-hc-")), log = join(bin, "log");
+  writeFileSync(join(bin, "hc"), `#!/bin/sh\necho "$@" >> ${log}\ncase "$3" in *big*) echo '{"error":{"message":"too big"}}' >&2; exit 1;; esac\nprintf '{"path":"/var/put/p1/%s"}' "\${3##*/}"\n`, { mode: 0o755 });
+  const there = mkdtempSync(join(tmpdir(), "shep-asks-m6-")), td = join(there, "data", "chat-asks");
+  for (const x of ["req", "ans", "end"]) mkdirSync(join(td, x), { recursive: true });
+  writeFileSync(join(td, "req", "t15.1700000000.9.json"), JSON.stringify({ tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Pay it?", header: "Pay", options: [{ label: "Yes" }] }] } }));
+  const hub: any = { async call(_m: string, p: any) {
+    const x = Bun.spawnSync(p.argv, { env: { ...process.env, HERDR_APP_HOME: there }, stdin: p.input ? Buffer.from(p.input, "base64") : "ignore" });
+    return { code: x.exitCode, stdout: Buffer.from(x.stdout).toString("base64") };
+  } };
+  const far = new Asks();
+  far.remote(hub, () => ["m6/t15"]);
+  await (far as any).poll();
+  const was = process.env.SHEPHERDR_HC;
+  process.env.SHEPHERDR_HC = join(bin, "hc");
+  try {
+    const big = join(attach, "web-mq3-big.mp4");
+    writeFileSync(big, "mp4");
+    await expect(act({} as any, { type: "answer-files", chat: "m6:t15", question: "m6/t15.1700000000.9", attachments: [pic, big] }, { asks: far } as any)).rejects.toThrow("A file didn't reach that machine.");
+    expect(existsSync(join(td, "ans", "t15.1700000000.9.json"))).toBe(false);
+    const ok: any = await act({} as any, { type: "answer-files", chat: "m6:t15", question: "m6/t15.1700000000.9", attachments: [pic, pdf] }, { asks: far } as any);
+    expect(ok.paths).toEqual(["/var/put/p1/web-mq1-statement.png", "/var/put/p1/web-mq2-statement.pdf"]);
+    expect(readFileSync(log, "utf8")).toContain(`put m6/t15 ${pic} --json`);
+  } finally {
+    if (was === undefined) delete process.env.SHEPHERDR_HC; else process.env.SHEPHERDR_HC = was;
+  }
+});

@@ -49,6 +49,23 @@ async function sendFromChat(...args: Parameters<typeof sendBody>) {
   }
 }
 
+/** A message's files where its agent `a` is: their paths here, or each copied first to its machine (hc put). Never
+ *  some of them quietly: one that can't go throws, and nothing goes. (fork: Files answer an open question: a question's
+ *  Other answer takes its files this same way, "answer-files") */
+async function filesThere(a: string, sent: unknown[]): Promise<string[]> {
+  if (sent.length > MAX_FILES) throw new Error(`At most ${MAX_FILES} files in one message.`);
+  for (const p of sent) if (typeof p !== "string" || !p.startsWith(attachDir() + "/") || p.includes("/../")) throw new Error("That file isn't one sent from here.");
+  // all at once
+  return Promise.all((sent as string[]).map(async (p) => {
+    if (!a.includes("/")) return p;
+    const put = await hc(["put", a, p, "--json"]);
+    let landed: string | null = null;
+    try { landed = JSON.parse(put.stdout || "{}").path ?? null; } catch {}
+    if (put.code !== 0 || !landed) throw new Error("A file didn't reach that machine.");
+    return landed;
+  }));
+}
+
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal
  *  (Claude Code's box clear: core/send.js settleBox), or { waiting } held for the agent's turn; else it throws. */
 async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
@@ -60,18 +77,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null };
   // files sent with it: their paths after the words (copied first to another machine)
   const sent: string[] = Array.isArray(b.attachments) ? b.attachments : [];
-  // never some of them quietly
-  if (sent.length > MAX_FILES) throw new Error(`At most ${MAX_FILES} files in one message.`);
-  for (const p of sent) if (typeof p !== "string" || !p.startsWith(attachDir() + "/") || p.includes("/../")) throw new Error("That file isn't one sent from here.");
-  // all at once
-  const files = await Promise.all(sent.map(async (p) => {
-    if (!a.includes("/")) return p;
-    const put = await hc(["put", a, p, "--json"]);
-    let landed: string | null = null;
-    try { landed = JSON.parse(put.stdout || "{}").path ?? null; } catch {}
-    if (put.code !== 0 || !landed) throw new Error("A file didn't reach that machine.");
-    return landed;
-  }));
+  const files = await filesThere(a, sent);
   const body = [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "", task: typeof b.quoteTask === "string" ? b.quoteTask : null }), ...files].filter(Boolean).join("\n\n");
   // fork: an agent still starting (its CLI's own start screen, such as trust this folder, or its first message not
   // handed over yet) takes nothing typed: Enter there picks a choice ("No, exit" ended a new space's Assistant,
@@ -403,6 +409,14 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // that risks a ban): its card opens the terminal, where the person answers it
     if (b.terminal === true) return { ok: true };
     throw new Error("Answer it in its terminal.");
+  }
+  // fork: (Files answer an open question) the chat box's files, for its words that answer a question as Other: put
+  // where the asking agent is, as a send puts them (filesThere), before anything is answered. -> their paths there,
+  // which go in the Other answer after the words, as a message carries them (web/plugins/chat/box-answer.ts)
+  if (b?.type === "answer-files" && typeof b.question === "string") {
+    const ask = (compat.asks as any)?.open?.get(str(b.question, 200));
+    if (!ask) throw new Error("That question was answered already.");
+    return { ok: true, paths: await filesThere(ask.terminal, Array.isArray(b.attachments) ? b.attachments : []) };
   }
   if (b?.type === "answer" && typeof b.question === "string") {
     // a hook ask's card (its id is the request's): answered as the window's card answers it
