@@ -14,7 +14,7 @@ import time
 
 from . import analytics, rename
 from .base import ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
-from .when import parse_at
+from .when import parse_at, parse_monthly, monthly_next, monthly_words, MONTH_HOW  # fork: (SHEP-133) monthly
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
 from .sessions import session_of
@@ -48,7 +48,7 @@ EVENT_WORDS = {"added": "a task is added", "ready": "a task is ready", "failed":
 RUNS_KEPT = 50
 STALL_MS = 30 * 60000
 HOW = ('Write times like "weekdays 9:00", "daily 9:00,17:30", "mon,thu 8:15", "every 30 minutes", '
-       '"every 2 hours on weekdays from 8:00 to 18:00", "hourly", "once 2026-11-05 9:00" or "once tomorrow 9:00" (this machine\'s time zone).')
+       '"every 2 hours on weekdays from 8:00 to 18:00", "hourly", "once 2026-11-05 9:00" or "once tomorrow 9:00" (this machine\'s time zone). ' + MONTH_HOW)  # fork: (SHEP-133)
 
 
 def parse_days(text):
@@ -93,6 +93,10 @@ def parse_every(text):
     t = re.sub(r"\s+", " ", text.strip().lower())
     if t in ("hourly", "every hour"):
         t = "every 1 hours"
+    # fork: (SHEP-133) a day of the month ("monthly on the 4th 10:00", "quarterly on the 20th 9:00"): when.py
+    monthly = parse_monthly(text, now())
+    if monthly:
+        return monthly
     m = re.fullmatch(r"once (.+)", t)
     if m:
         # The same words as a task's --at (when.py): "once 2026-11-05 9:00", "once tomorrow 9:00", "once fri 8:15".
@@ -122,6 +126,8 @@ def next_run(rule, after):
     """The rule's first time after `after` (ms), or None."""
     if not rule:
         return None
+    if rule["kind"] == "monthly":  # fork: (SHEP-133)
+        return monthly_next(rule, after)
     if rule["kind"] == "once":
         d, hhmm = rule["at"].split(" ")
         at = at_local(datetime.date.fromisoformat(d), hhmm)
@@ -159,6 +165,8 @@ def trigger_words(a):
     if r and r["kind"] == "once":
         d = datetime.datetime.strptime(r["at"], "%Y-%m-%d %H:%M")
         parts.append(f"Once, {d.strftime('%b')} {d.day} at {d.strftime('%H:%M').lstrip('0') or '0'}".replace(" at :", " at 0:"))
+    elif r and r["kind"] == "monthly":  # fork: (SHEP-133) "Monthly on the 4th at 10:00"
+        parts.append(monthly_words(r))
     elif r and r["kind"] == "at":
         times = [x.lstrip("0") if not x.startswith("00") else x[1:] for x in r["times"]]
         parts.append(f"{days_words(r['days'])} at {', '.join(times[:-1]) + ' and ' + times[-1] if len(times) > 1 else times[0]}")
@@ -194,7 +202,9 @@ EVENT_SAID = [(r"checks? (?:fail\w*|(?:are |is |go(?:es)? |turn(?:s)? )?red)|ci 
               (r"needs? (?:me|you|us|the person|someone|attention|an answer)|\basks?\b|has a question", "needs-you"),
               (r"stall\w*|\bstuck\b|goes quiet|went quiet", "stalled"), (r"\badded\b|\bcreated\b|new task", "added"),
               (r"fail\w*|\bstops?\b|stopped|crash\w*", "failed")]
-WHEN_HOW = ('Say when in plain words: a time ("Mondays 9:00", "weekdays 9:00", "every 30 minutes", "once fri 9:00"), an event '
+# fork: (SHEP-133) monthly among the examples
+WHEN_HOW = ('Say when in plain words: a time ("Mondays 9:00", "weekdays 9:00", "every 30 minutes", "monthly on the 4th 10:00", '
+            '"once fri 9:00"), an event '
             '("when a task is merged", "when a task is done", "when checks fail", "when a task is ready", "when a task needs me", '
             '"when a task fails", "when a task stalls", "when a task is added"), or both ("weekdays 9:00, when checks fail").')
 
@@ -228,6 +238,9 @@ def parse_when(text):
 def when_words(a):
     """Its trigger as words `--when` takes back: the time as it was written, then its events."""
     parts = [a["every"]["text"]] if a.get("every") else []
+    if a.get("every", {}).get("kind") == "monthly":
+        # fork: (SHEP-133) its own words, which name the month an "every 3 months" counts from: an edit keeps the cycle
+        parts = [monthly_words(a["every"])]
     if a.get("on"):
         parts.append("when " + " or ".join(EVENT_WORDS[e] for e in a["on"]))
     return ", ".join(parts)
@@ -308,7 +321,9 @@ def auto_view(s, a):
              active=bool(enabled and not a.get("paused") and not a.get("space_paused")), runs=runs, last=runs[-1] if runs else None)
     # machine: None here; shepherdr-task --on <machine> names it (cli.remote), so a list across machines says whose it is
     v.update(ref=auto_ref(s, a), **{"from": from_text(a["from"]) if a.get("from") else None}, folder=s.loc["folder"], machine=None, prefix=s.prefix, every=(a.get("every") or {}).get("text"),
-             trigger=trigger_words(a), enabled=enabled, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
+             trigger=trigger_words(a), enabled=enabled,
+             # fork: (SHEP-133) its next run in this machine's time too, as people read it: "2027-01-04 10:00"
+             next_at=f"{datetime.datetime.fromtimestamp(a['next_run'] / 1000):%Y-%m-%d %H:%M}" if a.get("next_run") else None, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
     if a.get("from"):
         v.update(heard_words(a))
     return v
@@ -345,9 +360,16 @@ def heard_words(a):
     return {"heard": at, "hearing": bool(at and not fe and t - at <= HEARD_STALE_MS), "heard_words": words}
 
 
+def next_words(ms):
+    """"Mon 09:00" within the week (as before); a later run also names its day: "Mon 4 Jan 10:00" (fork: SHEP-133,
+    a monthly schedule's next run is weeks away)."""
+    d = datetime.datetime.fromtimestamp(ms / 1000)
+    return f"{d:%a %H:%M}" if ms - now() < 6 * 86400000 else f"{d:%a} {d.day} {d:%b}" + (f" {d.year}" if d.year != datetime.datetime.fromtimestamp(now() / 1000).year else "") + f" {d:%H:%M}"
+
+
 def auto_line(v):
     state = "paused" if v["paused"] else "stopped with its space (archived or removed; resume runs it again)" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
-                                          (f"next {datetime.datetime.fromtimestamp(v['next_run'] / 1000):%a %H:%M}" if v.get("next_run") else "on events"))
+                                          (f"next {next_words(v['next_run'])}" if v.get("next_run") else "on events"))
     err = (f"  ! {v['last_error']['message']}" if v.get("last_error") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
     heard = f"; {v['heard_words']}" if v.get("heard_words") else ""
@@ -892,7 +914,8 @@ def automations_pass(s, seen, report, feeds=None):
             t = fire(s, a, why, brief)
             report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
-        if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on"):
+        # fork: (SHEP-133) a monthly one past its "until" too
+        if any(w == "time" for w, _ in whys) and a["every"]["kind"] in ("once", "monthly") and not a.get("next_run") and not a.get("on"):
             gone.append(a)
     if gone:
         s.data["automations"] = [a for a in s.data["automations"] if a not in gone]

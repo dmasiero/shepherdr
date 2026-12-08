@@ -421,8 +421,9 @@ def main():
         if fields:
             c.add_argument("--prompt")
             c.add_argument("--prompt-file")
+            # fork: (SHEP-133) monthly among the examples
             c.add_argument("--when", help="when it runs, in one line of plain words: a time (\"Mondays 9:00\", \"every 30 minutes\", "
-                                          "\"once fri 9:00\"), an event (\"when a task is merged\", \"when checks fail\") or both; "
+                                          "\"monthly on the 4th 10:00\", \"once fri 9:00\"), an event (\"when a task is merged\", \"when checks fail\") or both; "
                                           "replaces --every and --on")
             c.add_argument("--every", help=HOW)
             c.add_argument("--on", help="events, comma-separated: " + ", ".join(EVENTS))

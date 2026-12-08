@@ -14,6 +14,9 @@ import { doneWords, isEverything, scheduleLine, schedulesOf, statusWord, taskLin
 const DOING: Record<string, string> = { run: 'Starting a run…', pause: 'Pausing…', resume: 'Resuming…', edit: 'Sending the change…' }
 const act = (x: Schedule, op: string, more: Record<string, unknown> = {}) => tryAct({ type: 'automation', op, id: x.id, place: x.place, name: x.name, ...more }, undefined, DOING[op])
 
+// fork: (SHEP-133) the words When takes, monthly among them, and what a day a month lacks does
+const WHEN_HINT = 'Like “weekdays 9:00”, “every 30 minutes”, “monthly on the 4th 10:00”, “last friday of the month 17:00” or “quarterly on the 20th 9:00”. A day a month doesn’t have (29–31) runs on its last day.'
+
 /** Edit: when it runs and what it does (two plain text fields), the space (and so the machine) and the agent. Save
  *  sends the new words to that space's agent, which sets the trigger, exactly as when it is asked in a chat. */
 function edit(x: Schedule) {
@@ -37,6 +40,8 @@ function edit(x: Schedule) {
             <span>When</span>
             <input className="inp" name="schw" value={when} autoComplete="off" onChange={(e) => setWhen(e.target.value)} />
           </label>
+          {/* fork: (SHEP-133) when it runs next, and the words it takes, a day of the month among them */}
+          <p className="hint">{x.on && x.nextWords ? `Next: ${x.nextWords}. ` : ''}{WHEN_HINT}</p>
           <label className="fld">
             <span>What to do</span>
             <input className="inp" name="schd" value={what} autoComplete="off" onChange={(e) => setWhat(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />

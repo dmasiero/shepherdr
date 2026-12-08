@@ -71,12 +71,17 @@ export const tasks: Task[] = [
   task('EV-15', 'Old export script', '', 'done', { doneAt: NOW - 3 * day, work: work('/Users/sam/dev/exports', 'exports') }),
 ]
 
+// fork: (SHEP-133) the 4th of a month at 10:00: the last one (0) or the next (1), for the demo's monthly schedule
+const fourth = (n: number) => { const d = new Date(NOW); d.setDate(1); d.setMonth(d.getMonth() + n - (new Date(NOW).getDate() >= 4 ? 0 : 1)); d.setDate(4); d.setHours(10, 0, 0, 0); return d }
+const dayWords = (d: Date) => `${d.toLocaleDateString('en', { weekday: 'short' })} ${d.getDate()} ${d.toLocaleDateString('en', { month: 'short' })}`
 const sched = (id: string, name: string, pl: string, when: string, nextWords: string, last: string, what: string, x: Partial<Automation> = {}): Automation => ({ id, name, place: pl, when, what, on: true, next: [], nextWords, last, ...x })
 export const automations: Record<string, Automation[]> = {
   [EV]: [sched('EV-S1', 'Morning brief', EV, 'Every day 7:30', 'tomorrow 7:30', 'today 7:30 · 3 ready, 1 question', 'Tell me what needs me today.'), sched('EV-S2', 'Renew the domain', EV, 'Once · Fri 27 Nov 9:00', '', '', "Remind me to renew the shop's domain.", { once: true })],
   [P.shop]: [
     sched('SHOP-S2', 'Update the changelog', P.shop, 'When a task is merged', '', 'last week, after Fix cart rounding merged', 'Add the merged task to the changelog.'),
     sched('SHOP-S3', 'Look for stuck work', P.shop, 'Every 30 minutes', 'in 12 min', '10:30 · nothing to do', 'Look over #shop. If something is stuck or failing, deal with it or tell me.', { runs: [{ at: NOW - 18 * min, task: 'SHOP-10' }, { at: NOW - 48 * min, task: 'SHOP-9' }] }),
+    // fork: (SHEP-133) a monthly schedule, as service/next.ts says it
+    sched('SHOP-S4', 'Pay the supplier invoice', P.shop, 'Monthly on the 4th at 10:00', `${dayWords(fourth(1))} 10:00`, `${fourth(0).getDate()} ${fourth(0).toLocaleDateString('en', { month: 'short' })} 10:00 · done`, 'Pay the supplier’s monthly invoice and file the receipt.'),
     sched('SHOP-S1', 'Dependency check', P.shop, 'Mondays 9:00', 'in 7 days', 'today 9:00 · 3 packages behind, updating', 'Check for outdated packages and tell me what you find.', { runs: [{ at: today(9), task: 'SHOP-16' }] }),
   ],
   [P.blog]: [sched('BLOG-S1', 'Broken link check', P.blog, 'Every night 2:00', 'in 9h', 'last night 2:00 · 1 link fixed', 'Check every link on the site and fix the broken ones.', { runs: [{ at: today(2), task: 'BLOG-6' }] })],
