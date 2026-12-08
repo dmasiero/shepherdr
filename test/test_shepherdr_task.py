@@ -11982,6 +11982,163 @@ class Schedules32(unittest.TestCase):
             self.ready(id="2", told="  ")
 
 
+class MonthlySchedules(unittest.TestCase):
+    """fork: (SHEP-133) a schedule on a day of the month: "monthly on the 4th 10:00" (and its other wordings), the last
+    day, the first Monday, every 3 months, "until"; a day the month lacks is its last; the next run right across month
+    ends, leap years and DST; a run missed while off runs once; the forms before it are stored as they were."""
+    setUp, auto, round, run_cmd, tick_at, task = (Schedules32.setUp, Schedules32.auto, Schedules32.round, Scheduled.run_cmd,
+                                                  Scheduled.tick_at, Scheduled.task)
+
+    def at(self, *args):
+        import datetime
+        return int(datetime.datetime(*args).timestamp() * 1000)
+
+    def runs(self, words, start, n=6):
+        """The next n runs of these words from `start`, as local "YYYY-MM-DD HH:MM"."""
+        import datetime
+        from shepherdr_task.when import monthly_next, parse_monthly
+        rule, out, x = parse_monthly(words, start), [], start
+        for _ in range(n):
+            x = monthly_next(rule, x)
+            if x is None:
+                break
+            out.append(datetime.datetime.fromtimestamp(x / 1000).strftime("%Y-%m-%d %H:%M"))
+        return out
+
+    def test_the_wordings_doug_tried_all_mean_the_4th(self):
+        from shepherdr_task.when import monthly_words, parse_monthly
+        dec8 = self.at(2026, 12, 8, 12, 0)
+        for words in ("monthly on the 4th 10:00", "monthly 4th 10:00", "4th of each month 10:00", "monthly 4 10:00",
+                      "monthly on the 4th at 10:00", "every month on the 4th at 10am", "10:00 on the 4th of every month",
+                      "Monthly on the 4th at 10:00"):
+            rule = parse_monthly(words, dec8)
+            self.assertEqual((rule["kind"], rule["day"], rule["times"], rule["months"], rule["anchor"]),
+                             ("monthly", 4, ["10:00"], 1, "2027-01"), words)
+            self.assertEqual(monthly_words(rule), "Monthly on the 4th at 10:00", words)
+        self.assertEqual(self.runs("monthly on the 4th 10:00", dec8, 3), ["2027-01-04 10:00", "2027-02-04 10:00", "2027-03-04 10:00"])
+        # the 4th still to come this month: this month's
+        self.assertEqual(self.runs("monthly on the 4th 10:00", self.at(2026, 12, 4, 9, 59), 1), ["2026-12-04 10:00"])
+        self.assertEqual(self.runs("monthly on the 4th 10:00", self.at(2026, 12, 4, 10, 0), 1), ["2027-01-04 10:00"])
+
+    def test_month_ends_and_leap_years(self):
+        jan = self.at(2027, 1, 10, 12, 0)
+        # 29-31: the month's last day when it has none
+        self.assertEqual(self.runs("monthly on the 31st 9:00", jan, 4), ["2027-01-31 09:00", "2027-02-28 09:00", "2027-03-31 09:00", "2027-04-30 09:00"])
+        self.assertEqual(self.runs("monthly on the 30th 9:00", jan, 2), ["2027-01-30 09:00", "2027-02-28 09:00"])
+        self.assertEqual(self.runs("monthly on the 29th 9:00", self.at(2028, 1, 30), 2), ["2028-02-29 09:00", "2028-03-29 09:00"])
+        self.assertEqual(self.runs("monthly on the 29th 9:00", jan, 2), ["2027-01-29 09:00", "2027-02-28 09:00"])
+        for words in ("last day of the month 17:00", "monthly on the last day 17:00", "on the last day of each month at 5pm"):
+            self.assertEqual(self.runs(words, self.at(2028, 1, 31, 18, 0), 3), ["2028-02-29 17:00", "2028-03-31 17:00", "2028-04-30 17:00"], words)
+        # a year end
+        self.assertEqual(self.runs("monthly on the 1st 0:30", self.at(2026, 12, 8), 2), ["2027-01-01 00:30", "2027-02-01 00:30"])
+
+    def test_a_weekday_of_the_month(self):
+        dec8 = self.at(2026, 12, 8, 12, 0)
+        self.assertEqual(self.runs("first monday of the month 9:00", dec8, 3), ["2027-01-04 09:00", "2027-02-01 09:00", "2027-03-01 09:00"])
+        self.assertEqual(self.runs("last friday of each month 16:30", dec8, 3), ["2026-12-25 16:30", "2027-01-29 16:30", "2027-02-26 16:30"])
+        self.assertEqual(self.runs("monthly on the second tuesday 9:00", dec8, 2), ["2027-01-12 09:00", "2027-02-09 09:00"])
+        self.assertEqual(self.runs("monthly on the 4th thu 9:00", dec8, 2), ["2026-12-24 09:00", "2027-01-28 09:00"])
+        with self.assertRaisesRegex(self.Fail, 'say "last monday"'):
+            self.runs("monthly on the fifth monday 9:00", dec8)
+
+    def test_every_3_months_counts_from_its_first_run_or_a_named_month(self):
+        from shepherdr_task.when import monthly_words, parse_monthly
+        dec8, dec21 = self.at(2026, 12, 8, 12, 0), self.at(2026, 12, 21, 12, 0)
+        for words in ("quarterly on the 20th 9:00", "every 3 months on the 20th 9:00", "on the 20th of each quarter at 9:00"):
+            self.assertEqual(self.runs(words, dec8, 3), ["2026-12-20 09:00", "2027-03-20 09:00", "2027-06-20 09:00"], words)
+        # this month's 20th has passed: its first run is January's, and the cycle counts from there
+        self.assertEqual(self.runs("quarterly on the 20th 9:00", dec21, 2), ["2027-01-20 09:00", "2027-04-20 09:00"])
+        self.assertEqual(self.runs("every 3 months on the 20th 9:00 from feb", dec8, 2), ["2027-02-20 09:00", "2027-05-20 09:00"])
+        self.assertEqual(self.runs("every other month on the 1st 8:00", dec8, 2), ["2027-01-01 08:00", "2027-03-01 08:00"])
+        # its words name the month it counts from, so they parse back to the same cycle months later (an edit keeps it)
+        rule = parse_monthly("quarterly on the 20th 9:00", dec8)
+        self.assertEqual(monthly_words(rule), "Quarterly on the 20th at 9:00 from Dec 2026")
+        again = parse_monthly(monthly_words(rule), self.at(2027, 5, 1))
+        self.assertEqual((again["anchor"], again["months"], again["day"]), ("2026-12", 3, 20))
+        self.assertEqual(self.runs(monthly_words(rule), self.at(2027, 5, 1), 1), ["2027-06-20 09:00"])
+
+    def test_until_ends_it(self):
+        from shepherdr_task.when import monthly_words, parse_monthly
+        dec8 = self.at(2026, 12, 8, 12, 0)
+        self.assertEqual(self.runs("monthly on the 4th 10:00 until 2027-03-04", dec8), ["2027-01-04 10:00", "2027-02-04 10:00", "2027-03-04 10:00"])
+        self.assertEqual(self.runs("monthly on the 4th 10:00 until feb 2027", dec8), ["2027-01-04 10:00", "2027-02-04 10:00"])
+        rule = parse_monthly("monthly on the 4th 10:00 until 2031-06-04", dec8)
+        self.assertEqual((rule["until"], monthly_words(rule)), ("2031-06-04", "Monthly on the 4th at 10:00, until 4 Jun 2031"))
+        self.assertEqual(parse_monthly(monthly_words(rule), dec8)["until"], "2031-06-04")
+        self.assertEqual(len(self.runs("monthly on the 4th 10:00 until 2031-06-04", dec8, 100)), 54)
+        with self.assertRaisesRegex(self.Fail, "before its first run"):
+            parse_monthly("monthly on the 4th 10:00 until 2026-12-31", dec8)
+
+    def test_dst_keeps_the_clock(self):
+        import time
+        old = os.environ.get("TZ")
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", old) if old is not None else os.environ.pop("TZ", None), time.tzset()))
+        os.environ["TZ"] = "Europe/Stockholm"
+        time.tzset()
+        # Summer time starts on 28 Mar 2027 and ends on 31 Oct 2027: 9:00 stays 9:00 on both sides
+        self.assertEqual(self.runs("monthly on the 20th 9:00", self.at(2027, 3, 1), 2), ["2027-03-20 09:00", "2027-04-20 09:00"])
+        self.assertEqual(self.runs("last sunday of the month 2:30", self.at(2027, 9, 1), 2)[0], "2027-09-26 02:30")
+        from shepherdr_task.when import monthly_next, parse_monthly
+        r = parse_monthly("monthly on the 20th 9:00", self.at(2027, 3, 1))
+        mar = monthly_next(r, self.at(2027, 3, 1))
+        self.assertEqual(monthly_next(r, mar) - mar, (31 * 24 - 1) * 3600000)  # an hour less: the clock went forward
+
+    def test_refused_words_say_how(self):
+        from shepherdr_task.when import parse_monthly
+        dec8 = self.at(2026, 12, 8, 12, 0)
+        for words, said in (("monthly on the 4th", "Give a time of day too"), ("monthly on the 32nd 9:00", "No month has a day 32"),
+                            ("monthly 9:00", "Which day of the month"), ("monthly on the blue moon 9:00", "Unknown day of the month"),
+                            ("every 13 months on the 1st 9:00", "Every 1 to 12 months"), ("monthly on the 4th 9:00 until someday", "Unknown date")):
+            with self.assertRaisesRegex(self.Fail, said, msg=words):
+                parse_monthly(words, dec8)
+        # words that don't say monthly are left to the other forms, as before
+        self.assertIsNone(parse_monthly("mondays 9:00", dec8))
+        self.assertIsNone(parse_monthly("every 30 minutes", dec8))
+
+    def test_the_forms_before_it_are_stored_as_they_were(self):
+        self.clock = self.at(2026, 12, 8, 12, 0)
+        w = self.au.parse_every
+        self.assertEqual(w("weekdays 9:00"), {"text": "weekdays 9:00", "kind": "at", "days": [0, 1, 2, 3, 4], "times": ["09:00"]})
+        self.assertEqual(w("every 30 minutes"), {"text": "every 30 minutes", "kind": "interval", "minutes": 30, "days": list(range(7)),
+                                                 "from": "00:00", "to": "23:59"})
+        self.assertEqual(w("once 2027-01-04 9:00"), {"text": "once 2027-01-04 9:00", "kind": "once", "at": "2027-01-04 09:00"})
+        with self.assertRaisesRegex(self.Fail, "Unknown day"):
+            w("someday 9:00")
+        self.assertIn("monthly on the 4th 10:00", self.au.HOW)
+        self.assertIn("monthly on the 4th 10:00", self.au.WHEN_HOW)
+
+    def test_a_monthly_schedule_runs_on_its_day_and_once_after_the_machine_was_off(self):
+        self.clock = self.at(2026, 12, 8, 12, 0)
+        a = self.auto("add", title="Loan payment", prompt="Pay the loan.", when="monthly on the 4th 10:00")
+        self.assertEqual((a["next_run"], a["next_at"], a["when"], a["trigger"]),
+                         (self.at(2027, 1, 4, 10, 0), "2027-01-04 10:00", "Monthly on the 4th at 10:00", "Monthly on the 4th at 10:00"))
+        self.assertEqual(self.au.next_words(a["next_run"]), "Mon 4 Jan 2027 10:00")
+        self.assertEqual(self.round(self.at(2027, 1, 4, 9, 59)), [])
+        self.assertEqual(len(self.round(self.at(2027, 1, 4, 10, 0, 10))), 1)
+        self.assertEqual(self.auto("show", id="1")["next_run"], self.at(2027, 2, 4, 10, 0))
+        # off from 1 Feb to 6 Mar: the 4 Feb and 4 Mar runs were missed; one run when it's back, then 4 Apr
+        self.assertEqual(len(self.round(self.at(2027, 3, 6, 8, 0))), 1)
+        self.assertEqual(self.round(self.at(2027, 3, 6, 8, 0, 15)), [])
+        self.assertEqual(self.auto("show", id="1")["next_run"], self.at(2027, 4, 4, 10, 0))
+        self.assertEqual(len(self.started), 2)
+
+    def test_one_past_its_until_leaves_the_list_after_its_last_run(self):
+        self.clock = self.at(2026, 12, 8, 12, 0)
+        self.auto("add", title="Last payments", prompt="Pay.", when="monthly on the 4th 10:00 until 2027-02-10")
+        self.auto("add", title="Rent invoice", prompt="Invoice.", when="monthly on the 20th 9:00")
+        mine = lambda fired: [f["automation"] for f in fired if f["automation"].endswith("A1")]
+        self.assertEqual(len(mine(self.round(self.at(2027, 1, 4, 10, 1)))), 1)
+        self.assertEqual(len(mine(self.round(self.at(2027, 2, 4, 10, 1)))), 1)
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertEqual([a["title"] for a in s.data["automations"]], ["Rent invoice"])
+
+    def test_the_assistant_knows_the_monthly_words(self):
+        """templates/assistant.md (FORK.md's SHEP-133 row): its --when line names the monthly forms."""
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            self.assertIn('monthly: "monthly on the 4th 10:00", "last day of the month 17:00", "first monday of the month 9:00", '
+                          '"quarterly on the 20th 9:00", "monthly on the 4th 10:00 until 2031-06-04"', f.read())
+
+
 class ParallelCollisions(unittest.TestCase):
     """SHEP-320: tasks run in parallel, also on the same lines; a merge collision goes back to the later task's agent
     fast, naming the files and the task that merged first, the card says why in one line, and the merge already asked

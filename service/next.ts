@@ -434,13 +434,34 @@ export function whenWords(a: any): string {
   if (e?.kind === "once" && e.at) {
     const d = new Date(String(e.at).replace(" ", "T"));
     parts.push(Number.isNaN(d.getTime()) ? `Once · ${e.at}` : `Once · ${d.toLocaleDateString("en", { weekday: "short" })} ${d.getDate()} ${d.toLocaleDateString("en", { month: "short" })} ${clock(d)}`);
-  } else if (e?.text) parts.push(cap(String(e.text).trim()));
+  } else if (e?.kind === "monthly") parts.push(monthlyWords(e)); // fork: (SHEP-133)
+  else if (e?.text) parts.push(cap(String(e.text).trim()));
   const events = (Array.isArray(a.on) ? a.on : []).map((x: string) => EVENT_WORDS[x] ?? x);
   if (events.length) parts.push(`When ${events.join(" or ")}`);
   return parts.join(", ") || (typeof a.when === "string" ? a.when : "");
 }
 
-/** "in 12 min", "in 9h", "tomorrow 7:30", "in 7 days" */
+// fork: (SHEP-133) a monthly schedule in the app's voice, as shepherdr-task's when.py monthly_words says it (the same
+// words parse back): "Monthly on the 4th at 10:00", "Monthly on the last Friday at 17:00", "Quarterly on the 20th at
+// 9:00 from Dec 2026", "Monthly on the 4th at 10:00, until 4 Jun 2031".
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const ordinal = (n: number) => `${n}${n % 100 >= 10 && n % 100 <= 20 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
+export function monthlyWords(e: any): string {
+  const step = Number(e.months) || 1;
+  const head = step === 1 ? "Monthly" : step === 3 ? "Quarterly" : `Every ${step} months`;
+  const day = e.day != null ? (e.day === -1 ? "the last day" : `the ${ordinal(Number(e.day))}`)
+    : `the ${e.nth === -1 ? "last" : ["first", "second", "third", "fourth"][Number(e.nth) - 1] ?? ""} ${WEEKDAYS[Number(e.weekday)] ?? ""}`;
+  const times = (Array.isArray(e.times) ? e.times : []).map((x: string) => (x.startsWith("00") ? x.slice(1) : x.replace(/^0/, "")));
+  let out = `${head} on ${day} at ${times.length > 1 ? `${times.slice(0, -1).join(", ")} and ${times[times.length - 1]}` : times[0] ?? ""}`;
+  const [ay, am] = String(e.anchor ?? "").split("-").map(Number);
+  if (step > 1 && ay && am) out += ` from ${MONTHS[am - 1]} ${ay}`;
+  const u = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(e.until ?? ""));
+  if (u) out += `, until ${Number(u[3])} ${MONTHS[Number(u[2]) - 1]} ${u[1]}`;
+  return out;
+}
+
+/** "in 12 min", "in 9h", "tomorrow 7:30", "in 7 days"; further off, its day: "Mon 4 Jan 10:00" (fork: SHEP-133) */
 export function nextWords(at: number | null | undefined, now = Date.now()): string {
   if (!at || at <= now) return "";
   const min = Math.round((at - now) / 60000);
@@ -448,6 +469,8 @@ export function nextWords(at: number | null | undefined, now = Date.now()): stri
   const d = new Date(at), today = new Date(now);
   const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000);
   if (days === 1) return `tomorrow ${clock(d)}`;
+  // fork: (SHEP-133) a monthly schedule's next run is weeks away: its day and time say it better than "in 27 days"
+  if (days > 7) return `${d.toLocaleDateString("en", { weekday: "short" })} ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() !== today.getFullYear() ? ` ${d.getFullYear()}` : ""} ${clock(d)}`;
   if (days > 1) return `in ${days} days`;
   return `in ${Math.round(min / 60)}h`;
 }

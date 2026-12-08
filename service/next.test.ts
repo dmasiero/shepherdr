@@ -139,3 +139,19 @@ test("a browser sign-in request takes over the task's inferred wait until it is 
   hands.settled = "done";
   expect(enrich(snap, f).needs).toEqual([inferred]);
 });
+
+// fork: (SHEP-133) a monthly schedule in the app's voice (as shepherdr-task's monthly_words), and a next run weeks away by its day
+test("a monthly schedule says its day and when it runs next", () => {
+  expect(whenWords({ every: { kind: "monthly", text: "monthly 4 10:00", day: 4, times: ["10:00"], months: 1, anchor: "2027-01" } })).toBe("Monthly on the 4th at 10:00");
+  expect(whenWords({ every: { kind: "monthly", day: -1, times: ["17:00"], months: 1, anchor: "2026-12" } })).toBe("Monthly on the last day at 17:00");
+  expect(whenWords({ every: { kind: "monthly", day: 22, times: ["09:00", "17:30"], months: 1, anchor: "2026-12" } })).toBe("Monthly on the 22nd at 9:00 and 17:30");
+  expect(whenWords({ every: { kind: "monthly", nth: 1, weekday: 0, times: ["09:00"], months: 1, anchor: "2027-01" } })).toBe("Monthly on the first Monday at 9:00");
+  expect(whenWords({ every: { kind: "monthly", nth: -1, weekday: 4, times: ["16:30"], months: 1, anchor: "2026-12" } })).toBe("Monthly on the last Friday at 16:30");
+  expect(whenWords({ every: { kind: "monthly", day: 20, times: ["09:00"], months: 3, anchor: "2026-12" } })).toBe("Quarterly on the 20th at 9:00 from Dec 2026");
+  expect(whenWords({ every: { kind: "monthly", day: 11, times: ["00:30"], months: 2, anchor: "2027-01", until: "2031-06-04" }, on: ["merged"] }))
+    .toBe("Every 2 months on the 11th at 0:30 from Jan 2027, until 4 Jun 2031, When a task is merged");
+  const now = new Date(2026, 11, 8, 12, 0).getTime();
+  expect(nextWords(new Date(2026, 11, 20, 9, 0).getTime(), now)).toBe("Sun 20 Dec 9:00");
+  expect(nextWords(new Date(2027, 0, 4, 10, 0).getTime(), now)).toBe("Mon 4 Jan 2027 10:00");
+  expect(nextWords(now + 7 * 86_400_000, now)).toBe("in 7 days");
+});
