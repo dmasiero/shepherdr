@@ -25,12 +25,19 @@ function save(sizes: Partial<Record<Edge, number>>) {
   }
 }
 
-/** The limits: the list 180 px to 40% of the window (at most 440), the pane 280 px to 60% (at most 820), a wide pane
- *  320 px to 70%, the terminal 80 px up to the chat's height less room for the message box. */
-export function limit(edge: Edge, v: number, width: number, chatHeight: number): number {
-  if (edge === 'side') return clamp(v, 180, Math.min(440, width * 0.4))
-  if (edge === 'pane') return clamp(v, 280, Math.min(820, width * 0.6))
-  if (edge === 'app') return clamp(v, 320, Math.max(320, width * 0.7))
+/** The chat's least width beside the list and the pane, however wide those two are dragged. */
+export const CHAT_MIN = 360
+
+/** The limits: the list 180 px to 40% of the window, the pane 280 px to 60%, a wide pane 320 px to 70%, each also
+ *  leaving the chat CHAT_MIN beside `others` (the width the other split takes), the terminal 80 px up to the chat's
+ *  height less room for the message box.
+ *  fork: (Wider tasks pane on big screens) no fixed caps on the list (was 440 px) and the pane (was 820 px): on a
+ *  5120 px window those won long before 40% and 60%; the chat's least width keeps the two from squeezing it out. */
+export function limit(edge: Edge, v: number, width: number, chatHeight: number, others = 0): number {
+  const room = width - others - CHAT_MIN
+  if (edge === 'side') return clamp(v, 180, Math.max(180, Math.min(width * 0.4, room)))
+  if (edge === 'pane') return clamp(v, 280, Math.max(280, Math.min(width * 0.6, room)))
+  if (edge === 'app') return clamp(v, 320, Math.max(320, Math.min(width * 0.7, room)))
   return clamp(v, 80, Math.max(80, chatHeight - 260))
 }
 
@@ -84,6 +91,9 @@ export function edge(which: Edge, onDoubleTap?: () => void) {
       // the pane on the left (the chat swapped to the right): its width runs from its own left edge
       const pane = el.closest('.shell')?.querySelector<HTMLElement>(':scope > .pane')
       const paneLeft = el.closest('.shell')?.classList.contains('swap') ? pane?.getBoundingClientRect().left ?? null : null
+      // fork: (Wider tasks pane on big screens) the other split's width, so the chat keeps CHAT_MIN between them
+      const other = el.closest('.shell')?.querySelector<HTMLElement>(which === 'side' ? ':scope > .pane' : ':scope > .side')
+      const others = which === 'term' ? 0 : other?.getBoundingClientRect().width ?? 0
       let last = 0
       let far = 0
       el.classList.add('on')
@@ -96,7 +106,7 @@ export function edge(which: Edge, onDoubleTap?: () => void) {
         far = Math.max(far, Math.hypot(ev.clientX - x0, ev.clientY - y0))
         if (touch && far < TAP_PX) return
         const raw = which === 'side' ? ev.clientX - shell.left : which === 'pane' || which === 'app' ? (paneLeft !== null ? ev.clientX - paneLeft : shell.right - ev.clientX) : t0 + (y0 - ev.clientY)
-        last = limit(which, raw, shell.width, chatH)
+        last = limit(which, raw, shell.width, chatH, others)
         document.documentElement.style.setProperty(VAR[which], `${last}px`)
       }
       const end = () => {
