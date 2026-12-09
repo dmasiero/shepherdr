@@ -28,23 +28,50 @@ function save(sizes: Partial<Record<Edge, number>>) {
 /** The chat's least width beside the list and the pane, however wide those two are dragged. */
 export const CHAT_MIN = 360
 
-/** The limits: the list 180 px to 40% of the window, the pane 280 px to 60%, a wide pane 320 px to 70%, each also
+/** The limits: the list 180 px to 40% of the window, the pane 280 px to 80%, a wide pane 320 px to 70%, each also
  *  leaving the chat CHAT_MIN beside `others` (the width the other split takes), the terminal 80 px up to the chat's
  *  height less room for the message box.
  *  fork: (Wider tasks pane on big screens) no fixed caps on the list (was 440 px) and the pane (was 820 px): on a
- *  5120 px window those won long before 40% and 60%; the chat's least width keeps the two from squeezing it out. */
+ *  5120 px window those won long before 40% and 60%; the chat's least width keeps the two from squeezing it out.
+ *  fork: (Tasks pane up to 80%) the pane's share is 80% of the window (upstream: 60%); on a smaller window the chat's
+ *  least width stops it first. */
 export function limit(edge: Edge, v: number, width: number, chatHeight: number, others = 0): number {
   const room = width - others - CHAT_MIN
   if (edge === 'side') return clamp(v, 180, Math.max(180, Math.min(width * 0.4, room)))
-  if (edge === 'pane') return clamp(v, 280, Math.max(280, Math.min(width * 0.6, room)))
+  if (edge === 'pane') return clamp(v, 280, Math.max(280, Math.min(width * 0.8, room)))
   if (edge === 'app') return clamp(v, 320, Math.max(320, Math.min(width * 0.7, room)))
   return clamp(v, 80, Math.max(80, chatHeight - 260))
 }
 
-/** put the remembered sizes on the page */
+/** fork: (Tasks pane up to 80%) the remembered sizes fitted to a window `width` px wide: the list first (to 40%), then
+ *  the pane and a wide pane in what is left beside it, so the chat keeps CHAT_MIN. `side` is the list's width when
+ *  none is remembered. The terminal's height is left as remembered. */
+export function fit(sizes: Partial<Record<Edge, number>>, width: number, side: number): Partial<Record<Edge, number>> {
+  const out: Partial<Record<Edge, number>> = { ...sizes }
+  if (typeof sizes.side === 'number') out.side = limit('side', sizes.side, width, 0)
+  const others = out.side ?? side
+  if (typeof sizes.pane === 'number') out.pane = limit('pane', sizes.pane, width, 0, others)
+  if (typeof sizes.app === 'number') out.app = limit('app', sizes.app, width, 0, others)
+  return out
+}
+
+let fitting = false
+
+/** put the remembered sizes on the page, fitted to the window; again whenever its width changes (a resize, or the
+ *  browser zoomed in: fewer CSS px). The remembered sizes stay as they are, so zooming back out brings them back.
+ *  fork: (Tasks pane up to 80%) upstream set them once at load, so a wide pane zoomed in took the chat's whole room */
 export function applySizes() {
-  const s = load()
-  for (const k of Object.keys(VAR) as Edge[]) if (typeof s[k] === 'number') document.documentElement.style.setProperty(VAR[k], `${s[k]}px`)
+  const root = document.documentElement
+  const s = fit(load(), root.clientWidth || innerWidth, parseFloat(getComputedStyle(root).getPropertyValue('--side')) || 240)
+  for (const k of Object.keys(VAR) as Edge[]) if (typeof s[k] === 'number') root.style.setProperty(VAR[k], `${s[k]}px`)
+  if (fitting) return
+  fitting = true
+  let w = innerWidth
+  addEventListener('resize', () => {
+    if (innerWidth === w) return
+    w = innerWidth
+    applySizes()
+  })
 }
 
 /** two taps this close (ms) and this near (px) are a double tap */
