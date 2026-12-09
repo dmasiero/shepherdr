@@ -28,15 +28,17 @@ function save(sizes: Partial<Record<Edge, number>>) {
 /** The chat's least width beside the list and the pane, however wide those two are dragged. */
 export const CHAT_MIN = 360
 
-/** The limits: the list 180 px to 40% of the window, the pane 280 px to 60%, a wide pane 320 px to 70%, each also
+/** The limits: the list 180 px to 40% of the window, the pane 280 px to 80%, a wide pane 320 px to 70%, each also
  *  leaving the chat CHAT_MIN beside `others` (the width the other split takes), the terminal 80 px up to the chat's
  *  height less room for the message box.
  *  fork: (Wider tasks pane on big screens) no fixed caps on the list (was 440 px) and the pane (was 820 px): on a
- *  5120 px window those won long before 40% and 60%; the chat's least width keeps the two from squeezing it out. */
+ *  5120 px window those won long before 40% and 60%; the chat's least width keeps the two from squeezing it out.
+ *  fork: (Tasks pane up to 80%) the pane's share is 80% of the window (upstream: 60%); on a smaller window the chat's
+ *  least width stops it first. */
 export function limit(edge: Edge, v: number, width: number, chatHeight: number, others = 0): number {
   const room = width - others - CHAT_MIN
   if (edge === 'side') return clamp(v, 180, Math.max(180, Math.min(width * 0.4, room)))
-  if (edge === 'pane') return clamp(v, 280, Math.max(280, Math.min(width * 0.6, room)))
+  if (edge === 'pane') return clamp(v, 280, Math.max(280, Math.min(width * 0.8, room)))
   if (edge === 'app') return clamp(v, 320, Math.max(320, Math.min(width * 0.7, room)))
   return clamp(v, 80, Math.max(80, chatHeight - 260))
 }
