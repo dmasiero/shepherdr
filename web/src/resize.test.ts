@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { CHAT_MIN, limit } from './resize.ts'
+import { CHAT_MIN, fit, limit } from './resize.ts'
 
 test("a wide pane (a view beside the chat) drags from 320 px to 70% of the window, apart from the other panes' share", () => {
   expect(limit('app', 100, 1280, 800)).toBe(320)
@@ -40,4 +40,24 @@ test('the list and the pane dragged wide leave the chat at least CHAT_MIN', () =
   // a window too narrow for both: each keeps its own minimum
   expect(limit('pane', 2000, 800, 800, 440)).toBe(280)
   expect(limit('side', 2000, 800, 800, 500)).toBe(180)
+})
+
+// fork: (Tasks pane up to 80%) remembered sizes fitted to a narrower window, as when the browser zooms in
+test('a wide pane remembered on a 5120 px window fits a zoomed-in window and leaves the chat CHAT_MIN', () => {
+  const kept = { side: 300, pane: 4096, term: 200 }
+  // 100%: as remembered
+  expect(fit(kept, 5120, 240)).toEqual(kept)
+  // 250% (2048 CSS px): the list keeps its 300, the pane gets the rest less the chat's 360
+  expect(fit(kept, 2048, 240)).toEqual({ side: 300, pane: 2048 - 300 - CHAT_MIN, term: 200 })
+  // 400% (1280 CSS px): 80% of it would still squeeze the chat; it stops at 1280 - 300 - 360
+  expect(fit(kept, 1280, 240)).toEqual({ side: 300, pane: 620, term: 200 })
+  // the remembered object is untouched, so zooming back out gives the wide pane back
+  expect(kept.pane).toBe(4096)
+  // a wide list shrinks to 40% first, and the default list width counts when none is remembered
+  expect(fit({ side: 1500, pane: 4096 }, 1280, 240)).toEqual({ side: 512, pane: 1280 - 512 - CHAT_MIN })
+  expect(fit({ pane: 4096, app: 4096 }, 1280, 240)).toEqual({ pane: 680, app: 680 })
+  for (const w of [5120, 2048, 1280]) {
+    const f = fit({ side: 2000, pane: 4096 }, w, 240)
+    expect(w - f.side! - f.pane!).toBeGreaterThanOrEqual(CHAT_MIN)
+  }
 })
