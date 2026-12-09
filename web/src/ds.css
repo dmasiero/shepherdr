@@ -771,3 +771,15 @@ textarea.cin{overflow-y:auto}
 .pdfl{display:flex;gap:8px;align-items:baseline;justify-content:space-between;padding:6px 10px;background:var(--raised);border-top:1px solid var(--line2);font-size:13px}
 .pdfl b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .pdfl span{color:var(--muted);flex:none}
+/* fork: (Blue sent bubbles) your own bubbles in a blue like iMessage's, white words. --mine is that blue in each theme,
+   --mine-fg the words on it. iMessage's own #007AFF and #0A84FF give white words only 4.0:1 and 3.7:1, so these are a
+   shade deeper to keep 4.5:1 (light #0071E3 4.7:1, dark #0A72E8 4.6:1). Inside the bubble the theme's own colours are
+   set for the blue, so links, inline code, code blocks, quotes, tables and a selection stay readable on it; the blue
+   leaves no room for dimmed words, so a quote shows by its side line and smaller size, in white
+   (test/test_blue_bubbles.py measures them). One line, `html:root`, apart from the four theme blocks
+   link-color.test.ts counts. A `!` command's row used --mine too; it keeps its grey. */
+html:root{--mine:#0071E3;--mine-fg:#fff}@media(prefers-color-scheme:dark){html:root:not([data-theme="light"]){--mine:#0A72E8}}html:root:is([data-theme="dark"],[data-theme="night"]){--mine:#0A72E8}
+.b.mine{color:var(--mine-fg);--fg:var(--mine-fg);--sub:var(--mine-fg);--muted:var(--mine-fg);--link:var(--mine-fg);--line:rgb(255 255 255/.3);--line2:rgb(255 255 255/.55);--control:rgb(0 0 0/.2);--control2:rgb(0 0 0/.3);--well:rgb(0 0 0/.25);--green:#bbf7d0}
+.b.mine .md a code{background:var(--control)}
+.b.mine ::selection{background:rgb(255 255 255/.35);color:var(--mine-fg)}
+.cmdrow{background:var(--control2)}
