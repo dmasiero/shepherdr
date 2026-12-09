@@ -2,7 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { logLacksIt, messageAbove, sameWords } from "./screen-message.js";
+import { logLacksIt, messageAbove, sameWords, screenMedia } from "./screen-message.js";
+import { mediaIn } from "./chat-view.js";
 
 const fixture = (n) => readFileSync(join(import.meta.dir, "fixtures", "screen-message", n), "utf8");
 const RULE = "─".repeat(80);
@@ -77,5 +78,42 @@ describe("whether the log still lacks the words", () => {
     expect(sameWords("> Hi\n>\n> there", "Hi there")).toBe(true);
     expect(sameWords("**Draft**", "Draft reply")).toBe(false);
     expect(sameWords("", "")).toBe(false);
+  });
+});
+
+// fork: (Previews show in the chat)
+describe("pictures and PDFs in the words read from a screen", () => {
+  const SIGN = "/tmp/claude-1000/s/855286702216/scratchpad/repro/sign";
+  test("a real Claude Code 2.1.340 screen (Opus 5.5): its pictures drawn as words and paths come back as pictures", () => {
+    const r = messageAbove(fixture("opus-picture-pdf-question.txt"));
+    // REPL's "● Working · 7s…" under the words is a step, not words
+    expect(r).toEqual({ cut: false, text: `Here's the sign as a picture and as a 2-page PDF:\n\nThe sign (${SIGN}.png)\n\nThe PDF (${SIGN}.pdf)\n\nI haven't opened either file myself, so the question below is about what you see above.` });
+    const md = mediaIn(screenMedia(r.text));
+    expect(md.media).toEqual([
+      { path: `${SIGN}.png`, name: "sign.png", alt: "The sign", kind: "image" },
+      { path: `${SIGN}.pdf`, name: "sign.pdf", alt: "The PDF", kind: "pdf" },
+    ]);
+    expect(md.text).toBe("Here's the sign as a picture and as a 2-page PDF:\n\nI haven't opened either file myself, so the question below is about what you see above.");
+  });
+
+  test("the running step's status line, while its blinking dot is off, is no words either", () => {
+    const off = fixture("opus-picture-pdf-question.txt").replace("● Working · 7s…", "  Working · 53s…");
+    expect(off).toContain("  Working · 53s…");
+    expect(messageAbove(off)?.text).toBe(messageAbove(fixture("opus-picture-pdf-question.txt"))?.text);
+    // a line of the agent's own words that ends in "…" stays
+    expect(messageAbove(["● Checking it…", "", BOX].join("\n"))?.text).toBe("Checking it…");
+  });
+
+  test("a path alone, in brackets in a sentence, or written out; a label's colon goes", () => {
+    expect(screenMedia("/tmp/a.png")).toBe("![](/tmp/a.png)");
+    expect(screenMedia("- Before: (/tmp/b.png)")).toBe("- ![Before](/tmp/b.png)");
+    expect(screenMedia("> The draft (~/d.pdf)")).toBe("> ![The draft](~/d.pdf)");
+    expect(screenMedia("I made the sign, which is ready (/tmp/s.png)")).toBe("I made the sign, which is ready ![](/tmp/s.png)");
+    expect(screenMedia("Saved it to /tmp/a/b.pdf. Done")).toBe("Saved it to ![](/tmp/a/b.pdf). Done");
+  });
+
+  test("only a picture, video or PDF that is there; code, a Markdown picture and paths up stay as they are", () => {
+    const there = (p) => p !== "/tmp/gone.png";
+    for (const s of ["The old one (/tmp/gone.png)", "`/tmp/c.png`", "![x](/tmp/y.png)", "notes (/tmp/n.txt)", "/a/../b.png", "see https://x.test/a.png"]) expect(screenMedia(s, there)).toBe(s);
   });
 });

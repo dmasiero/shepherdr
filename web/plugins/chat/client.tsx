@@ -17,7 +17,8 @@ import { still } from '@client/motion.ts'
 import { SHOW_AFTER } from '@client/pending.ts'
 import { ActBtn, ActError, Btn, cx, Empty, I, IB, useCardActs, useGrow } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
-import { isImage, isVideo } from '@shared/files.ts'
+import { extOf, isImage, isVideo } from '@shared/files.ts'
+import { PdfPage } from './pdf.tsx' // fork: (Previews show in the chat)
 import type { Chat, Message, Question, Relay, Snapshot, Task, TaskBrief, TurnActivity } from '@shared/types.ts'
 import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf } from '@shared/view.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
@@ -561,11 +562,14 @@ function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean })
         {isVideo(f.name) ? <video src={full} controls playsInline preload="metadata" /> : <img src={small} alt={f.alt || f.name} loading="lazy" style={box} />}
       </a>
     )
-  return (
+  const tile = (
     <div className={cx('athr', mine && 'mine')} data-msg={msg.id}>
       <SentThumb chat={chat.key} f={f} />
     </div>
   )
+  // fork: (Previews show in the chat) a PDF Shepherdr has: its first page and page count, a tap opens it full size
+  if (full && f.path && extOf(f.name) === 'pdf') return <PdfPage url={full} name={f.name} alt={f.alt} mine={mine} gap={gap} id={msg.id} fallback={tile} />
+  return tile
 }
 
 interface Shown {

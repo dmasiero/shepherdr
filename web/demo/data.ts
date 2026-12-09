@@ -46,6 +46,7 @@ export const tasks: Task[] = [
   task('BLOG-9', 'Dark mode for code blocks', P.blog, 'queued', { afterTitle: 'Fix typo on the About page', desc: 'Adds a dark theme to the code blocks on the blog', agent: undefined }),
   task('SHOP-13', 'Gift cards at checkout', P.shop, 'todo', { desc: 'Lets shoppers pay with a gift card at checkout', agent: undefined }),
   // fork: (Question card shows the message it refers to) a question whose words Claude Code hasn't logged yet
+  task('NOTES-7', 'Print a pickup sign', P.notes, 'need', { needsAt: NOW - 2 * min, blocked: 'question', report: { msg: 'Print one copy on the office printer?', progress: 70, paused: true } }), // fork: (Previews show in the chat)
   task('NOTES-6', 'Reply to a refund request', P.notes, 'need', { needsAt: NOW - 3 * min, blocked: 'question', report: { msg: 'Should I send the draft reply shown above to Dana?', progress: 80, paused: true } }),
   task('NOTES-5', "Sort last year's notes", P.notes, 'todo', { desc: "Sorts last year's notes into folders by topic", agent: undefined }),
   task('SHOP-10', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 18 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),
@@ -357,6 +358,12 @@ export const chats: Record<string, Chat> = Object.fromEntries(
       a(DEMO_DRAFT, { at: NOW - 3 * min - 1, fromScreen: {} }),
       { ...ask('q-refund', 'Should I send the draft reply shown above to Dana?', undefined, ['Send it', 'Change it first', "Hold, I'll call"], { other: true }), at: NOW - 3 * min }], opus),
     chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.')], opus),
+    // fork: (Previews show in the chat) a picture and a PDF above the question about them, read from its terminal
+    chat('NOTES-7/worker', [a('Making the pickup sign for the front door.', { at: NOW - 4 * min }), did(NOW - 3 * min, [['run', 'Run chrome --print-to-pdf sign.html', '']], 'Ran 1 command'),
+      a("Here's the sign as it will print, one Letter page:", { at: NOW - 2 * min - 3, fromScreen: {} }),
+      a('', { at: NOW - 2 * min - 2, file: { name: 'pickup-sign.svg', path: '/demo/pickup-sign.svg', alt: 'The sign' } }),
+      a('', { at: NOW - 2 * min - 1, file: { name: 'pickup-sign.pdf', path: '/demo/pickup-sign.pdf', alt: 'The PDF' } }),
+      { ...ask('q-sign', 'Print one copy on the office printer?', undefined, ['Print it', 'Change the sign'], { other: true }), at: NOW - 2 * min }], opus),
     chat('vm:GARDEN-4/worker', permQ().map((x, i) => (i ? x : { ...x, suggests: ['Allow it once'] })), opus),
     chat('SHOP-17/worker', [a("I'm downloading October's invoices. The billing portal sent a sign-in code to your phone, so I need you for this one step.")], opus),
     chat('SHOP-15/worker', [brief('Bigger checkout button on phones', LONG_BRIEF, 'read', NOW - 10 * min), a('Started. Making the checkout button full width on phones.'), relay('from', 'Assistant', 'Keep the total above the fold on a 360 px screen too.', NOW - 9 * min), did(NOW - 8 * min, [['read', 'Read checkout.css', ''], ['edit', 'Edit checkout.css', '+6 −2'], ['run', 'Run bun test', 'passed'], ['edit', 'Edit checkout.test.ts', '+12']], 'Ran 4 commands · edited 2 files'), relay('to', 'Assistant', 'Done: the total stays above the fold at 360 px. Screenshot in my chat.', NOW - 2 * min, { how: 'hc', state: 'delivered' }), a('Changing the button now. About 10 minutes left.', { suggest: 'Show me a screenshot when it is done' })], opus, { working: true, doing: "Running python3 - <<'EOF' p='web/checkout.css'", live: { id: 'live', at: NOW, rows: [], steps: 0 },

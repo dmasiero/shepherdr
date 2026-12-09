@@ -668,3 +668,27 @@ class TerminalAndScreenInMenus(unittest.TestCase):
     def test_no_voice_button_in_the_header(self):
         # the voice call's button is the message box's round button (SHEP-363)
         self.assertNotIn('reg.header.push', self.src('voice'))
+
+
+class PreviewsShowInTheChat(unittest.TestCase):
+    """fork: (Previews show in the chat) Doug asked three times to see a sign an agent made: it had Read the picture
+    (which the person never sees), said "shown above" over its question cards with nothing above them, opened the
+    browser, and copied the file into his folder. The agents' instructions say plainly where a preview goes."""
+
+    def read(self, name):
+        with open(os.path.join(ROOT, "templates", name)) as f:
+            return f.read()
+
+    def test_the_worker_puts_what_to_look_at_in_its_message(self):
+        line = next(l for l in self.read("worker.md").splitlines() if l.startswith("- Show it in the chat:"))
+        for words in ("sees only what your message itself holds", "a PDF, what will be printed or sent, a draft document, a screenshot",
+                      "`![The sign](/abs/path/sign.pdf)`", "your scratchpad too", "never copy a file elsewhere to show it",
+                      "in the same message as your question", "never shows it to the person", 'never write "shown above"',
+                      "never the way to show it", "don't open the browser"):
+            self.assertIn(words, line)
+
+    def test_the_assistant_too(self):
+        line = next(l for l in self.read("assistant.md").splitlines() if l.startswith("- Show things in the chat:"))
+        for words in ("sees only what your message itself holds", "a PDF shows its first page", "never copy a file elsewhere to show it",
+                      "in the same message as any question about it", "never shows it to them", 'never write "shown above"', "not the browser"):
+            self.assertIn(words, line)

@@ -20,10 +20,10 @@ import { mentionedIn } from "../core/send.js";
 import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
 import { codexChoice } from "../core/asks.js";
-import { logLacksIt, sameWords } from "../core/screen-message.js"; // fork: (Question card shows the message it refers to)
+import { logLacksIt, sameWords, screenMedia } from "../core/screen-message.js"; // fork: (Question card shows the message it refers to), (Previews show in the chat)
 import type { QueuedQuestion } from "./codex-queue.ts";
 const { SCREEN, TRUST, trustOf } = SCc as any;
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs"; // fork: (Previews show in the chat) existsSync
 import { join } from "node:path";
 const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 import * as MNc from "../core/menus.js";
@@ -927,7 +927,17 @@ export class Compat {
     const lastSaid = [...items].reverse().find((x: any) => x.kind === "agent" && x.text)?.text;
     const above = (id: string, at: number) => {
       if (up?.ask !== id || !logLacksIt(items) || sameWords(lastSaid, up.text)) return;
-      messages.push({ id: `above:${id}`, who: "agent", at: at - 1, text: up.text, fromScreen: up.cut ? { cut: true } : {} });
+      // fork: (Previews show in the chat) the pictures, videos and PDFs it names, which its screen draws as their words
+      // and paths: each under the words as a logged message's (mediaIn), only a file that is there on this machine
+      // (another machine's goes through /api/file, which reads it there); only files a chat names are ever served
+      const local = (p: string) => existsSync(p.startsWith("~/") ? `${HOME}${p.slice(1)}` : p);
+      const md = (CV as any).mediaIn(screenMedia(up.text, machine ? () => true : local), { cwd: t?.foreground?.cwd ?? t?.cwd ?? null, home: machine ? null : HOME }) as { text: string; media: { path: string; name: string; alt: string }[] };
+      const from = up.cut ? { cut: true } : {};
+      if (md.text || !md.media.length) messages.push({ id: `above:${id}`, who: "agent", at: at - 1, text: md.text || up.text, fromScreen: from });
+      for (const [n, m] of md.media.entries()) {
+        (this.files.get(key) ?? this.files.set(key, new Set()).get(key)!).add(m.path);
+        messages.push({ id: `above:${id}:m${n}`, who: "agent", at: at - 1, file: { name: m.name, path: m.path, ...(m.alt ? { alt: m.alt } : {}) }, ...(!md.text && !n ? { fromScreen: from } : {}) } as Message);
+      }
     };
     for (const a of addr ? this.asks?.of(addr) ?? [] : []) {
       above(a.id, a.at);

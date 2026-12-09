@@ -502,7 +502,9 @@ export function subagentsOf(terms, addr, now = Date.now()) {
 // address stays a link. { text, media: [{ path, name, alt, kind: "image" | "video" }] }, each path once, at most 12.
 export const MEDIA_IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i;
 export const MEDIA_VIDEO = /\.(mp4|m4v|webm|mov|ogv)$/i;
-export const mediaKind = (name) => (MEDIA_IMAGE.test(String(name ?? "")) ? "image" : MEDIA_VIDEO.test(String(name ?? "")) ? "video" : null);
+// fork: (Previews show in the chat) a PDF too: the chat shows its first page and page count (web/plugins/chat/pdf.tsx)
+export const MEDIA_PDF = /\.pdf$/i;
+export const mediaKind = (name) => (MEDIA_IMAGE.test(String(name ?? "")) ? "image" : MEDIA_VIDEO.test(String(name ?? "")) ? "video" : MEDIA_PDF.test(String(name ?? "")) ? "pdf" : null);
 const MEDIA_MAX = 12;
 export function mediaIn(text, { cwd = null, home = null } = {}) {
   const src = String(text ?? "");

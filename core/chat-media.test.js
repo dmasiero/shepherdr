@@ -47,6 +47,8 @@ test("at most 12, and its kind by name", () => {
   expect(mediaIn(many).media.length).toBe(12);
   expect(mediaKind("a.MOV")).toBe("video");
   expect(mediaKind("a.svg")).toBe("image");
-  expect(mediaKind("a.pdf")).toBe(null);
+  // fork: (Previews show in the chat)
+  expect(mediaKind("a.PDF")).toBe("pdf");
+  expect(mediaKind("a.docx")).toBe(null);
 });
 
