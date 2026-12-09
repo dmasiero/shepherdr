@@ -392,6 +392,9 @@ Bun.serve<Sock['data'], never>({
     }
     // a file you sent, at its own address (only what was sent to this demo)
     if (path === '/api/file' && uploaded.has(url.searchParams.get('path') ?? '')) return new Response(uploaded.get(url.searchParams.get('path')!)!)
+    // fork: (Previews show in the chat) the day's PDFs and the sign's picture, made here
+    if (path === '/api/file' && /^\/demo\/[\w.-]+\.pdf$/.test(url.searchParams.get('path') ?? '')) return new Response(demoPdf(url.searchParams.get('path')!), { headers: { 'content-type': 'application/pdf' } })
+    if (path === '/api/file' && url.searchParams.get('path') === '/demo/pickup-sign.svg') return new Response(SIGN_SVG, { headers: { 'content-type': 'image/svg+xml' } })
     const m = /^\/api\/artifacts\/([^/]+)\/(page|thumb)/.exec(path)
     // a picture beside a page's index.html
     const pic = /^\/api\/artifacts\/[^/]+\/page\/pic(\d)\.jpg$/.exec(path)
@@ -485,3 +488,23 @@ const TERM_LINKS = [
 ].join('\r\n')
 console.log(`demo on http://127.0.0.1:${port}/`)
 void config
+
+// fork: (Previews show in the chat) a small real PDF for a demo path: the sign is one Letter page, anything else two
+const SIGN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="612" height="792" viewBox="0 0 612 792"><rect width="612" height="792" fill="#fff"/><rect x="186" y="90" width="240" height="280" rx="40" fill="#111"/><text x="306" y="270" font-family="Arial,sans-serif" font-weight="900" font-size="110" fill="#fff" text-anchor="middle">GO</text><text x="306" y="600" font-family="Arial,sans-serif" font-weight="900" font-size="150" fill="#111" text-anchor="middle">PICKUP</text></svg>`
+function demoPdf(path: string): Uint8Array {
+  const sign = path.endsWith('pickup-sign.pdf')
+  const pages = sign
+    ? ['0.07 g 186 422 240 280 re f 1 g BT /F1 110 Tf 222 512 Td (GO) Tj ET 0.07 g BT /F1 150 Tf 36 150 Td (PICKUP) Tj ET']
+    : ['0.1 g BT /F1 30 Tf 72 700 Td (Supplier quotes, November) Tj ET BT /F1 16 Tf 72 650 Td (Three quotes for the shop.) Tj ET', '0.1 g BT /F1 30 Tf 72 700 Td (Page 2: totals) Tj ET']
+  const objs: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages.length} >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>']
+  pages.forEach((c, i) => {
+    objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`)
+    objs.push(`<< /Length ${c.length} >>\nstream\n${c}\nendstream`)
+  })
+  let out = '%PDF-1.4\n'
+  const at: number[] = []
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n` })
+  const xref = out.length
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((x) => `${String(x).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new TextEncoder().encode(out)
+}

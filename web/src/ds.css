@@ -763,3 +763,11 @@ textarea.cin{overflow-y:auto}
 .pop.tselm{z-index:21;display:flex;gap:4px;min-width:0;max-width:none;width:max-content;border-radius:999px}
 .pop.tselm .btn{border-radius:999px}
 .tcap{-webkit-touch-callout:none}
+/* fork: (Previews show in the chat) a PDF in a message: its first page as a picture, its name and page count under it
+   (web/plugins/chat/pdf.tsx) */
+.pic.pdfp{background:var(--raised);color:var(--fg);text-decoration:none;box-shadow:none;border:1px solid var(--line2)}
+.pic.pdfp[hidden]{display:none}
+.pic.pdfp canvas{display:block;background:#fff;max-height:420px;object-fit:contain;object-position:top}
+.pdfl{display:flex;gap:8px;align-items:baseline;justify-content:space-between;padding:6px 10px;background:var(--raised);border-top:1px solid var(--line2);font-size:13px}
+.pdfl b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pdfl span{color:var(--muted);flex:none}

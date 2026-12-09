@@ -118,3 +118,22 @@ test("the chat follower reads the screen (the core's read, no keys) only while a
   expect(await chats.lookAbove("t1", { reader: { kind: "codex", conv: f.reader.conv } }, t)).toBe(false);
   expect(calls.length).toBe(1);
 });
+
+// fork: (Previews show in the chat) the screen draws a Markdown picture as "words (path)": the chat shows the picture
+// and the PDF under the words, served because the chat names them, only when the file is there
+test("the pictures and PDFs named in the screen's words show under them, as files the chat serves", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "above-media-"));
+  writeFileSync(join(dir, "sign.png"), "png");
+  writeFileSync(join(dir, "sign.pdf"), "%PDF-1.4");
+  const c = compat(true);
+  c.screenAbove = () => ({ ask: ASK.id, text: `Here is the sign:\n\nThe sign (${dir}/sign.png)\n\nThe PDF (${dir}/sign.pdf)\n\nGone (${dir}/gone.png)`, cut: false });
+  const chat = c.chat("SHOP-4/worker", reader(await conv(waiting)), term);
+  const i = chat.messages.findIndex((m: any) => m.id === `above:${ASK.id}`);
+  expect(chat.messages[i].text).toBe(`Here is the sign:\n\nGone (${dir}/gone.png)`);
+  expect(chat.messages[i].fromScreen).toEqual({});
+  expect(chat.messages.slice(i + 1, i + 3).map((m: any) => m.file)).toEqual([{ name: "sign.png", path: `${dir}/sign.png`, alt: "The sign" }, { name: "sign.pdf", path: `${dir}/sign.pdf`, alt: "The PDF" }]);
+  expect(chat.messages[i + 3].question?.title).toBe(QUESTION.questions[0].question);
+  expect(c.fileOf("SHOP-4/worker", `${dir}/sign.pdf`)).toBe(`${dir}/sign.pdf`);
+  expect(c.fileOf("SHOP-4/worker", `${dir}/gone.png`)).toBeNull();
+  rmSync(dir, { recursive: true });
+});
