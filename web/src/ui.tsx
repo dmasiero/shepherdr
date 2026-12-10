@@ -210,7 +210,13 @@ export function useScrolled(ref: RefObject<HTMLElement | null>): boolean {
     // the scroll bar's width (0 where it overlays): the fade above the message box leaves its strip out (#1499)
     const bar = () => el.style.setProperty('--sbw', `${el.offsetWidth - el.clientWidth}px`)
     bar()
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(bar)
+    // fork: (Typing in the chat box burns CPU) its inner height as a length (--fill) for the messages' min-height
+    // (ds.css): with min-height:100% Chrome laid out every message again on each layout of the column, on each key
+    // typed in the box (~5 ms a layout at 500 messages); a length changes only when this element's size does
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([e]) => {
+      bar()
+      if (e) el.style.setProperty('--fill', `${e.contentRect.height}px`)
+    })
     ro?.observe(el)
     return () => {
       el.removeEventListener('scroll', on)
