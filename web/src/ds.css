@@ -505,6 +505,9 @@ html,body{height:100%}body{padding:0;overflow:hidden}
 .side{overflow-y:auto}.col{height:100%;min-height:0}.scroll{overflow-y:auto}
 .side>*,.drawer>*{flex:none}.side .foot,.drawer .foot{margin-top:auto}
 .msgs{min-height:100%}
+/* fork: (Typing in the chat box burns CPU) the scroller's own height as a length (useScrolled sets --fill): a percentage
+   made Chrome lay out every message again on each key typed in the box */
+.msgs{min-height:var(--fill,100%)}
 .layer{position:fixed}
 .win{position:fixed;inset:max(16px,calc((100dvh - 640px)/2)) max(16px,calc((100% - 880px)/2));margin:0}
 .win .nav,.win .pg{overflow-y:auto;min-height:0}

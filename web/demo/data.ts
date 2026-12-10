@@ -164,7 +164,8 @@ const fiveMachines = (s: Snapshot): Snapshot => ({
   places: [...s.places, { ...s.places.find((p) => p.machine === 'pi')!, id: 'p:laptop:home', chat: 'p:laptop:home', machine: 'laptop' }, { ...s.places.find((p) => p.machine === 'studio' && !p.home)!, id: 'p:laptop:notes', chat: 'p:laptop:notes', machine: 'laptop', name: 'notes' }],
 })
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' = 'normal'): Snapshot {
+export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'heavy' = 'normal'): Snapshot {
+  if (mode === 'heavy') return heavyDay(snapshot('normal'))
   if (mode === 'long') return longDay(snapshot('normal'))
   if (mode === 'one') return oneMachine(snapshot('normal'))
   if (mode === 'five') return fiveMachines(snapshot('normal'))
@@ -383,3 +384,26 @@ export const chats: Record<string, Chat> = Object.fromEntries(
 )
 void byPay
 void byPhoto
+
+// fork: (Typing in the chat box burns CPU) ?case=heavy: a day as big as a busy person's: ~150 tasks, ~670 pages and
+// ~40 more spaces, and the shop's chat ~500 messages long with pictures, clips and PDFs (web/demo/perf-check.ts types
+// into it while it measures the page)
+export function heavyDay(s: Snapshot): Snapshot {
+  const extra = Array.from({ length: 40 }, (_, i) => place(`p:mac-mini:proj-${i}`, `project-${i}`, 'mac-mini', at(`/Users/sam/dev/project-${i}`)))
+  const more = Array.from({ length: 150 }, (_, i) => task(`HV-${i}`, `Heavy day task number ${i} with a longer name`, i % 2 ? P.shop : extra[i % 40]!.id, (['ready', 'work', 'done', 'need'] as const)[i % 4]!, { summary: 'Done what it said. '.repeat(4) }))
+  const pages = Array.from({ length: 670 }, (_, i) => art(`hv-a${i}`, `Heavy page ${i}`, i % 3 ? P.shop : extra[i % 40]!.id, NOW - i * hour))
+  return { ...s, places: [...s.places, ...extra], tasks: [...s.tasks, ...more], artifacts: [...(s.artifacts ?? []), ...pages] }
+}
+const WORDS = 'The checkout button is now full width on phones and the total sits above it. I ran the tests and checked the cart page too; both use the same button, so one change covers them.'
+export function heavyChat(key: string): Chat {
+  const messages: Message[] = []
+  for (let i = 0; i < 500; i++) {
+    const t = NOW - (500 - i) * 5 * min
+    if (i % 20 === 7) messages.push(a('', { at: t, file: { name: `shot-${i}.jpg`, path: `/demo/heavy-${i}.jpg`, alt: `Screenshot ${i}` } }))
+    else if (i % 120 === 60) messages.push(a('', { at: t, file: { name: `clip-${i}.mp4`, path: `/demo/heavy-${i}.mp4`, alt: `Clip ${i}` } }))
+    else if (i % 120 === 90) messages.push(a('', { at: t, file: { name: `report-${i}.pdf`, path: `/demo/report-${i}.pdf`, alt: `Report ${i}` } }))
+    else if (i % 2) messages.push(me(`Message ${i}: can you check the order summary on a 360 px phone, and the cart?`, { at: t }))
+    else messages.push(a(`**Step ${i}.** ${WORDS}\n\n- one point with \`code\`\n- another point, with a [link](https://example.com/${i})\n\n${WORDS}`, { at: t }))
+  }
+  return { key, messages, cli: 'claude', top: true, agent: sonnet }
+}

@@ -65,6 +65,9 @@ jobs:
         run: bun web/demo/tap-check.ts
       - name: chats and terminals open at the newest line (the built demo, phone and desktop)
         run: bun web/demo/scroll-check.ts
+      - name: typing in a long chat's box doesn't lay out or restyle the whole page (the built demo, ?case=heavy)
+        # fork: (Typing in the chat box burns CPU) web/demo/perf-check.ts in the runner's own Chrome
+        run: bun web/demo/perf-check.ts --keys 40 --guard
       - name: dictation and the call stay inside the message box, their wave moves, their buttons stay put
         # web/demo/dict-check.ts in the runner's own Chrome with a fake microphone (3.2.3's broken dictation)
         run: bun web/demo/dict-check.ts

@@ -12,7 +12,7 @@ import { sandboxPage } from '../../service/mcp-apps.ts'
 import { cspOf } from '../../service/mcp/records.ts'
 import { loopbackLink, notRunning } from '../../service/local-pages.ts'
 import { VIEW_ID } from './data.ts'
-import { artifacts, catalog, chats as seed, config, EV, snapshot } from './data.ts'
+import { artifacts, catalog, chats as seed, config, EV, heavyChat, snapshot } from './data.ts'
 
 // fork: what "@~/" lists in the demo's message box (SHEP-50): each folder under a fictional home
 const DEMO_HOME: Record<string, string[]> = {
@@ -25,16 +25,16 @@ const DEMO_HOME: Record<string, string[]> = {
 
 const dist = join(fileURLToPath(new URL('../', import.meta.url)), 'dist')
 const port = Number(process.argv[2] || 7799)
-type Sock = { send(s: string): void; data: { mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five'; watch: string[]; app?: string } }
+type Sock = { send(s: string): void; data: { mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'heavy'; watch: string[]; app?: string } }
 const socks = new Set<Sock>()
-const state = { normal: structuredClone(snapshot('normal')), empty: structuredClone(snapshot('empty')), down: structuredClone(snapshot('down')), more: structuredClone(snapshot('more')), long: structuredClone(snapshot('long')), one: structuredClone(snapshot('one')), five: structuredClone(snapshot('five')) }
+const state = { normal: structuredClone(snapshot('normal')), empty: structuredClone(snapshot('empty')), down: structuredClone(snapshot('down')), more: structuredClone(snapshot('more')), long: structuredClone(snapshot('long')), one: structuredClone(snapshot('one')), five: structuredClone(snapshot('five')), heavy: structuredClone(snapshot('heavy')) }
 const chats: Record<string, Chat> = structuredClone(seed)
 let n = 1000
 /** the group a Remove group took, for its Undo */
 let gone: NonNullable<Snapshot['sections']>[number] | null = null
 const held = new Map<string, any>()
 function resetDemo() {
-  for (const mode of ['normal', 'empty', 'down', 'more', 'long', 'one', 'five'] as const) state[mode] = structuredClone(snapshot(mode))
+  for (const mode of ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'heavy'] as const) state[mode] = structuredClone(snapshot(mode))
   for (const key of Object.keys(chats)) delete chats[key]
   Object.assign(chats, structuredClone(seed))
   n = 1000
@@ -50,6 +50,8 @@ function toggled(list: NonNullable<Message['reactions']>, emoji: string): NonNul
 const pushChat = (key: string) => socks.forEach((s) => s.data.watch.includes(key) && s.send(JSON.stringify({ type: 'chat', chat: chatFor(s, key) })))
 const chatFor = (s: Sock, key: string): Chat => {
   if (s.data.mode === 'empty') return { key, messages: chats[key]?.messages.filter((m) => m.id.startsWith('n')) ?? [], cli: 'claude', top: true, agent: chats[key]?.agent ?? chats[EV]!.agent }
+  // fork: (Typing in the chat box burns CPU) ?case=heavy: the shop's chat ~500 messages long
+  if (s.data.mode === 'heavy' && key === state.heavy.places.find((p) => p.name === 'shop')?.chat) return heavyChat(key)
   let chat = chats[key] ?? { key, messages: [], cli: 'claude' as const, top: true, agent: chats[EV]!.agent }
   // a link to the app itself (APP/?artifact=…) gets this page's own address, as `shepherdr-artifact link` prints it (SHEP-339)
   if (s.data.app) chat = { ...chat, messages: chat.messages.map((m) => (m.text?.includes('APP/') ? { ...m, text: m.text.replaceAll('APP/', s.data.app!) } : m)) }
@@ -326,7 +328,7 @@ Bun.serve<Sock['data'], never>({
       // which day to show: the page was opened with ?case=empty or ?case=down (kept in a cookie: the app rewrites its address)
       const c = /(?:^|;\s*)demo-case=(\w+)/.exec(req.headers.get('cookie') ?? '')?.[1]
       const app = `${req.headers.get('origin') ?? url.origin}${url.pathname.slice(0, -'api/ws'.length)}`
-      return server.upgrade(req, { data: { mode: c === 'empty' || c === 'down' || c === 'more' || c === 'long' || c === 'one' || c === 'five' ? c : 'normal', watch: [], app } }) ? undefined : new Response('no', { status: 400 })
+      return server.upgrade(req, { data: { mode: c === 'empty' || c === 'down' || c === 'more' || c === 'long' || c === 'one' || c === 'five' || c === 'heavy' ? c : 'normal', watch: [], app } }) ? undefined : new Response('no', { status: 400 })
     }
     if (path === '/api/screen/shot') return new Response(Bun.file(shotFile(url.searchParams.get('key') ?? '')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } })
     // a background shell's last lines (chat/jobs.tsx)
@@ -394,6 +396,9 @@ Bun.serve<Sock['data'], never>({
     if (path === '/api/file' && uploaded.has(url.searchParams.get('path') ?? '')) return new Response(uploaded.get(url.searchParams.get('path')!)!)
     // fork: (Previews show in the chat) the day's PDFs and the sign's picture, made here
     if (path === '/api/file' && /^\/demo\/[\w.-]+\.pdf$/.test(url.searchParams.get('path') ?? '')) return new Response(demoPdf(url.searchParams.get('path')!), { headers: { 'content-type': 'application/pdf' } })
+    // fork: (Typing in the chat box burns CPU) ?case=heavy's pictures and clips
+    if (path === '/api/file' && /^\/demo\/heavy-\d+\.jpg$/.test(url.searchParams.get('path') ?? '')) return new Response(Bun.file(shotFile(url.searchParams.get('path')!.length % 2 ? 'SHOP-17' : '')), { headers: { 'content-type': 'image/jpeg' } })
+    if (path === '/api/file' && /^\/demo\/heavy-\d+\.mp4$/.test(url.searchParams.get('path') ?? '')) return new Response(Bun.file(join(fileURLToPath(new URL('./shots/', import.meta.url)), 'clip.mp4')), { headers: { 'content-type': 'video/mp4' } })
     if (path === '/api/file' && url.searchParams.get('path') === '/demo/pickup-sign.svg') return new Response(SIGN_SVG, { headers: { 'content-type': 'image/svg+xml' } })
     const m = /^\/api\/artifacts\/([^/]+)\/(page|thumb)/.exec(path)
     // a picture beside a page's index.html

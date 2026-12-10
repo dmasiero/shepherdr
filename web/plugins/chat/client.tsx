@@ -1,7 +1,7 @@
 // The chat: an agent's messages (formatted text, code, tables, pictures), one quiet line while it works saying what
 // it is doing, one small folded row per turn ("Ran 4 commands · edited 2 files"), cards where it needs you, and the
 // message box. The same parts draw a space's chat and a task's thread.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { copyText } from '@client/copy.ts'
 import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
@@ -1134,6 +1134,15 @@ function retryOrAnswer(chat: Chat, cid: string) {
   retry(cid)
 }
 
+/** fork: (Typing in the chat box burns CPU) the box shows the draft: written in only when they differ (a pick, a
+ *  send emptying it, another chat's draft), before the frame is drawn, so what is typed never rewrites the box */
+export function useBoxValue(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
+  useLayoutEffect(() => showDraft(ref.current, text), [ref, text])
+}
+export function showDraft(box: { value: string } | null, text: string) {
+  if (box && box.value !== text) box.value = text
+}
+
 function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const key = thread.chat
   const snap = useSnap()!
@@ -1152,6 +1161,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   // fork: Enter sends on phone (SHEP-123): off, a touch-only device's Enter adds a new line
   const lines = enterLines(useEnterSends(), useMemo(hasEnterSwitch, []))
   const shared = useLanded() === key
+  useBoxValue(ref, text)
   useGrow(ref, text)
   // fork: "@~/" or "@/" lists the folder typed so far on this chat's agent's machine (paths.tsx, SHEP-50)
   const paths = usePaths(key, text, setText, ref)
@@ -1351,11 +1361,15 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
           placeholder={hint}
           enterKeyHint={boxHint(lines) /* fork: Enter sends on phone (SHEP-123) */}
           autoComplete="off"
-          value={text}
+          // fork: (Typing in the chat box burns CPU) no value here: useBoxValue writes the draft into the box. A
+          // controlled textarea has React rewrite its text (defaultValue) on each key, and that text changing made
+          // Chrome restyle the page (the .cbar:has() rules of dictate.css), ~5 ms a key in a long chat
           onChange={(e) => {
             const echo = isEcho(sentRef.current, text, e.target.value, Date.now())
             sentRef.current = null
-            if (!echo) setText(e.target.value)
+            // an echo dropped: the box goes back to the draft, as a controlled box did by itself
+            if (echo) e.target.value = text
+            else setText(e.target.value)
           }}
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => (composing.current = false)}
