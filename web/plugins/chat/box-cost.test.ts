@@ -54,3 +54,11 @@ test('a draft is kept the moment it is typed, so a reload right after keeps it',
     g.localStorage = was
   }
 })
+
+test("a page tile's waiting pulse is an opacity the compositor runs, never a repainted background", () => {
+  const css = read('../../src/styles.css')
+  const frames = /@keyframes prevwait\{([^}]*\{[^}]*\})*[^}]*\}/.exec(css)?.[0] ?? ''
+  expect(frames).toBe('@keyframes prevwait{to{opacity:1}}')
+  expect(css).toContain('.prev.wait::before{')
+  expect(css).not.toMatch(/\.prev\.wait\{animation/)
+})

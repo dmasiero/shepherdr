@@ -129,9 +129,12 @@ button.quote{border:0;border-left:2px solid var(--line2);background:none;font:in
 .prev::after{content:"";position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 0 1px var(--line)}
 .prev img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
 .prev img{opacity:0;transition:opacity .2s}.prev img.in{opacity:1}
-.prev.wait{animation:prevwait 1.6s ease-in-out infinite alternate}
-@keyframes prevwait{to{background:var(--control)}}
-@media (prefers-reduced-motion:reduce){.prev.wait{animation:none}.prev img{transition:none}}
+/* fork: (Typing in the chat box burns CPU) the waiting pulse is a layer's opacity, which the compositor animates by
+   itself: a pulsing background was restyled and repainted on the main thread every frame, forever for a tile whose
+   lazy picture never loads (one scrolled out of sight), ~4% CPU at rest */
+.prev.wait::before{content:"";position:absolute;inset:0;background:var(--control);opacity:0;animation:prevwait 1.6s ease-in-out infinite alternate}
+@keyframes prevwait{to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.prev.wait::before{animation:none}.prev img{transition:none}}
 .plines{position:absolute;inset:0;display:flex;flex-direction:column;gap:4px;padding:10px 12px;overflow:hidden;font-size:10px;line-height:1.35;color:var(--sub);text-align:left;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
 .plines span{flex:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .plines .h{font-size:12px;font-weight:600;color:var(--fg);-webkit-line-clamp:2}
