@@ -17,6 +17,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "tasks", name: "Tasks", always: true }, { id: "artifacts", name: "Artifacts", always: true }, { id: "terminal", name: "Terminal" },
   { id: "screens", name: "Screens" }, { id: "voice", name: "Voice" }, { id: "schedules", name: "Schedules" }, { id: "reactions", name: "Reactions" },
   { id: "recaps", name: "Recaps" }, { id: "mcp-apps", name: "MCP Apps" },
+  // fork: Next waiting, an experiment (web/plugins/next): its own switch so it can go
+  { id: "next", name: "Next waiting" },
   { id: "search", name: "Search", always: true }, { id: "alerts", name: "Alerts", always: true },
   { id: "files", name: "Files", offByDefault: true },
   { id: "diff", name: "Diff viewer", offByDefault: true },
