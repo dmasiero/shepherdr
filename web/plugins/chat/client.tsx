@@ -539,6 +539,11 @@ export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; sp
   )
 }
 
+/** fork: (Question card shows the message it refers to) the quiet line under words read from an agent's terminal */
+const FromScreen = ({ cut }: { cut?: boolean }) => (
+  <div className="ref" data-from-screen=""><I n="prompt" c="s16" /><span>{cut ? 'From its terminal, whose screen cut off the start' : 'From its terminal while it waits'}</span></div>
+)
+
 function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean }) {
   const f = msg.file! as NonNullable<Message['file']> & { id?: string }
   const mine = msg.who === 'you'
@@ -802,6 +807,14 @@ function Messages({ thread }: { thread: Thread }) {
       if (from && from !== lastRef) out.push(<TaskRef key={`r:${k}`} id={from} title={m.question.by!.title ?? m.question.by!.ref} t={taskOf(snap, from)} />)
       if (from) lastRef = from
       const place = (from && taskOf(snap, from)?.place) || thread.place
+      // fork: (Waiting text in Assistant chat) a task's question here: what its agent wrote above it, from its terminal
+      const up = m.question.by && m.question.sent === undefined && !m.question.closed ? m.question.above : undefined
+      if (up) {
+        const said: Message = { id: `above:${m.question.id}`, who: 'agent', at: m.at, text: up.text }
+        if (up.text) out.push(<Bubble key={`${k}:up`} msg={said} chat={stub} thread={thread} gap={gap} />)
+        for (const [i, file] of (up.files ?? []).entries()) out.push(<FileRow key={`${k}:up${i}`} msg={{ ...said, text: undefined, file }} chat={stub} gap={false} />)
+        out.push(<FromScreen key={`${k}:scr`} cut={up.cut} />)
+      }
       if (m.question.title && !m.question.login && !m.question.trust && !m.question.command && !m.question.plan && !m.question.parts?.length && m.question.sent === undefined && !m.question.closed) out.push(<div key={`q:${k}`} className={cx('b', gap && 'gap')}>{m.question.title}</div>)
       out.push(<QuestionCard key={k} q={m.question} chat={m.question.by?.chat ?? thread.chat} place={place} />)
     } else if (m.secret) out.push(<SecretCard key={k} ask={m.secret} chat={thread.chat} />)
@@ -848,7 +861,7 @@ function Messages({ thread }: { thread: Thread }) {
       lastRef = ''
       out.push(<Bubble key={k} msg={m} chat={stub} thread={thread} gap={gap} pending={pending} failed={failed} mark={mark} />)
       // fork: (Question card shows the message it refers to) words read from its terminal while its log lacks them
-      if (m.fromScreen) out.push(<div key={`${k}:scr`} className="ref" data-from-screen=""><I n="prompt" c="s16" /><span>{m.fromScreen.cut ? 'From its terminal, whose screen cut off the start' : 'From its terminal while it waits'}</span></div>)
+      if (m.fromScreen) out.push(<FromScreen key={`${k}:scr`} cut={m.fromScreen.cut} />)
     }
     for (const [i, p] of registry.messageParts.entries()) out.push(<p.View key={`${k}:p${i}`} msg={m} chat={stub} thread={thread} />)
     // In the fictional shop conversation the review follows the mock-up, before the later task messages.

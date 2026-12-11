@@ -95,7 +95,8 @@ test("the chat follower reads the screen (the core's read, no keys) only while a
   const chats = new Chats(hub) as any;
   let asking: string | null = ASK.id;
   chats.asking = () => asking;
-  const f: any = { reader: { kind: "claude", conv: await conv(waiting) } };
+  // a page has its chat open
+  const f: any = { reader: { kind: "claude", conv: await conv(waiting) }, pages: new Set([() => {}]) };
   const t = { state: "live", cols: 200 };
   expect(await chats.lookAbove("t1", f, t)).toBe(true);
   expect(calls).toEqual([["terminal.read", { terminal: "t1", lines: 400 }]]);
@@ -136,4 +137,87 @@ test("the pictures and PDFs named in the screen's words show under them, as file
   expect(c.fileOf("SHOP-4/worker", `${dir}/sign.pdf`)).toBe(`${dir}/sign.pdf`);
   expect(c.fileOf("SHOP-4/worker", `${dir}/gone.png`)).toBeNull();
   rmSync(dir, { recursive: true });
+});
+
+// fork: (Waiting text in Assistant chat) the question's copies, in its Assistant's chat and in Needs you, show the same
+// words on the card, read once while it waits even with no page on the task's own chat
+const SCREEN_DRAFT = "Summary: Sabrina asks for a refund.\n\nDraft reply\n\n> Hi Sabrina,\n>\n> Thanks for writing.";
+function withAssistant(open: boolean, log: any) {
+  const c = compat(open);
+  c.rows = [{ ref: "SHOP-4", title: "Reply to Sabrina", key: "shop#4", slug: "shop", id: 4, machine: null, section: "needs", worker: "t1", folder: "/work/shop", space: "local/shop" }];
+  const terms: Record<string, any> = { t2: { name: "assistant-shop", labels: { "shepherdr.role": "coordinator" } }, t1: { ...term, name: "shop-4-reply" } };
+  c.terminalsOf = (a: string) => terms[a] ?? null;
+  c.chats.set("p:local:shop", "t2");
+  // the task's log as service/chats.ts follows it for the question (trackAsking)
+  c.reader = (a: string) => (a === "t1" ? reader(log) : null);
+  return c;
+}
+const assistantTerm = { state: "live", labels: { "shepherdr.role": "coordinator" }, status: { state: "idle" } };
+const assistantChat = async (c: any) => c.chat("p:local:shop", { conv: await conv([user("u1", "Hi", 0)]), start: 0, machine: null, addr: "t2", kind: "claude" }, assistantTerm);
+
+test("the Assistant's chat: the task's question card carries the words above it, until the log has them", async () => {
+  const chat = await assistantChat(withAssistant(true, await conv(waiting)));
+  const card = chat.messages.find((m: any) => m.id === `ask:${ASK.id}`);
+  expect(card.question.by.title).toBe("Reply to Sabrina");
+  expect(card.question.above).toEqual({ text: SCREEN_DRAFT });
+  // the log caught up (a later Claude Code may write it sooner): the card alone, as in its own chat
+  const early = [...waiting, said("a2", [{ type: "text", text: DRAFT }], 5)];
+  const later = (await assistantChat(withAssistant(true, await conv(early)))).messages.find((m: any) => m.id === `ask:${ASK.id}`);
+  expect(later.question.above).toBeUndefined();
+  // nobody follows the task's log: nothing from its screen (no guess), and a Codex task never
+  const none = withAssistant(true, await conv(waiting));
+  none.reader = () => null;
+  expect((await assistantChat(none)).messages.find((m: any) => m.id === `ask:${ASK.id}`).question.above).toBeUndefined();
+  const codex = withAssistant(true, await conv(waiting));
+  const log = await conv(waiting);
+  codex.reader = (a: string) => (a === "t1" ? { ...reader(log), kind: "codex" } : null);
+  expect((await assistantChat(codex)).messages.find((m: any) => m.id === `ask:${ASK.id}`).question.above).toBeUndefined();
+});
+
+test("Needs you: the task's question there carries the words above it, and its glance text starts with them", async () => {
+  const c = withAssistant(true, await conv(waiting));
+  c.chats.set("SHOP-4/worker", "t1");
+  const row = { ...c.rows[0], sub: "Question for you" };
+  const snap = c.snapshot({ host: "mini", user: "me", machines: [], spaces: [], sections: [], rows: [row] });
+  const need = snap.needs.find((n: any) => n.id === ASK.id);
+  expect(need.question.above).toEqual({ text: SCREEN_DRAFT });
+  const { glanceOf } = await import("./glance.ts");
+  const { alertsOf } = await import("./push.ts");
+  const g = glanceOf({ ...snap, places: [{ id: need.place, name: "Shop", chat: "p:local:shop" }], alerts: [] }, alertsOf({ ...snap, alerts: [] }), Date.now());
+  const item: any = g.items.find((i: any) => i.key === `need:SHOP-4/worker:${ASK.id}`);
+  expect(item.text.startsWith("Summary: Sabrina asks for a refund.")).toBe(true);
+  expect(item.text).toContain("Should I send the draft reply shown above to Sabrina?");
+});
+
+test("no page on its chat: the follower reads a waiting question's screen until found, a few times at most, then never again", async () => {
+  const screen = readFileSync(join(import.meta.dir, "..", "core", "fixtures", "screen-message", "claude-haiku-question.txt"), "utf8");
+  let text = "";
+  const calls: any[] = [];
+  const hub: any = { on() {}, terminals: new Map(), call: async (m: string, p: any) => { calls.push([m, p]); return { text, how: "screen" }; } };
+  const chats = new Chats(hub) as any;
+  chats.asking = () => ASK.id;
+  const t = { state: "live", cols: 200 };
+  // drawn only by its second read; found, it is never read again
+  const f: any = { reader: { kind: "claude", conv: await conv(waiting) }, pages: new Set() };
+  expect(await chats.lookAbove("t1", f, t)).toBe(false);
+  text = screen;
+  expect(await chats.lookAbove("t1", f, t)).toBe(true);
+  for (let i = 0; i < 5; i++) { f.above.read = 0; expect(await chats.lookAbove("t1", f, t)).toBe(false); }
+  expect(calls.length).toBe(2);
+  // never drawn: three reads, then none
+  const g: any = { reader: { kind: "claude", conv: await conv(waiting) }, pages: new Set() };
+  text = "";
+  for (let i = 0; i < 6; i++) await chats.lookAbove("t2", g, t);
+  expect(calls.length).toBe(5);
+});
+
+test("trackAsking follows only live Claude agents that wait on a question", () => {
+  const terminals = new Map<string, any>([["t1", { state: "live", foreground: { cmd: "claude" } }], ["t2", { state: "live" }], ["t3", { state: "ended" }]]);
+  const hub: any = { on() {}, terminals, call: async () => null };
+  const chats = new Chats(hub) as any;
+  chats.tick = async () => {};
+  chats.asking = (a: string) => (a === "t2" ? null : "q");
+  chats.trackAsking(["t1", "t2", "t3"]);
+  expect([...chats.asked]).toEqual(["t1"]);
+  expect(chats.followed.has("t1")).toBe(true);
 });

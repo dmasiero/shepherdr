@@ -126,7 +126,8 @@ const needText = (n: any) => {
   // #1441: a folder-trust card says what waits and what trusting allows
   if (q.trust) return [q.trust.waits, q.trust.allows].filter(Boolean).join("\n\n");
   const parts = q.parts?.length > 1 ? q.parts.map((p: any) => p.title) : [];
-  return [q.title, q.command, ...parts].filter(Boolean).join("\n\n") || needReason(n);
+  // fork: (Waiting text in Assistant chat) the words its agent wrote above the question come first
+  return [q.above?.text, q.title, q.command, ...parts].filter(Boolean).join("\n\n") || needReason(n);
 };
 const urlOf = (place: string, task?: string, focus?: string) => { const q = new URLSearchParams({ place }); if (task) q.set("task", task); if (focus) q.set("focus", focus); return `./?${q}`; };
 

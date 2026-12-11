@@ -487,6 +487,10 @@ export interface Question {
   /** #1441: a CLI's folder-trust screen, as its own card: choice 0 trusts the folder and starts, 1 says no. cli: who
    *  asks; folder: the folder it names; waits and allows: its two plain lines */
   trust?: { cli: string; folder?: string; waits: string; allows: string }
+  /** fork: (Waiting text in Assistant chat) on a task's question's copy (its Assistant's chat, Needs you): what its
+   *  Claude agent wrote above it, read from its terminal while its log lacks it (Message.fromScreen in its own chat);
+   *  cut: the screen cut off its start; files: the pictures and PDFs those words name */
+  above?: { text: string; cut?: boolean; files?: { name: string; path: string; alt?: string }[] }
   /** a task worker's ask in its Assistant's chat (3.0's): headed by its task, "Open chat" goes to its own chat */
   by?: { ref: string; title?: string; chat: string }
   /** A terminal checkbox prompt can be declined without enabling any of its choices. */

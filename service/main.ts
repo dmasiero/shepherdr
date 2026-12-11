@@ -439,6 +439,8 @@ watch.start();
 // screen's dialog card), for the words above it its log still lacks
 live.chats.asking = (a) => asks.of(a).find((x) => x.words?.kind === "questions")?.id ?? (() => { const c = watch.openCard(a); return c?.dialog ? `card:${c.id}` : null; })();
 compat.screenAbove = (a) => live.chats?.above(a) ?? null;
+// fork: (Waiting text in Assistant chat) its copies in the Assistant's chat and Needs you are told when they change
+live.chats.onAbove = () => { model.rebuild(); live.chats?.refreshAll(); };
 const jobs = new Jobs(hub, host);
 jobs.watched = () => live.watched();
 jobs.start();
@@ -533,6 +535,8 @@ const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live
 let newsWas: string | null = null;
 model.onBuild = (b) => {
   live.chats?.trackCodex([...b.spaces.map((s) => s.assistant), ...b.rows.filter((r) => !r.archived).map((r) => r.worker)].filter(Boolean));
+  // fork: (Waiting text in Assistant chat) a task's Claude agent waiting on a question: the words above it, chat open or not
+  live.chats?.trackAsking(b.rows.filter((r) => !r.archived).map((r) => r.worker).filter(Boolean));
   snapshotOf(b);
   const now = newsKey(b.rows);
   if (newsWas !== null && now !== newsWas) live.chats?.refreshAll();

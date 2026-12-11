@@ -273,6 +273,7 @@ const DEMO_DRAFT = [
 
 const byPay = { ref: 'SHOP-14', title: 'Switch payment provider', chat: 'SHOP-14/worker' }
 const byPhoto = { ref: 'GARDEN-4', title: 'Photo upload', chat: 'vm:GARDEN-4/worker' }
+const byRefund = { ref: 'NOTES-6', title: 'Reply to a refund request', chat: 'NOTES-6/worker' } // fork: (Waiting text in Assistant chat)
 /** a message between agents (SHEP-368): one quiet row, in the sender's chat ("to") and the receiver's ("from") */
 const relay = (dir: 'to' | 'from', name: string, text: string, at: number, x: Partial<NonNullable<Message['relay']>> = {}): Message =>
   ({ id: `m${++n}`, who: dir === 'to' ? 'agent' : 'you', text, at, brief: { label: `Message ${dir} ${name}` }, relay: { dir, name, ...x } })
@@ -338,7 +339,10 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     // working, nothing written yet: the working sign alone (SHEP-313)
     chat(P.blog, [a('To see it yourself, run this in the blog folder:\n\n```\nbun run dev\n```'), me('!git status --short', { command: { state: 'done', out: ' M web/src/archive.ts\n?? drafts/november.md' } }), me('!bun test archive', { command: { state: 'failed', out: 'archive.test.ts:\n✗ links to every month [4.21ms]\n  Expected: "/archive/2026/11"\n  Received: "/archive/undefined"\n\n 0 pass\n 1 fail' } }), me('The link to the archive is broken too. Can you fix it?', { reactions: [{ emoji: '👍', by: 'both' }] })], sonnet, { working: true, doing: "Running python3 - <<'EOF' p='web/src/archive.ts'" }),
     // fork: (Typed message answers an open question) a one-answer question with room for your own: the box answers it
-    chat(P.notes, [a("Your Chase card statement is in: $2,213.64 due Friday. I'll pay it from checking ending 7788 once you say so.", { at: NOW - 2 * min }),
+    chat(P.notes, [
+      // fork: (Waiting text in Assistant chat) NOTES-6's question here too, with the draft its agent wrote above it
+      { ...ask('q-refund', 'Should I send the draft reply shown above to Dana?', byRefund, ['Send it', 'Change it first', "Hold, I'll call"], { other: true, above: { text: DEMO_DRAFT } }), at: NOW - 3 * min },
+      a("Your Chase card statement is in: $2,213.64 due Friday. I'll pay it from checking ending 7788 once you say so.", { at: NOW - 2 * min }),
       { ...ask('q-chase', 'Pay $2,213.64 to Chase from checking ending 7788?', undefined, ['Yes, pay it', 'No'], { other: true }), at: NOW - 2 * min }], sonnet),
     chat(P.garden, [a('GARDEN-3 is in progress, about 20 minutes left.'), { id: `m${++n}`, who: 'agent', news: { task: 'vm:GARDEN-4', ref: 'GARDEN-4', mark: 'needs', what: '', text: 'I need an image library to resize the photos.' } }, ask('q-pil', 'Run a command', byPhoto, ['Allow once', 'Decline'], { command: 'pip install pillow' })], gpt),
     chat('SHOP-14/worker', [a('I compared both for the shop. Stripe is already used for your invoices. Adyen gets cheaper above 50k a month but needs two weeks of paperwork.'), ...payQ().map((x, i) => (i ? x : { ...x, suggests: ['Go with Stripe', 'Compare the fees again'] }))], opus),

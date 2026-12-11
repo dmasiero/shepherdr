@@ -574,7 +574,8 @@ export class Compat {
       if (!key) continue;
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
       const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : places.find((p) => p.chat === key)?.id ?? "";
-      needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, question: this.question(a, key) });
+      // fork: (Waiting text in Assistant chat) with the words its agent wrote above it
+      needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, question: { ...this.question(a, key), ...this.aboveCard(a.terminal, a.id, key) } });
     }
 
     for (const a of this.secrets?.asks() ?? []) {
@@ -590,7 +591,8 @@ export class Compat {
       const w = this.trustWho(card.addr, chats);
       if (!w) continue;
       const place = w.task ? tasks.find((x) => x.id === w.task)?.place ?? "" : places.find((p) => p.chat === w.chat)?.id ?? "";
-      const question = this.screenQuestion(card, w.chat, undefined, chats.get(w.chat) === card.addr ? undefined : `t:${card.addr}`);
+      // fork: (Waiting text in Assistant chat) a question dialog's card with the words its agent wrote above it
+      const question = { ...this.screenQuestion(card, w.chat, undefined, chats.get(w.chat) === card.addr ? undefined : `t:${card.addr}`), ...this.aboveCard(card.addr, `card:${card.id}`, w.chat) };
       const need = { id: card.id, chat: w.chat, place, ...(w.task ? { task: w.task } : {}), at: card.opened, question };
       needs.push(need);
       if (w.task) startup.set(w.task, need);
@@ -703,6 +705,33 @@ export class Compat {
     }
     const hooks = c.cli === "Codex" && /^\s*Hooks need review\s*$/m.test(c.all);
     return { ...common, title: hooks ? "Hooks need review" : c.dialog ? SCREEN.dialog(c.cli) : SCREEN.title(c.cli), ...(c.words ? { screen: c.words } : {}) };
+  }
+
+  /** fork: (Question card shows the message it refers to) what a Claude agent wrote above the question it waits on (id),
+   *  read from its screen while its log (items) lacks it, as the words and the files they name, else null. The files
+   *  become ones the chat (key) serves. */
+  aboveOf(addr: string, id: string, key: string, items: any[], t: any, machine: string | null): { text: string; cut: boolean; files: NonNullable<Message["file"]>[] } | null {
+    const up = this.screenAbove?.(addr) ?? null;
+    const lastSaid = [...items].reverse().find((x: any) => x.kind === "agent" && x.text)?.text;
+    if (up?.ask !== id || !logLacksIt(items) || sameWords(lastSaid, up.text)) return null;
+    // fork: (Previews show in the chat) the pictures, videos and PDFs it names, which its screen draws as their words
+    // and paths: each under the words as a logged message's (mediaIn), only a file that is there on this machine
+    // (another machine's goes through /api/file, which reads it there); only files a chat names are ever served
+    const local = (p: string) => existsSync(p.startsWith("~/") ? `${HOME}${p.slice(1)}` : p);
+    const md = (CV as any).mediaIn(screenMedia(up.text, machine ? () => true : local), { cwd: t?.foreground?.cwd ?? t?.cwd ?? null, home: machine ? null : HOME }) as { text: string; media: { path: string; name: string; alt: string }[] };
+    for (const m of md.media) (this.files.get(key) ?? this.files.set(key, new Set()).get(key)!).add(m.path);
+    return { text: md.text || (md.media.length ? "" : up.text), cut: up.cut, files: md.media.map((m) => ({ name: m.name, path: m.path, ...(m.alt ? { alt: m.alt } : {}) })) };
+  }
+
+  /** fork: (Waiting text in Assistant chat) a task's question's copy (in its Assistant's chat, in Needs you): the words
+   *  above it from its agent's screen, on the card itself, as `{ above }` to spread into it, else nothing. Its agent's
+   *  log is the one service/chats.ts follows for the question (trackAsking); none followed, none shown. */
+  aboveCard(worker: string, id: string, key: string): { above?: NonNullable<Question["above"]> } {
+    const r = this.reader?.(worker);
+    if (!r || r.kind === "codex") return {};
+    const t = (this as any).terminalsOf?.(worker);
+    const md = this.aboveOf(worker, id, key, r.conv?.items ?? [], t, r.machine ?? null);
+    return md ? { above: { text: md.text, ...(md.cut ? { cut: true } : {}), ...(md.files.length ? { files: md.files } : {}) } } : {};
   }
 
   /** A followed conversation (core/chat-reader.js) as 2.1's Chat. A run of tool calls (3.0's tools row) is 2.1's turn
@@ -923,21 +952,13 @@ export class Compat {
     const cardsFrom = messages.length;
     // fork: (Question card shows the message it refers to) what the agent wrote above the question it waits on, which
     // Claude Code logs only once it's answered: read from its screen until then, just above its card
-    const up = addr && reader.kind !== "codex" ? this.screenAbove?.(addr) ?? null : null;
-    const lastSaid = [...items].reverse().find((x: any) => x.kind === "agent" && x.text)?.text;
     const above = (id: string, at: number) => {
-      if (up?.ask !== id || !logLacksIt(items) || sameWords(lastSaid, up.text)) return;
-      // fork: (Previews show in the chat) the pictures, videos and PDFs it names, which its screen draws as their words
-      // and paths: each under the words as a logged message's (mediaIn), only a file that is there on this machine
-      // (another machine's goes through /api/file, which reads it there); only files a chat names are ever served
-      const local = (p: string) => existsSync(p.startsWith("~/") ? `${HOME}${p.slice(1)}` : p);
-      const md = (CV as any).mediaIn(screenMedia(up.text, machine ? () => true : local), { cwd: t?.foreground?.cwd ?? t?.cwd ?? null, home: machine ? null : HOME }) as { text: string; media: { path: string; name: string; alt: string }[] };
-      const from = up.cut ? { cut: true } : {};
-      if (md.text || !md.media.length) messages.push({ id: `above:${id}`, who: "agent", at: at - 1, text: md.text || up.text, fromScreen: from });
-      for (const [n, m] of md.media.entries()) {
-        (this.files.get(key) ?? this.files.set(key, new Set()).get(key)!).add(m.path);
-        messages.push({ id: `above:${id}:m${n}`, who: "agent", at: at - 1, file: { name: m.name, path: m.path, ...(m.alt ? { alt: m.alt } : {}) }, ...(!md.text && !n ? { fromScreen: from } : {}) } as Message);
-      }
+      const md = addr && reader.kind !== "codex" ? this.aboveOf(addr, id, key, items, t, machine) : null;
+      if (!md) return;
+      const from = md.cut ? { cut: true } : {};
+      if (md.text || !md.files.length) messages.push({ id: `above:${id}`, who: "agent", at: at - 1, text: md.text, fromScreen: from });
+      for (const [n, file] of md.files.entries())
+        messages.push({ id: `above:${id}:m${n}`, who: "agent", at: at - 1, file, ...(!md.text && !n ? { fromScreen: from } : {}) } as Message);
     };
     for (const a of addr ? this.asks?.of(addr) ?? [] : []) {
       above(a.id, a.at);
@@ -959,7 +980,8 @@ export class Compat {
       for (const c of watch?.cardsOf?.(who) ?? []) {
         if (c.state === "open") {
           if (!by) above(`card:${c.id}`, c.opened); // fork: (Question card shows the message it refers to)
-          messages.push({ id: `card:${c.id}`, who: "agent", at: c.opened, question: this.screenQuestion(c, key, by) });
+          // fork: (Waiting text in Assistant chat) its copy in an Assistant's chat carries them on the card
+          messages.push({ id: `card:${c.id}`, who: "agent", at: c.opened, question: { ...this.screenQuestion(c, key, by), ...(by ? this.aboveCard(who, `card:${c.id}`, key) : {}) } });
         }
         else messages.push(quiet(`se:${c.id}`, c.opened, `${ref ? `${ref} · ` : ""}${SCREEN.ended(c.cli, c.how, c.dialog)}`));
       }
@@ -980,7 +1002,8 @@ export class Compat {
     if (space) for (const r of spaceRows.filter((r) => r.worker)) {
       const by = { ref: r.ref, title: r.title, chat: `${taskId(r)}/worker` };
       const a = (this.asks?.of(r.worker) ?? []).sort((p: any, q: any) => p.at - q.at)[0];
-      if (a) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: { ...this.question(a, key), by } as any });
+      // fork: (Waiting text in Assistant chat) with the words its agent wrote above it, as its own chat shows them
+      if (a) messages.push({ id: `ask:${a.id}`, who: "agent", at: a.at, question: { ...this.question(a, key), by, ...this.aboveCard(r.worker, a.id, key) } as any });
       else for (const s of (this.secrets?.asks() ?? []).filter((x) => x.address === r.worker)) messages.push({ id: s.id, who: "agent", at: s.at, secret: { ...this.secretAsk(s), by } } as Message);
       for (const e of this.secrets?.endsOf?.(r.worker) ?? []) messages.push(quiet(`ae:${e.id}`, e.at, `${r.title} · A secret: ${e.name} · ${e.how}`));
       // SHEP-322: by its title, never its key
