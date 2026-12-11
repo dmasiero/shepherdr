@@ -31,7 +31,7 @@ export function goNext() {
 }
 
 /** "Next 3": how many wait, and a tap opens the next one. None (or only the one on screen): no button */
-function NextButton({ thread }: { thread?: Thread }) {
+function NextButton({ thread, compact }: { thread?: Thread; compact?: boolean }) {
   const snap = useSnap()
   const here = useUI((u) => u.max ?? (u.pane === 'tasks' ? u.task : null))
   if (!snap) return null
@@ -39,15 +39,17 @@ function NextButton({ thread }: { thread?: Thread }) {
   const others = list.filter((w) => w.task !== (thread?.task?.id ?? here)).length
   if (!others) return null
   return (
-    <button type="button" className="btn s nextw" aria-label={`Next waiting task, ${list.length} ${list.length === 1 ? 'waits' : 'wait'} on you`} onClick={goNext}>
-      Next<span className="n">{list.length}</span><I n="right" />
+    <button type="button" className={compact ? 'btn s nextw tight' : 'btn s nextw'} aria-label={`Next waiting task, ${list.length} ${list.length === 1 ? 'waits' : 'wait'} on you`} onClick={goNext}>
+      {!compact && 'Next'}<span className="n">{list.length}</span><I n="right" />
     </button>
   )
 }
 
 function ChatNext({ thread }: { thread: Thread }) {
   const open = useUI((u) => !!u.max || (u.pane === 'tasks' && !!u.task))
-  return thread.task || open ? null : <NextButton />
+  // a pane beside the chat leaves its header little room: the count and arrow only, so the space's name keeps its size
+  const pane = useUI((u) => !u.phone && !!u.pane)
+  return thread.task || open ? null : <NextButton compact={pane} />
 }
 
 export default definePlugin({
