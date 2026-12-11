@@ -1,0 +1,4 @@
+/* fork: Next waiting's button: a small quiet pill in a header, its count muted, the arrow last */
+.btn.nextw{gap:4px;padding:0 6px 0 10px;margin-right:4px}
+.btn.nextw .n{color:var(--muted);font-variant-numeric:tabular-nums}
+.btn.nextw .i{color:var(--muted)}
