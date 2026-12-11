@@ -65,6 +65,14 @@ test("the picker's lists come from each agent's own menus; an agent Shepherdr ca
   expect(c.agents[1]).toMatchObject({ id: "pi", installed: false, why: "No chat yet" });
 });
 
+test("fork: the picker offers the persistent effort on GPT-6.3 Astra alone, without Ultrafast", async () => {
+  const { menuFor, parseDefaults } = await import("../core/agents.js");
+  const models = (menuFor("codex", parseDefaults("codex", "")) as any).models.map((m: any) => ({ ...m, label: m.name }));
+  const codex = catalogOf("mini", [{ kind: "codex", name: "Codex", models }], { codex: true }).agents[0]!;
+  expect(codex.models[0]).toMatchObject({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", speeds: ["regular", "fast"] });
+  expect(codex.models.filter((m) => m.efforts?.includes("persistent")).map((m) => m.id)).toEqual(["gpt-6.3-astra"]);
+});
+
 test("two home spaces on this computer: Everything is always the same one, and neither is listed (SHEP-296)", async () => {
   const { enrich } = await import("./next.ts");
   const { HOME } = await import("./paths.ts");

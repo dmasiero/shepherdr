@@ -15,10 +15,13 @@ const CLAUDE_MODELS = [
 ];
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 // Codex's models as OpenAI publishes them (https://learn.chatgpt.com/docs/models and /docs/agent-configuration/speed,
-// read 2026-11-27). Shepherdr no longer asks Codex's App Server for its list: OpenAI says App Server sign-in was never
+// read 2026-11-27; fork: GPT-6.3 Astra read 2026-12-11). Shepherdr no longer asks Codex's App Server for its list: OpenAI says App Server sign-in was never
 // meant for commercial or hosted services. Codex itself decides what the account can use (its own /model).
 const CODEX_EFFORTS = ["low", "medium", "high", "xhigh"];
+// fork: GPT-6.3 Astra, with the new effort "persistent" that only it lists (its levels: codex-cli 0.177.1's own
+// `codex debug models`, read once by hand, never by the app). No ultrafast: OpenAI's speed page doesn't name it there.
 const CODEX_MODELS = [
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", efforts: [...CODEX_EFFORTS, "max", "ultra", "persistent"], fast: true },
   { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", efforts: [...CODEX_EFFORTS, "max", "ultra"], fast: true, ultrafast: true },
   { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", efforts: [...CODEX_EFFORTS, "max", "ultra"], fast: true, ultrafast: true },
   { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", efforts: CODEX_EFFORTS, fast: true, ultrafast: true },
@@ -179,7 +182,7 @@ export function withChoice(all, space, sel, now = Date.now()) {
 }
 
 // An effort level as the person reads it. The CLIs still get the raw value.
-const LEVELS = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max", ultra: "Ultra", none: "None" };
+const LEVELS = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max", ultra: "Ultra", persistent: "Persistent", none: "None" };
 export function levelName(e) {
   return e ? LEVELS[e] ?? e[0].toUpperCase() + e.slice(1) : null;
 }

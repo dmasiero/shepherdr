@@ -75,7 +75,7 @@ test("only published Claude and Codex models get faster tiers, and nothing asks 
   const dflt = parseDefaults("codex", "");
   expect(dflt.model).toBeNull();
   const menu = menuFor("codex", dflt);
-  expect(menu.models.map((m) => m.id)).toEqual(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]);
+  expect(menu.models.map((m) => m.id)).toEqual(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]);
   expect(menu.models.filter((m) => m.ultrafast).map((m) => m.id)).toEqual(["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra"]);
   expect(menu.models.every((m) => m.fast)).toBe(true);
   expect(DEFAULTS).not.toMatch(/app-server|model\/list|models_cache/);
@@ -149,9 +149,9 @@ test("Ultrafast shows where OpenAI publishes it, and starts Codex on that tier",
   const dflt = parseDefaults("codex", `model\tgpt-6.2-sol\nservice_tier\tultrafast\n`);
   expect(dflt.fast).toBe("ultrafast");
   const menu = menuFor("codex", dflt);
-  expect(menu.models.slice(0, 4).map((m) => [m.id, m.name, m.fast, !!m.ultrafast])).toEqual([["gpt-6.2-sol", "GPT-6.2 Sol", true, true],
+  expect(menu.models.slice(1, 5).map((m) => [m.id, m.name, m.fast, !!m.ultrafast])).toEqual([["gpt-6.2-sol", "GPT-6.2 Sol", true, true],
     ["gpt-6.2-astra", "GPT-6.2 Astra", true, true], ["gpt-6.1-sol", "GPT-6.1 Sol", true, true], ["gpt-6.1-terra", "GPT-6.1 Terra", true, false]]);
-  expect(menu.models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+  expect(menu.models[1].efforts).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
   // started on it: said on the command line, read back, and in words
   const { argv } = argvFor({ agent: "codex", model: "gpt-6.2-sol", effort: "high", fast: "ultrafast" }, { agent: "codex", argv: ["codex", "-c", 'service_tier="fast"'] });
   expect(argv).toEqual(["codex", "--no-daemon", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"', "-c", 'service_tier="ultrafast"']);
@@ -268,4 +268,19 @@ test("liveAgent names the model the terminal runs, from its CLI's arguments, els
   const codexDflt = { models: [{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol" }] };
   const cx = { foreground: { argv: ["codex", "--no-daemon", "-m", "gpt-6.2-sol", "-c", "service_tier=\"ultrafast\""] } };
   expect(liveAgent("codex", cx, {}, codexDflt)).toMatchObject({ kind: "codex", model: "gpt-6.2-sol", modelLabel: "GPT-6.2 Sol", speed: "ultrafast" });
+});
+
+// fork: Codex GPT-6.3 Astra
+test("GPT-6.3 Astra comes first, and only it offers the persistent effort", () => {
+  const dflt = parseDefaults("codex", "");
+  const { models } = menuFor("codex", dflt);
+  expect(models[0]).toMatchObject({ id: "gpt-6.3-astra", name: "GPT-6.3 Astra", fast: true,
+    efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] });
+  // OpenAI's speed page names no Ultrafast for it
+  expect(models[0].ultrafast).toBeUndefined();
+  expect(models.filter((m) => m.efforts.includes("persistent")).map((m) => m.id)).toEqual(["gpt-6.3-astra"]);
+  expect(menuFor("claude", {}).models.some((m) => m.efforts.includes("persistent"))).toBe(false);
+  const { argv } = argvFor({ agent: "codex", model: "gpt-6.3-astra", effort: "persistent", fast: false }, { agent: "codex", argv: ["codex"] });
+  expect(argv).toContain('model_reasoning_effort="persistent"');
+  expect(line(current("codex", argv, {}, dflt))).toBe("Codex · GPT-6.3 Astra · Persistent");
 });
