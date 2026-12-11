@@ -22,9 +22,10 @@ const { sidebarOf, lastAssistantOf, isUnread, inOrder, byMachineOrder, machineOr
 import { SHELL, runsCommand, inFront } from "../core/send.js";
 export { runsCommand };
 
-/** Runs a command on a machine through herdr-core (null: here). Output comes back base64. */
-export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60) {
-  const r = await hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000);
+/** Runs a command on a machine through herdr-core (null: here). Output comes back base64. fork: (Chats stall at the
+ *  exec limit) first: a chat's read, let in ahead of the service's other execs (service/exec-gate.ts) */
+export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60, first = false) {
+  const r = await hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000, first);
   const text = (b: string) => Buffer.from(b ?? "", "base64").toString("utf8");
   return { code: r.code, stdout: text(r.stdout), stderr: text(r.stderr) };
 }

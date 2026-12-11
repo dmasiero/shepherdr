@@ -4,6 +4,7 @@ import { SESSION } from "./session.ts";
 import { CoreClient } from "./hc/client.ts";
 import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
+import { ExecGate } from "./exec-gate.ts"; // fork: (Chats stall at the exec limit)
 
 type Listener = (e: { type: string; terminal?: string; data?: any } | { type: "reset" }) => void;
 
@@ -33,7 +34,12 @@ export class Hub {
     return this.waiting;
   }
 
-  async call<T = any>(method: string, params: Record<string, unknown> = {}, timeout?: number): Promise<T> {
+  /** fork: (Chats stall at the exec limit) every machine.exec goes through it: a few at once per machine, chats'
+   *  reads first, and one the core refuses for full slots sent again a little later */
+  gate = new ExecGate();
+
+  async call<T = any>(method: string, params: Record<string, unknown> = {}, timeout?: number, first = false): Promise<T> {
+    if (method === "machine.exec") return this.gate.run(String(params.on ?? ""), first, async () => (await this.core()).call<T>(method, params, timeout)); // fork: (Chats stall at the exec limit)
     return (await this.core()).call<T>(method, params, timeout);
   }
 
