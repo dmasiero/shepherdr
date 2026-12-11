@@ -29,12 +29,20 @@ type Followed = { reader: ChatReader; pages: Set<Watcher>; busy: boolean; idleSi
   questions?: QueuedQuestion[];
   /** fork: (Question card shows the message it refers to) the words above its open question, read from its screen
    *  while its log lacks them: for that question (its card's id), when last read */
-  above?: Above | null };
+  above?: Above | null;
+  /** fork: (Waiting text in Assistant chat) the screen reads made for its open question with no page on its chat */
+  aboveTries?: { ask: string; n: number } };
 
 /** fork: (Question card shows the message it refers to) what a Claude Code agent wrote above its open question */
 export type Above = { ask: string; text: string; cut: boolean; read: number };
 /** a question's screen is read again at most this often while it waits (its first read may come before it's drawn) */
 const ABOVE_EVERY = 3000;
+/** fork: (Waiting text in Assistant chat) with no page on its chat, a question's screen is read until its words are
+ *  found, at most this many times (its first read may come before they're drawn), and never again once found */
+const ABOVE_TRIES = 3;
+/** fork: (Waiting text in Assistant chat) a chat followed only for its open question reads its log at most this often
+ *  (its status changing, the question answered, reads it at once) */
+const ASKING_EVERY = 5000;
 
 /** a screen that keeps drawing (a spinner) asks for a read at most this often */
 const NUDGE = 200;
@@ -67,7 +75,12 @@ async function withForeground(addr: string, t: any) {
 export class Chats {
   private followed = new Map<string, Followed>();
   private codex = new Set<string>();
+  /** fork: (Waiting text in Assistant chat) Claude agents with an open question, followed with no page on them */
+  private asked = new Set<string>();
   onQuestions: (() => void) | null = null;
+  /** fork: (Waiting text in Assistant chat) the words above an open question changed: its copies (the Assistant's
+   *  chat, Needs you) are told, set by main */
+  onAbove: (() => void) | null = null;
   /** fork: (Question card shows the message it refers to) the card of the question an agent waits on now, if any
    *  (a hook ask's id, or "card:<id>" for its screen's dialog), set by main */
   asking: ((addr: string) => string | null) | null = null;
@@ -99,6 +112,20 @@ export class Chats {
     this.codex = next;
   }
 
+  /** fork: (Waiting text in Assistant chat) follow the Claude agents among these that wait on a question, with no page
+   *  open on their chat, for the words above it (Needs you and the Assistant's chat show them on its card's copy) */
+  trackAsking(addrs: string[]) {
+    const next = new Set(addrs.filter((a) => {
+      const t = this.hub.terminals.get(a);
+      return t?.state === "live" && kindOf(t) !== "codex" && !!this.asking?.(a);
+    }));
+    for (const a of next) if (!this.asked.has(a)) {
+      this.follow(a);
+      void this.tick(a);
+    }
+    this.asked = next;
+  }
+
   queued(addr: string) {
     const t = this.hub.terminals.get(addr);
     return t?.state === "live" && (t.status?.state === "working" || t.status?.state === "blocked") ? this.followed.get(addr)?.questions ?? [] : [];
@@ -125,6 +152,13 @@ export class Chats {
       return true;
     }
     if (f.above?.ask === ask && Date.now() - f.above.read < ABOVE_EVERY) return false;
+    // fork: (Waiting text in Assistant chat) no page on it: read until found, a few times at most, then never again
+    if (!f.pages.size) {
+      if (f.above?.ask === ask) return false;
+      const tries = f.aboveTries?.ask === ask ? f.aboveTries : (f.aboveTries = { ask, n: 0 });
+      if (tries.n >= ABOVE_TRIES) return false;
+      tries.n++;
+    }
     // the widest read the core gives: history too (a blocked agent's is its screen only)
     const r = await this.hub.call<{ text: string }>("terminal.read", { terminal: addr, lines: 400 }, 2000).catch(() => null);
     const got = typeof r?.text === "string" ? messageAbove(r.text, t?.cols) : null;
@@ -201,8 +235,9 @@ export class Chats {
     const f = this.followed.get(addr);
     if (!f) return;
     if (f.busy) { f.again = true; return; }
+    const asked = this.asked.has(addr); // fork: (Waiting text in Assistant chat)
     const tracked = this.codex.has(addr);
-    if (!tracked && !f.pages.size && f.idleSince && Date.now() - f.idleSince > 60_000) {
+    if (!tracked && !asked && !f.pages.size && f.idleSince && Date.now() - f.idleSince > 60_000) {
       this.followed.delete(addr);
       if (f.soon) clearTimeout(f.soon);
       f.stream?.close();
@@ -212,7 +247,9 @@ export class Chats {
     if (!f.pages.size && f.stream) { f.stream.close(); f.stream = undefined; }
     else void this.stream(addr, f);
     const current = this.hub.terminals.get(addr);
-    if (tracked && !f.pages.size && !f.questions?.length && current?.status?.state !== "working" && current?.status?.state !== "blocked") return;
+    if (tracked && !asked && !f.pages.size && !f.questions?.length && current?.status?.state !== "working" && current?.status?.state !== "blocked") return;
+    // fork: (Waiting text in Assistant chat) followed only for its question: its log at most every few seconds
+    if (asked && !tracked && !f.pages.size && f.ready && Date.now() - (f.last ?? 0) < ASKING_EVERY) return;
     f.busy = true;
     f.again = false;
     f.last = Date.now();
@@ -221,7 +258,8 @@ export class Chats {
       let changed = await f.reader.locate(t);
       if (await f.reader.pull()) changed = true;
       if (f.pages.size && await f.reader.lookJobs()) changed = true;
-      if (await this.lookAbove(addr, f, t)) changed = true; // fork: (Question card shows the message it refers to)
+      // fork: (Question card shows the message it refers to) (Waiting text in Assistant chat: its copies are told too)
+      if (await this.lookAbove(addr, f, t)) { changed = true; this.onAbove?.(); }
       let questions: QueuedQuestion[] = [];
       if (t?.state === "live" && f.reader.kind === "codex") {
         const queue = f.codex ??= new CodexQueue();
