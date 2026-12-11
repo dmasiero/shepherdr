@@ -457,7 +457,10 @@ SPEED_VALUES = {"regular": "regular", "standard": "regular", "normal": "regular"
 PERM_VALUES = {"default": "manual", "ask": "manual", "accept edits": "acceptEdits", "accept-edits": "acceptEdits", "bypass": "bypassPermissions",
                "full access": "full", "read only": "read-only", "readonly": "read-only",
                "approve for me": "approve", "approve-for-me": "approve"}
-EFFORTS = {"none", "minimal", "lowest", "low", "medium", "high", "xhigh", "max", "ultra"}
+EFFORTS = {"none", "minimal", "lowest", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
+# fork: an effort only some models list (core/agents.js CODEX_MODELS): refused on any other, since its CLI would refuse it
+# only once the task had started
+EFFORT_MODELS = {"persistent": ("gpt-6.3-astra",)}
 ONOFF = {"on": "on", "yes": "on", "true": "on", "1": "on", "off": "off", "no": "off", "false": "off", "0": "off"}
 
 
@@ -551,10 +554,33 @@ def set_flags(t, agent, value):
         t.pop("flags", None)
 
 
+def check_effort(t, s=None, space=None, agent=None):
+    """fork: refuse an effort (EFFORT_MODELS) the task's model, or its reviewer's, doesn't list. The model is the task's
+    own, else Settings'; with neither, the CLI's own default is unknown here, so it has to be named. agent: start --agent."""
+    def check(effort, pick, flag):
+        models = EFFORT_MODELS.get(str(effort or "").lower())
+        if models and (pick.get("model") not in models or pick.get("agent") not in (None, "codex")):
+            raise Fail(f"effort {effort} is only for Codex's {', '.join(models)}: add {flag} {models[0]}, or pick another effort.")
+    space = space or t.get("space")
+    if t.get("effort"):
+        pick = worker_pick(s, t, space, agent) if s else t
+        if not pick.get("model") and pick.get("argv"):
+            pick = {**pick, "agent": agent_key(pick["argv"]), "model": argv_model(pick["argv"])[0]}
+        check(t["effort"], pick, "--agent codex --model")
+    if t.get("reviewer_effort"):
+        pick = reviewer_pick(s, t, space) if s else {"agent": t.get("reviewer")}
+        check(t["reviewer_effort"], {**pick, "model": t.get("reviewer_model") or pick.get("model")}, "--reviewer codex --reviewer-model")
+
+
+EFFORT_FIELDS = ("agent", "model", "effort", "reviewer", "reviewer_model", "reviewer_effort")
+
+
 def set_opts(t, args, s=None, space=None):
     """add/edit's --set pairs and --agent, --model, --effort, --flags, --reviewer, --reviewer-model,
     --reviewer-effort, in that order (a --set pair wins over its flag). s: the task's store, so its flags are
     checked against the CLI it will run (its own --agent, else its space's Task agent)."""
+    before = [t.get(k) for k in EFFORT_FIELDS]
+
     def cli():
         return (worker_pick(s, t, space or t.get("space")).get("agent") if s else None) or t.get("agent") or "claude"
     for flag in ("agent", "model", "effort", "speed", "permission", "flags", "reviewer", "reviewer_model", "reviewer_effort", "reviewer_speed"):
@@ -566,6 +592,8 @@ def set_opts(t, args, s=None, space=None):
             raise Fail(f"--set takes key=value, not {pair!r}.")
         k, v = pair.split("=", 1)
         set_task(t, k, v, cli() if SET_KEYS.get(k.strip().lower()) == "flags" else None)
+    if [t.get(k) for k in EFFORT_FIELDS] != before:
+        check_effort(t, s, space)
 
 
 def by_layer(s, space, section, key, value, default):

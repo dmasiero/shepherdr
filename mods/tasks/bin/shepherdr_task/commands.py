@@ -13,7 +13,7 @@ import time
 from . import sandbox, stack
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
-    agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
+    agent_argv, agent_key, bare, check_automatic_agent, check_effort, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
     require_task_cli, reviewer_pick, task_settings, worker_argv, worktrees_on, setting_sources, SET_BY,
 )
 from .agents import (
@@ -569,6 +569,8 @@ def cmd_start(args):
                 set_task(t, flag, getattr(args, flag))
                 picked = True
         if picked:
+            if not args.argv:
+                check_effort(t, s, space, args.agent)  # fork
             t["pick_at"] = now()
             if q.get("argv") and not q.get("custom"):
                 q.pop("argv")

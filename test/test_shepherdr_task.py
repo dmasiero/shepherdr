@@ -4647,6 +4647,27 @@ class ReviewerFlags(unittest.TestCase):
         self.assertEqual(t["reviewer_effort"], "high")
         self.assertNotIn("reviewer_model", t)
 
+    def test_persistent_only_on_a_model_that_lists_it(self):
+        """fork: Codex GPT-6.3 Astra's own effort, for the task's agent and its reviewer."""
+        import argparse
+        sys.path.insert(0, BIN)
+        from shepherdr_task.base import Fail
+        from shepherdr_task.settings import argv_for, set_opts
+        ns = argparse.Namespace
+        t = {}
+        set_opts(t, ns(agent="codex", model="gpt-6.3-astra", effort="persistent"))
+        self.assertIn('model_reasoning_effort="persistent"', argv_for(t))
+        set_opts({}, ns(reviewer="codex", reviewer_model="gpt-6.3-astra", reviewer_effort="persistent"))
+        for bad in (ns(agent="codex", model="gpt-6.2-astra", effort="persistent"), ns(agent="claude", model="opus", effort="persistent"),
+                    ns(agent="codex", effort="persistent"), ns(set=["agent=codex", "model=gpt-6.2-sol", "effort=persistent"]),
+                    ns(reviewer="codex", reviewer_model="gpt-6.2-sol", reviewer_effort="persistent")):
+            with self.assertRaisesRegex(Fail, "only for Codex's gpt-6.3-astra"):
+                set_opts({}, bad)
+        # moved to a model without it: said, not started on an effort it lacks; every other effort is untouched
+        with self.assertRaisesRegex(Fail, "only for Codex's gpt-6.3-astra"):
+            set_opts(t, ns(model="gpt-6.2-sol"))
+        set_opts({}, ns(agent="codex", model="gpt-6.2-sol", effort="ultra"))
+
 
 class MachineHoldFollowsSettings(unittest.TestCase):
     """#768: limits a tick kept in machine-hold.json (--machine/--hold) never shadow Settings >
@@ -11677,6 +11698,22 @@ class Next32(unittest.TestCase):
         self.assertEqual((v["status"], self.started), ("todo", []))
 
     # ---- started on any pick ----
+
+    def test_start_takes_persistent_only_on_a_model_that_lists_it(self):
+        """fork: Codex GPT-6.3 Astra's own effort, refused before anything starts on another model."""
+        import shepherdr_task.settings as settings
+        p = self.mock.patch.object(self.commands, "worker_argv", settings.worker_argv)
+        p.start()
+        self.addCleanup(p.stop)
+        self.add("Long one", agent="codex", model="gpt-6.3-astra")
+        self.run_cmd(self.commands.cmd_start, id="1", effort="persistent")
+        self.assertIn('model_reasoning_effort="persistent"', self.started[-1][1])
+        self.add("Wrong one", agent="codex", model="gpt-6.2-sol")
+        n = len(self.started)
+        with self.assertRaisesRegex(self.Fail, "only for Codex's gpt-6.3-astra"):
+            self.run_cmd(self.commands.cmd_start, id="2", effort="persistent")
+        self.assertEqual(len(self.started), n)
+        self.assertNotIn("effort", self.task(2))
 
     def test_start_takes_model_effort_speed_and_permission(self):
         import shepherdr_task.settings as settings

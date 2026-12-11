@@ -15,7 +15,7 @@ import time
 from . import analytics, rename
 from .base import ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
 from .when import parse_at, parse_monthly, monthly_next, monthly_words, MONTH_HOW  # fork: (SHEP-133) monthly
-from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
+from .settings import bare, check_automatic_agent, check_effort, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
 from .sessions import session_of
 from .launch import default_space
@@ -625,6 +625,7 @@ def fire(s, a, why, brief=None):
     try:
         if not space:
             raise Fail("It has no space to start in.")
+        check_effort(t, s, space)  # fork
         argv = worker_argv(s, t, space)
         check_automatic_agent(argv)
         parent = a.get("parent")
