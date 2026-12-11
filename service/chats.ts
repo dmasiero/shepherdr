@@ -4,7 +4,8 @@
 // no file can be watched from here) or its status changes, and every second anyway. A page is told when it opens a
 // chat and on each change (it sends what it shows: compat.ts).
 import type { Hub } from "./hub.ts";
-import { sh } from "./model.ts";
+import { exec } from "./model.ts"; // fork: (Chats stall at the exec limit) exec, was sh
+import { isFull } from "./exec-gate.ts"; // fork: (Chats stall at the exec limit)
 import { ChatReader, kindOf } from "../core/chat-reader.js";
 import { reportMsg, subagentsOf } from "../core/chat-view.js";
 import { spawn } from "./spawn.ts";
@@ -73,7 +74,8 @@ export class Chats {
   asking: ((addr: string) => string | null) | null = null;
 
   constructor(private hub: Hub) {
-    const io = { sh: (script: string, args: string[], on: string | null) => sh(hub, script, args, on) };
+    // fork: (Chats stall at the exec limit) a chat's reads go first through the service's exec gate
+    const io = { sh: (script: string, args: string[], on: string | null) => exec(hub, ["sh", "-c", script, ...args], on, 60, true) };
     this.io = io;
     hub.on((e) => { if ("terminal" in e && e.terminal && this.followed.has(e.terminal)) void this.tick(e.terminal); });
     setInterval(() => { for (const a of this.followed.keys()) void this.tick(a); }, 1000);
@@ -248,7 +250,8 @@ export class Chats {
       if (kids !== (f.kids ?? "")) { f.kids = kids; changed = true; }
       if (changed || !f.ready) this.publish(addr, f);
     } catch (err) {
-      console.error(`chat ${addr}: ${(err as Error).message}`);
+      // fork: (Chats stall at the exec limit) full exec slots: the gate logged it once for the machine
+      if (!isFull(err)) console.error(`chat ${addr}: ${(err as Error).message}`);
     } finally {
       f.busy = false;
       if (f.again) this.nudge(addr);
