@@ -8427,7 +8427,8 @@ class ExpectedChecks(unittest.TestCase):
     def test_triggers(self):
         w = self.github.workflow_checks
         with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
-            self.assertEqual(w(f.read()), "yes")
+            # fork: started by hand only; the lab check's status is what a pull request waits on (test_lab_check.py)
+            self.assertIsNone(w(f.read()))
         for text, want in (("on: pull_request", "yes"), ("on: [push, pull_request]", "yes"), ("on:\n  - push\n  - pull_request\n", "yes"),
                            ("on:\n  pull_request:\n    branches: [ main ]\n", "yes"),
                            ("on:\n  pull_request:\n    types: [opened, synchronize]\njobs:\n  a:\n    runs-on: x\n", "yes"),
