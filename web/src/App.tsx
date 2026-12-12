@@ -2,7 +2,7 @@
 // (the whole screen on a phone), and the phone's bottom bar. SHEP-336: beside a pane the chat can swap to the right
 // (the pane then sits between the list and the chat); the page's order follows, so Tab goes the way it reads. It only lays out what the plugins put in the kernel's
 // places; the layout itself is the design system's (ds.css).
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { Snapshot } from '@shared/types.ts'
 import { downWords, isEverything, needsCount, placeDown, placeOf, spaceLabel, spaceName, taskOf, type Space } from '@shared/view.ts'
 import { getState, openSettings, registry, setUI, sideHidden, togglePane, useSnap, useStore, useUI, type Thread } from './kernel.ts'
@@ -13,6 +13,8 @@ import { HeaderPath } from './where.tsx'
 import { closeTop, Layers } from './overlay.tsx'
 import { edge } from './resize.ts'
 import { columnsOf, swapSides, useSides } from './sides.ts'
+import { useTiles } from './use-tiles.ts' // fork: Task tiles on desktop
+import { TILE_MIN } from './tiles.ts'
 import { SettingsWindow } from './settings.tsx'
 import { cx, Empty, I, IB, useScrolled } from './ui.tsx'
 import { SpaceIcon } from './space-icon.tsx'
@@ -224,6 +226,7 @@ export function App() {
   const ui = useUI()
   const { side } = useSides()
   const coarse = useCoarse()
+  const tiles = useTiles().length // fork: Task tiles on desktop: 1 without them
   // the document says which layout it is in, for the few styles outside the shell
   useEffect(() => {
     document.documentElement.classList.toggle('is-phone', ui.phone)
@@ -254,7 +257,7 @@ export function App() {
     <div className={cx('app', ui.phone && 'phone', (ui.phone || coarse) && 'tap')}>
       <div className="device">
         {registry.topBars.map((V, i) => <V key={i} />)}
-        <div className={cx('shell', ui.pane && 'has-pane', wide && 'wide-pane', hidden && 'noside', swap && 'swap')}>
+        <div className={cx('shell', ui.pane && 'has-pane', wide && 'wide-pane', hidden && 'noside', swap && 'swap', tiles > 1 && 'tiled')} style={tiles > 1 ? ({ '--tiles': tiles, '--tile-min': `${TILE_MIN}px` } as CSSProperties) : undefined}>
           {!ui.phone && !hidden && (
             <nav className="side" aria-label="Spaces">
               <List snap={snap} />
@@ -268,7 +271,7 @@ export function App() {
             ),
           )}
           <div className="rz rzs" {...edge('side')} />
-          <div className="rz rzp" {...edge(wide ? 'app' : 'pane', swapSides)} />
+          <div className="rz rzp" {...edge(wide ? 'app' : tiles > 1 ? 'tiles' : 'pane', swapSides, tiles > 1 ? tiles * TILE_MIN : undefined)} />
         </div>
         {ui.phone && <Bar snap={snap} />}
         <div className="layer">

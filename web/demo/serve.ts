@@ -52,6 +52,8 @@ const chatFor = (s: Sock, key: string): Chat => {
   if (s.data.mode === 'empty') return { key, messages: chats[key]?.messages.filter((m) => m.id.startsWith('n')) ?? [], cli: 'claude', top: true, agent: chats[key]?.agent ?? chats[EV]!.agent }
   // fork: (Typing in the chat box burns CPU) ?case=heavy: the shop's chat ~500 messages long
   if (s.data.mode === 'heavy' && key === state.heavy.places.find((p) => p.name === 'shop')?.chat) return heavyChat(key)
+  // fork: (Task tiles on desktop) and every task's as long, for several open side by side
+  if (s.data.mode === 'heavy' && key.endsWith('/worker')) return heavyChat(key)
   let chat = chats[key] ?? { key, messages: [], cli: 'claude' as const, top: true, agent: chats[EV]!.agent }
   // a link to the app itself (APP/?artifact=…) gets this page's own address, as `shepherdr-artifact link` prints it (SHEP-339)
   if (s.data.app) chat = { ...chat, messages: chat.messages.map((m) => (m.text?.includes('APP/') ? { ...m, text: m.text.replaceAll('APP/', s.data.app!) } : m)) }

@@ -52,12 +52,18 @@ function ChatNext({ thread }: { thread: Thread }) {
   return thread.task || open ? null : <NextButton compact={pane} />
 }
 
+/** one button, with several tasks side by side too (Task tiles on desktop): in the tile in focus, where the next one opens */
+function TaskNext({ thread }: { thread: Thread }) {
+  const other = useUI((u) => u.tiles.length > 0 && thread.where === 'pane' && u.task !== thread.task?.id)
+  return other ? null : <NextButton thread={thread} />
+}
+
 export default definePlugin({
   name: 'next',
   setup(reg) {
     // a space's chat header, on a phone too, while no task is open (an open task's header has its own: never two)
     reg.header.push({ order: 5, phone: true, View: ChatNext })
-    reg.taskHeader.push({ order: 5, View: ({ thread }) => <NextButton thread={thread} /> })
+    reg.taskHeader.push({ order: 5, View: TaskNext })
     // N: free, and the next of J/K (Tasks' next and previous), as Gmail's and Superhuman's N goes to the next one
     reg.commands.push({ id: 'next.waiting', title: 'Next waiting task', area: 'Tasks', icon: 'right', keys: ['N'], words: 'needs you waiting inbox queue jump review answer', run: goNext })
   },

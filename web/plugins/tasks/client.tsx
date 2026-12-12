@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PaneFrame, placeholderOf, showList } from '@client/App.tsx'
 import { newSpaceDialog, renameDialog } from '@client/list.tsx'
-import { definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
+import { closeTask, definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick } from '@client/picker.tsx'
 import { edge } from '@client/resize.ts'
@@ -188,7 +188,9 @@ export function taskRows(t: Task, where: 'row' | 'thread'): MenuRow[] | null {
   const extra = registry.taskMenu.flatMap((m) => m.rows(t, where))
   const views = extra.filter((r) => r.on !== undefined)
   const viewSwitch = extra.filter((r) => r.icon === 'viewswap')
+  const beside = extra.filter((r) => r.cmd === 'tiles.beside') // fork: by Open task, first in an open one (Task tiles on desktop)
   const rows: MenuRow[] = [
+    ...(th ? beside : []),
     ...views,
     ...viewSwitch,
     ...(th ? [] : [
@@ -196,8 +198,9 @@ export function taskRows(t: Task, where: 'row' | 'thread'): MenuRow[] | null {
       // to its own agent is Open task.
       { icon: 'reply' as const, label: 'Reply in chat', run: () => replyToTask(t) },
       { icon: 'chat' as const, label: 'Open task', run: () => open(t) },
+      ...beside,
     ]),
-    { icon: every ? 'layers' : 'hash', label: `Show in ${spaceLabel(snap, t.place)}`, line: views.length + viewSwitch.length > 0, run: () => go(t.place) },
+    { icon: every ? 'layers' : 'hash', label: `Show in ${spaceLabel(snap, t.place)}`, line: views.length + viewSwitch.length + (th ? beside.length : 0) > 0, run: () => go(t.place) },
     ...(t.work ? [{ icon: 'folder' as const, label: `All tasks in ${workName(t)}`, run: () => showRepo(workKey(t)) }] : []),
     ...extra.filter((r) => r.label === 'Show screen'),
     ...(s === 'next' ? [{ icon: 'folder' as const, label: 'Move to', sub: spacesOf(snap).filter((p) => p.id !== t.place && !p.archived).map((p) => ({ label: spaceLabel(snap, p.id), run: () => void tryAct({ type: 'task-move', chat, place: p.id }, undefined, 'Moving…') })) }] : []),
@@ -209,7 +212,7 @@ export function taskRows(t: Task, where: 'row' | 'thread'): MenuRow[] | null {
     { icon: 'pen', label: 'Rename', cmd: 'tasks.rename', run: () => renameDialog(t.name, (name) => tryAct({ type: 'task-rename', chat, name })) },
     // Stop pauses the agent, like pressing Esc: it drops what it was doing and waits
     ...(s === 'working' ? [{ icon: 'stop' as const, label: 'Stop', cmd: 'tasks.stop', run: () => void tryAct({ type: 'stop', chat }, undefined, 'Stopping…') }] : []),
-    ...extra.filter((r) => r.label !== 'Show screen' && r.on === undefined && r.icon !== 'viewswap'),
+    ...extra.filter((r) => r.label !== 'Show screen' && r.on === undefined && r.icon !== 'viewswap' && !beside.includes(r)),
     { icon: 'archive', label: t.archived ? 'Unarchive' : 'Archive', line: true, run: () => { void tryAct({ type: 'archive', chat, on: !t.archived }, undefined, t.archived ? 'Unarchiving…' : 'Archiving…'); if (!t.archived) setUI((ui) => ({ ...(ui.task === t.id ? { task: null } : {}), ...(ui.max === t.id ? { max: null } : {}) })) } },
     { icon: 'bin', label: 'Delete', danger: true, run: () => del(t) },
   ]
@@ -470,7 +473,7 @@ function TaskHead({ task: t, where, scrolled }: { task: Task; where: 'chat' | 'p
   const line = headLine(live)
   return (
     <Hd
-      back={big ? undefined : { label: 'Back to tasks', run: () => setUI({ task: null }) }}
+      back={big ? undefined : { label: 'Back to tasks', run: () => setUI((ui) => (ui.tiles.length && ui.task !== t.id ? { task: t.id } : { task: null })) }}
       lead={big ? <>{hidden && !ph && <IB icon="panel" label="Show the list" onClick={showList} />}<IB icon="shrink" label="Minimize" onClick={minimize} /></> : undefined}
       title={t.name}
       sub={
@@ -487,7 +490,8 @@ function TaskHead({ task: t, where, scrolled }: { task: Task; where: 'chat' | 'p
       {/* maximized, the space header's own buttons (Artifacts, Tasks) open the pane beside it */}
       {big && !ph && registry.header.map((h, i) => <h.View key={`h${i}`} thread={thread} />)}
       {where === 'pane' && !ph && <IB icon="expand" label="Maximize" onClick={() => maximize(t.id)} />}
-      {where === 'pane' && !ph && <IB icon="x" label="Close" onClick={() => togglePane(null)} />}
+      {/* fork: its own tile when several are open (Task tiles on desktop), else the pane as before */}
+      {where === 'pane' && !ph && <IB icon="x" label="Close" data-tile-close="" onClick={() => closeTask(t.id)} />}
     </Hd>
   )
 }
@@ -517,7 +521,7 @@ function AskedIn({ snap, t }: { snap: Snapshot; t: Task }) {
   return <button type="button" className="asked lk" onClick={() => go(id)}>{words}</button>
 }
 
-function TaskPane({ t }: { t: Task }) {
+function TaskPane({ t, drawer: term = true }: { t: Task; drawer?: boolean }) {
   const snap = useSnap()!
   const ui = useUI()
   const thread: Thread = { chat: taskChat(t), place: t.place, task: t, where: 'pane' }
@@ -525,7 +529,7 @@ function TaskPane({ t }: { t: Task }) {
   const Body = registry.chatBody.find((b) => b.when(ui, thread))?.View
   const Messages = registry.views.messages
   const Box = registry.views.box
-  const drawer = registry.drawer.find((d) => d.when(ui, thread))
+  const drawer = term ? registry.drawer.find((d) => d.when(ui, thread)) : undefined
   return (
     <PaneFrame
       head={(sc) => <TaskHead task={t} where="pane" scrolled={sc} />}
@@ -564,7 +568,7 @@ function TaskPane({ t }: { t: Task }) {
 /* ---------- the list ---------- */
 
 function TaskRow({ snap, t, tag, alert }: { snap: Snapshot; t: Task; tag: boolean; alert?: Alert }) {
-  const cur = useUI((u) => u.task === t.id)
+  const cur = useUI((u) => u.task === t.id || u.tiles.includes(t.id)) // fork: or in a tile beside the list
   const down = placeDown(snap, t.place)
   const s = tstate(t)
   const sub = down ? `Can't reach ${down.name} · last seen ${{ ask: 'asking', working: 'working', ready: 'ready', next: 'waiting', done: 'done', archived: 'done' }[s]}` : taskLine(t)
@@ -779,12 +783,22 @@ function Chips({ snap }: { snap: Snapshot }) {
   )
 }
 
+/** fork: (Task tiles on desktop) the pane is its tiles (the tiles plugin), one Slot each; a phone, or that plugin off:
+ *  one Slot, the open task's */
 function TasksPane() {
+  const phone = useUI((u) => u.phone)
+  const task = useUI((u) => u.task)
+  const Tiles = registry.views.tiles
+  return Tiles && !phone ? <Tiles Slot={TaskSlot} /> : <TaskSlot id={task} />
+}
+
+/** a task's chat, or the task list when none is open in it; drawer: its terminal may show under it */
+function TaskSlot({ id, drawer }: { id: string | null; drawer?: boolean }) {
   const snap = useSnap()
   const ui = useUI()
   if (!snap) return null
-  const t = ui.task ? snap.tasks.find((x) => x.id === ui.task) : undefined
-  if (t) return <TaskPane t={t} />
+  const t = id ? snap.tasks.find((x) => x.id === id) : undefined
+  if (t) return <TaskPane t={t} drawer={drawer} />
   const Scheduled = has('schedules') ? registry.views.scheduled : undefined
   const tab = Scheduled ? ui.tab : 'Now'
   const now = tab === 'Now' || !Scheduled
@@ -795,7 +809,7 @@ function TasksPane() {
       head={(sc) => (
         <Hd title={`Tasks${inSp}`} pad={ui.phone ? 12 : 4} scrolled={sc}>
           {now && <FilterButton />}
-          {!ui.phone && <IB icon="x" label="Close" onClick={() => togglePane(null)} />}
+          {!ui.phone && <IB icon="x" label="Close" data-tile-close="" onClick={() => closeTask(null)} />}
         </Hd>
       )}
     >
@@ -884,7 +898,8 @@ function taskCommands(): Command[] {
     } },
     { id: 'tasks.max', title: 'Maximize the task', area: 'Tasks', icon: 'expand', keys: ['F'], words: 'minimize full focus expand shrink', when: () => !getState().ui.phone && (open1() || !!getState().ui.max), run: () => {
       const { ui } = getState()
-      if (ui.max && (!ui.task || ui.pane !== 'tasks')) return minimize()
+      // fork: with tiles F is there and back (Task tiles on desktop)
+      if (ui.max && (!ui.task || ui.pane !== 'tasks' || ui.tiles.length)) return minimize()
       const t = focusTask()
       if (t) ui.max === t.id ? minimize() : maximize(t.id)
     } },

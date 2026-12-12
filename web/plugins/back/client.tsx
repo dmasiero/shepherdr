@@ -88,7 +88,8 @@ function open(s: Spot) {
   if (!snap) return
   trail = settle(trail)
   openLink(hrefOf(s, snap, ui), true)
-  backToReading(s)
+  // a tile already on screen (Task tiles on desktop) only takes the focus: its scroll is where you left it
+  if (!ui.tiles.includes(s.task ?? '')) backToReading(s)
 }
 
 const list = () => {

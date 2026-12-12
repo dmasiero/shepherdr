@@ -28,8 +28,10 @@ const KEPT = 24
 export const keyOf = (s: Spot) => (s.task ? `task:${s.task}` : `space:${s.place}`)
 
 /** what the person looks at: the pane's open task, else the maximized one, else the space's chat */
-export function spotOf(ui: { at: string; pane: string | null; task: string | null; max: string | null }): Spot | null {
+export function spotOf(ui: { at: string; pane: string | null; task: string | null; max: string | null; tiles?: unknown[] }): Spot | null {
   if (!ui.at) return null
+  // the task list as a tile beside open tasks (Task tiles on desktop): picking the next one, not looking at the space
+  if (ui.tiles?.length && !ui.task && !ui.max) return null
   if (ui.pane === 'tasks' && ui.task) return { place: ui.at, task: ui.task }
   return ui.max ? { place: ui.at, task: ui.max, max: true } : { place: ui.at }
 }

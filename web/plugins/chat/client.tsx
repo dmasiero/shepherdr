@@ -1182,6 +1182,9 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   // dialog, another box); never on a phone or tablet, where it would bring up the keyboard
   useEffect(() => {
     if (!fineOnly()) return
+    // fork: (Task tiles on desktop) several coming up at once: only the tile in focus takes the keyboard
+    const { tiles, task } = getState().ui
+    if (thread.where === 'pane' && tiles.length && task !== thread.task?.id) return
     const a = document.activeElement
     if (a && a !== document.body && (a.matches('input, textarea, select, [contenteditable]') || a.closest('[role="dialog"], dialog'))) return
     const box = ref.current

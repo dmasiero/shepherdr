@@ -1,0 +1,13 @@
+/* fork: Task tiles on desktop. Each tile is a pane of its own inside the Tasks pane, so a task's chat looks as it always
+   did; with one, nothing here shows. */
+.tiles{flex:1;display:flex;min-width:0;min-height:0}
+.shell .ttile{position:relative;flex:1 1 0;border:0}
+.shell .ttile+.ttile{border-left:1px solid var(--line)}
+/* the one in focus: a thin line all round, over its content and never in the way */
+.ttile.on::after{content:"";position:absolute;inset:0;border:1px solid var(--muted);pointer-events:none;z-index:14}
+/* The pane with several: its own dragged width (--tiles-w), until then the pane's width or 560px a tile (16% of a very wide window), whichever is
+   more; never under the tiles' least, nor past the pane's limits (resize.ts limit: 80%, and 360px for the chat).
+   --pane-1 is the pane's own width, read one level up since .shell.tiled sets --pane-w itself. */
+.app{--pane-1:var(--pane-w,380px)}
+.shell.tiled{--tside:var(--sidec);--pane-w:max(calc(var(--tiles)*var(--tile-min)),min(80%,calc(100% - var(--tside) - 360px),var(--tiles-w,max(var(--pane-1),calc(var(--tiles)*max(560px,16%))))))}
+.shell.tiled.noside{--tside:0px}

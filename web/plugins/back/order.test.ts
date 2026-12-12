@@ -89,3 +89,10 @@ test('kept on this device: what was on screen is the newest of the past; anythin
   expect(restore(JSON.parse(JSON.stringify(t)))).toEqual({ now: null, past: [{ ...B, max: true }, A] })
   for (const odd of [null, 3, 'x', [], { past: 3 }, { now: 1, past: [null, { task: 'A' }, { place: 'shop', task: 4 }] }]) expect(restore(odd)).toEqual(empty)
 })
+
+test('with tasks side by side, the task list as a tile is not a place looked at', () => {
+  const ui = { at: 'shop', pane: 'tasks', task: null, max: null }
+  expect(spotOf({ ...ui, tiles: ['A', null] })).toBeNull()
+  expect(spotOf({ ...ui, task: 'A', tiles: ['A', null] })).toEqual({ place: 'shop', task: 'A' })
+  expect(spotOf({ ...ui, tiles: [] })).toEqual({ place: 'shop' })
+})
