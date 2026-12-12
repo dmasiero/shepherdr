@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Catalog } from '@shared/types.ts'
-import { AgentLine, choiceList, pickerRows, PickSummary, samePick, type Pick } from './picker.tsx'
+import { AgentLine, choiceList, pickerRows, PickSummary, samePick, withModel, type Pick } from './picker.tsx'
 
 // SHEP-333: the agent picker's rows are all one kind: a label, what is picked and a chevron, each opening its own list.
 // Effort and Speed used to be segmented switches beside them.
@@ -99,4 +99,15 @@ test('the Permissions row opens the same kind of list, each mode with its line',
   const m = choiceList('mode', pick, cat)
   expect(m.items.map((x) => [x.label, x.sub, x.on])).toEqual([['Ask', 'Asks before edits', false], ['Bypass', 'Never asks', true]])
   expect(m.items[0]!.pick.perm).toBe('default')
+})
+
+// fork: GPT-6.3 Astra's Persistent stays on it, also when Codex's own config is what says it (the model's defaultEffort)
+test('a model never starts on an effort it does not have', () => {
+  const sol = { id: 'sol', name: 'Sol', efforts: ['low', 'medium', 'high', 'ultra'] }
+  const astra: Pick = { agent: 'codex', model: 'astra', effort: 'persistent' }
+  expect(withModel(astra, undefined, sol).effort).toBe('high')
+  expect(withModel({ agent: 'codex', model: 'astra' }, undefined, sol).effort).toBe(null)
+  expect(withModel(astra, undefined, { ...sol, defaultEffort: 'low' }).effort).toBe('low')
+  expect(withModel(astra, undefined, { ...sol, defaultEffort: 'persistent' }).effort).toBe('high')
+  expect(withModel({ ...astra, effort: 'ultra' }, undefined, { ...sol, defaultEffort: 'persistent' }).effort).toBe('ultra')
 })
