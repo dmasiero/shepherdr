@@ -1,0 +1,809 @@
+#!/usr/bin/env python3
+"""The fork's check on our own machine: one commit, in a fresh box, reported on GitHub as "lab check".
+
+  lab-check run --pr N | --branch B   check its newest commit now (waits its turn) and report it
+  lab-check poll                      check what is due: each open pull request's newest commit, and main once a night
+  lab-check log [N | commit]          where the last check's log is (or that one's), and its end
+  lab-check on | off                  start the poll by itself every 2 minutes (a systemd user timer), or stop that
+
+run's options: --again (even if that commit has its result), --no-report (say nothing on GitHub), --this-copy (below).
+Exit: 0 passed, 1 failed, 2 the lab's trouble (never a pass), 3 refused.
+
+What it trusts. Only a branch of this repo whose newest push is the owner's: never another repo's pull request, and never
+a bare commit (GitHub also serves a fork's commits under this repo's name). Everything in this file runs from main's copy,
+fetched from GitHub at each start, whatever copy was called (--this-copy: this one, to work on this file). What runs in
+the box is the commit's own scripts/check.sh, as on GitHub; a commit from before that file gets main's.
+
+The box is a byre box (a Docker container) with a byre home and an image of its own. It gets a throwaway copy of that one
+commit and nothing else of this machine: no other mount, no Docker socket, no sign-in, no name or address of the person;
+no capabilities, limits on memory, CPUs, processes, disk and time; and a network that reaches only HOSTS. It shares this
+machine's kernel. GitHub is told from here, with the person's own gh sign-in. The box is removed whatever happens: at the
+end, on a signal, by a helper process if this one is killed outright, and at the next start after a power cut.
+Docs: docs/develop.md, "The lab check"."""
+
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+REPO = os.environ.get("LAB_CHECK_REPO") or "dmasiero/shepherdr"
+OWNER = REPO.split("/")[0]
+MAIN = "main"
+CONTEXT = "lab check"      # the name on GitHub; mods/tasks/bin/shepherdr_task/labcheck.py reads it too
+SELF, STEPS = "scripts/lab-check", "scripts/check.sh"
+
+HOME = os.environ.get("LAB_CHECK_HOME") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "shepherdr-lab-check")
+BYRE = os.environ.get("LAB_CHECK_BYRE") or os.path.expanduser("~/scratch-byre/bin/byre")
+
+BASE, PYTHON = "ubuntu:24.04", "3.12"   # as GitHub's runners; its python is that one
+CHROME_VERSION = "159.0.8154.59"        # Chrome for Testing, and its zip's sum
+CHROME_SUM = "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423"
+CHROME = "/opt/chrome-linux64/chrome"
+APT = ("python3 git jq gcc libc6-dev procps iproute2 lsof unzip xz-utils fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 "
+       "libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64 libgtk-3-0t64 libnspr4 libnss3 "
+       "libpango-1.0-0 libudev1 libvulkan1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 "
+       "libxrandr2").split()
+HOSTS = ("registry.npmjs.org",)         # all a box reaches, besides DNS: what bun install needs
+DNS = "1.1.1.1"                         # not this network's own: a box learns no name in it
+LABEL = "shepherdr.lab-check"           # on every box this makes
+LIMITS = ("--memory=8g", "--memory-swap=8g", "--cpus=8", "--pids-limit=4096", "--shm-size=1g", "--ulimit=fsize=4294967296",
+          "--cap-drop=ALL", "--security-opt=no-new-privileges")
+
+IMAGE_MIN, STEPS_MIN = 15, 20           # minutes: the image is made once, then comes from Docker's cache
+HOST_FREE_GB, BOX_GB = 25, 10          # free here before a check starts; the most one box may write
+TRIES, TRY_AGAIN_MIN = 3, 15   # the poll tries a commit again after the lab's trouble
+NIGHT_HOUR = 5             # main is checked after this hour, once a day, if it moved
+KEEP = 60                  # logs kept
+
+
+class Refused(Exception):
+    """Not ours to run."""
+
+
+class Lab(Exception):
+    """The lab's trouble, not the code's. Its words go on GitHub: no path, host or address in them."""
+
+
+class Stopped(Exception):
+    """A signal ended the check."""
+
+
+def say(text):
+    print(text, flush=True)
+
+
+# ---- GitHub, with the person's own gh ---------------------------------------------------------
+
+def gh(*args, tries=3):
+    """gh's answer: (ok, out, err). A lost connection is tried again; a plain no is not."""
+    for i in range(tries):
+        try:
+            p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+            if p.returncode == 0 or re.search(r"HTTP 4\d\d", p.stderr):
+                break
+            err = p.stderr
+        except FileNotFoundError:
+            raise Lab("gh is missing")
+        except subprocess.TimeoutExpired:
+            p, err = None, "timed out"
+        if i < tries - 1:
+            time.sleep(2 * (i + 1))
+    return (p.returncode == 0, p.stdout, p.stderr) if p else (False, "", err)
+
+
+def api(path, *args):
+    """A GitHub API answer as data; None when it isn't there (404). No answer: the lab's trouble."""
+    ok, out, err = gh("api", path, *args)
+    if ok:
+        try:
+            return json.loads(out)
+        except ValueError:
+            raise Lab("GitHub's answer made no sense")
+    if "HTTP 404" in err:
+        return None
+    raise Lab("GitHub didn't answer")
+
+
+def report(sha, state, text, quiet=False):
+    """The commit's "lab check" on GitHub: pending, success, failure or error."""
+    say(f"[{state}] {sha[:7]}: {text}")
+    if quiet:
+        return True
+    ok, _, err = gh("api", "-X", "POST", f"repos/{REPO}/statuses/{sha}", "-f", f"state={state}", "-f", f"context={CONTEXT}",
+                    "-f", f"description={public(text)}")
+    if not ok:
+        say(f"GitHub didn't take that status: {err.strip()[:300]}")
+    return ok
+
+
+def public(text):
+    """Words fit for a public page: one line of plain characters, GitHub's 140 at most, nothing that looks like a path
+    in a home, an address or a machine's name."""
+    text = re.sub(r"[^\x20-\x7e]+", " ", str(text))
+    text = re.sub(r"(?:~|/home|/Users|/root|/nix|/tmp|/run|/var)/\S*", "(path)", text)
+    text = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b(?::\d+)?|\b[\w-]+\.(?:internal|local|lan|ts\.net)\b", "(address)", text)
+    return text if len(text) <= 140 else text[:137] + "..."
+
+
+def status_of(sha):
+    """Its "lab check" on GitHub now: success, failure, error, pending or None."""
+    rows = (api(f"repos/{REPO}/commits/{sha}/status?per_page=100") or {}).get("statuses") or []
+    return next((r.get("state") for r in rows if r.get("context") == CONTEXT), None)
+
+
+def target(pr=None, branch=None):
+    """The commit to check: {sha, what}. Only the newest commit of a branch of this repo that its owner pushed: raises
+    Refused otherwise."""
+    if pr is not None:
+        p = api(f"repos/{REPO}/pulls/{int(pr)}")
+        if not p:
+            raise Refused(f"there is no pull request #{pr}")
+        head = p.get("head") or {}
+        if ((head.get("repo") or {}).get("full_name") or "").lower() != REPO.lower():
+            raise Refused(f"#{pr} comes from another repo: its code never runs here")
+        if ((p.get("user") or {}).get("login") or "").lower() != OWNER.lower():
+            raise Refused(f"#{pr} isn't the owner's")
+        if p.get("state") != "open":
+            raise Refused(f"#{pr} isn't open")
+        branch, sha, what = head.get("ref"), head.get("sha"), f"#{pr}"
+    else:
+        if not re.fullmatch(r"[\w][\w./+-]*", branch or "") or ".." in branch:
+            raise Refused("that isn't a branch's name")
+        ref = api(f"repos/{REPO}/git/ref/heads/{branch}")
+        # GitHub answers a name that only begins like this with a list
+        if not isinstance(ref, dict) or ref.get("ref") != f"refs/heads/{branch}":
+            raise Refused(f"this repo has no branch {branch}")
+        sha, what = (ref.get("object") or {}).get("sha"), branch
+    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise Lab("GitHub gave no commit")
+    for i in range(4):
+        # who pushed it: a moment behind a push just made
+        last = (api(f"repos/{REPO}/activity?ref=refs/heads/{branch}&per_page=1") or [{}])[0]
+        if last.get("after") == sha:
+            if ((last.get("actor") or {}).get("login") or "").lower() != OWNER.lower():
+                raise Refused(f"{what}'s newest push isn't the owner's")
+            return {"sha": sha, "what": what}
+        time.sleep(3 * i)
+    raise Lab("GitHub doesn't say yet who pushed it")
+
+
+def raw(path, ref):
+    """A file of the repo at ref, or None when it has none."""
+    ok, out, err = gh("api", "-H", "Accept: application/vnd.github.raw", f"repos/{REPO}/contents/{path}?ref={ref}")
+    if ok:
+        return out
+    if "HTTP 404" in err:
+        return None
+    raise Lab("GitHub didn't answer")
+
+
+def as_main_has_it(argv):
+    """Goes on as main's copy of this file, with main's steps beside it. Before main has one (or with --this-copy): as
+    this copy."""
+    if os.environ.pop("LAB_CHECK_TRUSTED", "") == "1" or "--this-copy" in argv:
+        return
+    main = api(f"repos/{REPO}/git/ref/heads/{MAIN}")["object"]["sha"]
+    me, steps = raw(SELF, main), raw(STEPS, main)
+    if not me or not steps:
+        say("main has no lab-check yet: this copy runs")
+        return
+    folder = os.path.join(HOME, "trusted")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    for name, text in (("lab-check", me), ("check.sh", steps)):
+        write(os.path.join(folder, name), text)
+    os.execve(sys.executable, [sys.executable, os.path.join(folder, "lab-check"), *argv], {**os.environ, "LAB_CHECK_TRUSTED": "1"})
+
+
+# ---- what is kept here --------------------------------------------------------------------------
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def log_path(sha):
+    return os.path.join(HOME, "logs", f"{sha}.log")
+
+
+def result_path(sha):
+    return os.path.join(HOME, "results", f"{sha}.json")
+
+
+def tidy():
+    """Only the newest KEEP logs and results stay."""
+    for kind in ("logs", "results"):
+        folder = os.path.join(HOME, kind)
+        files = sorted((os.path.join(folder, n) for n in os.listdir(folder)), key=os.path.getmtime) if os.path.isdir(folder) else []
+        for p in files[:-KEEP]:
+            os.remove(p)
+
+
+def lock(wait):
+    """One check at a time on this machine: the open lock file, or None when another has it and wait is False."""
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    f = open(os.path.join(HOME, "lock"), "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        if not wait:
+            f.close()
+            return None
+        say("another check is running: waiting for its end")
+        fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+# ---- the box ------------------------------------------------------------------------------------
+
+def docker(*args, timeout=60):
+    try:
+        p = subprocess.run(["docker", *args], capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+        return p.returncode == 0, p.stdout
+    except FileNotFoundError:
+        raise Lab("docker isn't here")
+    except subprocess.TimeoutExpired:
+        return False, ""
+
+
+def bare_env():
+    """What byre and git get of this environment: a home of their own, and no name or address of the person (byre hands
+    git's to its box)."""
+    return {"HOME": os.path.join(HOME, "byre"), "PATH": os.environ.get("PATH", ""), "TERM": "xterm", "TZ": "UTC",
+            "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+            **{k: os.environ[k] for k in ("DOCKER_HOST", "XDG_RUNTIME_DIR") if k in os.environ}}
+
+
+def byre_config(name, tools, addresses):
+    """The check's own byre config: the image with its tools baked in, the limits, the network block. tools: the node and
+    bun the commit's check.yml names (digits and dots only). addresses: HOSTS' as they are now, fixed for the box's life,
+    since the block lets addresses through, not names."""
+    node = f"v{tools['node']}" if tools["node"].count(".") == 2 else f"latest-v{tools['node'].split('.')[0]}.x"
+    post = [
+        "USER root",
+        "RUN sed -i '/^ubuntu:/d' /etc/passwd",   # byre's user has the same number; the box's home is /home/dev
+        f"RUN cd /tmp && curl -fsSL https://nodejs.org/dist/{node}/SHASUMS256.txt | grep 'linux-x64.tar.xz$' > n.sum && f=$(awk '{{print $2}}' n.sum)"
+        f" && curl -fsSLO https://nodejs.org/dist/{node}/$f && sha256sum -c n.sum && tar -xJf $f -C /usr/local --strip-components=1 && rm $f n.sum",
+        f"RUN cd /tmp && u=https://github.com/oven-sh/bun/releases/download/bun-v{tools['bun']} && curl -fsSLO $u/bun-linux-x64.zip"
+        " && curl -fsSL $u/SHASUMS256.txt | grep ' bun-linux-x64.zip$' | sha256sum -c && unzip -qj bun-linux-x64.zip '*/bun' -d /usr/local/bin"
+        " && ln -s bun /usr/local/bin/bunx && rm bun-linux-x64.zip",
+        f"RUN cd /tmp && curl -fsSLO https://storage.googleapis.com/chrome-for-testing-public/{CHROME_VERSION}/linux64/chrome-linux64.zip"
+        f" && echo '{CHROME_SUM}  chrome-linux64.zip' | sha256sum -c && unzip -q chrome-linux64.zip -d /opt && rm chrome-linux64.zip",
+    ]
+    run = [*LIMITS, f"--label={LABEL}={name}", f"--dns={DNS}", "--dns-search=.", *(f"--add-host={h}:{a}" for h, a in addresses.items())]
+    # JSON's strings and lists are TOML's too
+    return "".join(f"{k} = {json.dumps(v)}\n" for k, v in (
+        ("base", BASE), ("skills", ["firewall"]), ("egress", list(HOSTS)), ("apt", APT), ("dockerfile_post", post), ("run_args", run)))
+
+
+def records():
+    return os.path.join(HOME, "boxes")
+
+
+def remove(name):
+    """Removes the box of this name, one this made (it has a record), and then the record. False: still there."""
+    path = os.path.join(records(), name)
+    if not re.fullmatch(r"lab-check-[0-9a-f]{7}-[0-9a-f]{8}", name) or not os.path.exists(path):
+        return True
+    for i in range(5):
+        ok, out = docker("ps", "-aq", "--filter", f"label={LABEL}={name}")
+        if ok and not out.split() and i:   # twice empty: one cut off while starting had a moment to show
+            shutil.rmtree(os.path.join(HOME, "box"), ignore_errors=True)
+            os.remove(path)
+            return True
+        for c in out.split():
+            docker("rm", "-f", c)
+        time.sleep(1)
+    say(f"couldn't remove the box {name}; the next check tries again")
+    return False
+
+
+def sweep():
+    """What a check that never ended left. Call with the lock held."""
+    for name in os.listdir(records()) if os.path.isdir(records()) else []:
+        remove(name)
+
+
+def janitor(name):
+    """A process of its own that outlives a killed check: waits for its end (its side of the pipe closes), then cleans up,
+    unless it did so itself or another check runs already (which sweeps first)."""
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, signal.SIG_IGN)
+    sys.stdin.buffer.read()
+    if os.path.exists(os.path.join(records(), name)) and lock(False):
+        remove(name)
+
+
+class Box:
+    """A fresh box with one commit in it, at /workspace/shepherdr; removed on leaving. log(text) gets what its start says."""
+
+    def __init__(self, sha, tools, log=lambda text: None):
+        self.sha, self.tools, self.log = sha, tools, log
+        self.name = f"lab-check-{sha[:7]}-{secrets.token_hex(4)}"
+        self.id = self.byre = self.over = None
+        self.ended = threading.Event()
+
+    def __enter__(self):
+        write(os.path.join(records(), self.name), "")
+        self.janitor = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_janitor", self.name], stdin=subprocess.PIPE,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            self.code()
+            self.start()
+            self.walls()
+            threading.Thread(target=self.watch, daemon=True).start()
+            return self
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def __exit__(self, *_):
+        self.ended.set()
+        remove(self.name)
+        if self.byre:
+            self.byre.kill()
+            self.byre.wait()
+        self.janitor.stdin.close()
+        self.janitor.wait()
+
+    def code(self):
+        """The commit alone, from GitHub, in a folder of its own: nothing here shares a .git with the box. The folder byre
+        sees is the one above, so a byre file in the commit means nothing to it."""
+        self.folder = os.path.join(HOME, "box")
+        shutil.rmtree(self.folder, ignore_errors=True)
+        code = os.path.join(self.folder, "shepherdr")
+        os.makedirs(code)
+        for args in (["init", "-q"], ["fetch", "-q", "--depth", "1", f"https://github.com/{REPO}", self.sha],
+                     ["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", self.sha]):
+            try:
+                p = subprocess.run(["git", *args], cwd=code, env=bare_env(), capture_output=True, text=True, timeout=180)
+            except subprocess.TimeoutExpired:
+                raise Lab("fetching the code took too long")
+            if p.returncode:
+                self.log(p.stderr)
+                raise Lab("the code couldn't be fetched")
+
+    def start(self):
+        try:
+            addresses = {h: socket.getaddrinfo(h, 443, socket.AF_INET)[0][4][0] for h in HOSTS}
+        except OSError:
+            raise Lab("the packages' registry has no address")
+        write(os.path.join(bare_env()["HOME"], ".byre", "default.config"), byre_config(self.name, self.tools, addresses))
+        # every box is a new project to byre: nothing of the last one's config stays (the image comes from Docker's cache)
+        shutil.rmtree(os.path.join(bare_env()["HOME"], ".byre", "projects"), ignore_errors=True)
+        try:
+            p = subprocess.run([BYRE, "build", "--template", "none", "--agent", "none"], cwd=self.folder, env=bare_env(),
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                               timeout=IMAGE_MIN * 60)
+        except FileNotFoundError:
+            raise Lab("byre isn't here")
+        except subprocess.TimeoutExpired:
+            raise Lab("making the box's image took too long")
+        if p.returncode:
+            self.log(p.stdout[-6000:])
+            raise Lab("the box's image couldn't be made")
+        # byre has no mode without a terminal: it gets one nobody types in, and its shell there keeps the box up
+        ours, its = os.openpty()
+        self.byre = subprocess.Popen([BYRE, "develop"], cwd=self.folder, env=bare_env(), stdin=its, stdout=its, stderr=its, start_new_session=True)
+        os.close(its)
+        said = []
+
+        def drain():
+            try:
+                while True:
+                    said.append(os.read(ours, 65536).decode(errors="replace"))
+                    del said[:-50]
+            except OSError:
+                os.close(ours)
+        threading.Thread(target=drain, daemon=True).start()
+        end = time.time() + 90
+        while time.time() < end and self.byre.poll() is None:
+            found = docker("ps", "-q", "--filter", f"label={LABEL}={self.name}")[1].split()
+            # its own launcher waits until the network block is on, then becomes the shell
+            if found and docker("exec", found[0], "cat", "/proc/1/comm")[1].strip() == "bash":
+                self.id = found[0]
+                return
+            time.sleep(0.5)
+        self.log("".join(said)[-4000:])
+        raise Lab("no box came up")
+
+    def walls(self):
+        """The network block, tried from inside before any of the commit's code runs: byre checks it too, this doesn't
+        take its word."""
+        gateway = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}", self.id)[1].split()
+        places = ["1.1.1.1/443", "140.82.112.3/443", *(f"{g}/22" for g in gateway)]
+        tries = " ".join(f"(timeout 3 bash -c 'exec 3<>/dev/tcp/{p}' 2>/dev/null && echo open) &" for p in places)
+        ok, out = docker("exec", self.id, "bash", "-c", f"{tries} wait; echo tried")
+        if not ok or out.strip() != "tried":
+            raise Lab("the box's network block isn't on")
+
+    def watch(self):
+        """Ends the box when it writes more than BOX_GB: Docker has no such limit on this kind of disk."""
+        while not self.ended.wait(15):
+            size = docker("inspect", "-s", "-f", "{{.SizeRw}}", self.id)[1].strip()
+            try:
+                du = subprocess.run(["du", "-sk", self.folder], capture_output=True, text=True, timeout=60).stdout.split()
+            except subprocess.TimeoutExpired:
+                du = []
+            if (int(size) if size.isdigit() else 0) + (int(du[0]) * 1024 if du else 0) > BOX_GB * 2 ** 30:
+                self.over = f"the box wrote more than {BOX_GB} GB"
+                docker("rm", "-f", self.id)
+                return
+
+    def run(self, script, minutes, line=lambda text: None):
+        """A bash script in the box, in the code's folder, its output line by line. Returns its exit code. The box or the link
+        to it lost (the last line, with a mark nobody else knows, never came), or too slow: the lab's trouble."""
+        mark = secrets.token_hex(8)
+        wrapped = f"(\n{script}\n) </dev/null 2>&1\necho \"{mark} $?\"\n"
+        p = subprocess.Popen(["docker", "exec", "-w", "/workspace/shepherdr", "-e", "HOME=/home/dev", self.id, "bash", "-c", wrapped],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        late = threading.Event()
+        clock = threading.Timer(minutes * 60, lambda: (late.set(), p.kill()))
+        clock.start()
+        code = None
+        try:
+            for text in p.stdout:
+                # a last line without its end runs into the mark
+                before, found, after = text.partition(f"{mark} ")
+                if found:
+                    code = int(after)
+                    text = before
+                if text:
+                    line(text.rstrip("\n"))
+                if found:
+                    break   # something the script left running may hold the pipe open
+        finally:
+            clock.cancel()
+            p.kill()
+            p.wait()
+        if code is None:
+            raise Lab(self.over or (f"it ran longer than {minutes} minutes" if late.is_set() else "the box went away"))
+        return code
+
+    def blame(self, step, text):
+        """After a failure: raises Lab when it was the box's limits or network, not the code."""
+        if self.over:
+            raise Lab(self.over)
+        ok, events = docker("exec", self.id, "cat", "/sys/fs/cgroup/memory.events")
+        if not ok:
+            raise Lab("the box went away")
+        if re.search(r"^oom_kill [1-9]", events, re.M):
+            raise Lab("the box ran out of memory")
+        if step == INSTALL and (NETWORK.search(text) or not all(
+                docker("exec", self.id, "curl", "-sS", "-m", "15", "-o", "/dev/null", f"https://{h}/")[0] for h in HOSTS)):
+            raise Lab("the packages' registry couldn't be reached")
+
+
+# ---- one check ----------------------------------------------------------------------------------
+
+def versions(sha):
+    """The python, node and bun GitHub's workflow names at that commit: the box gets the same."""
+    text = raw(".github/workflows/check.yml", sha) or ""
+    found = {k: re.search(rf"^\s*{k}-version:\s*['\"]?([\d.]+)['\"]?\s*$", text, re.M) for k in ("python", "node", "bun")}
+    if not all(found.values()):
+        raise Lab("the commit's check.yml doesn't say which python, node and bun")
+    if found["python"].group(1) != PYTHON:
+        raise Lab("the commit wants another python than the box has")
+    return {k: m.group(1) for k, m in found.items()}
+
+
+INSTALL = "the packages"   # check.sh's name for its one step that needs the network
+NETWORK = re.compile(r"ConnectionRefused|ConnectionClosed|FailedToOpenSocket|ConnectionReset|Timeout|timed out|ENOTFOUND|ECONN|EAI_AGAIN"
+                     r"|DNS|GET https?://\S+ - 5\d\d", re.I)
+
+
+def steps_script(fallback):
+    """The commit's own steps; main's (fallback) for one from before they had a file."""
+    return f"""export CHROME={CHROME} CI=true TZ=UTC LANG=C.UTF-8
+echo "lab: $(. /etc/os-release; echo "$PRETTY_NAME"), $(python3 -V), node $(node -v), bun $(bun -v), $($CHROME --version)"
+if [ ! -f {STEPS} ]; then
+  echo "lab: this commit has no {STEPS}: main's runs"
+  mkdir -p scripts
+  cat > {STEPS} <<'LAB_CHECK_STEPS'
+{fallback}
+LAB_CHECK_STEPS
+fi
+exec bash {STEPS}"""
+
+
+def plain(text):
+    """A log line without colours and control characters: it comes from the commit."""
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)", "", text))
+
+
+def words(seconds):
+    return f"{int(seconds) // 60}m {int(seconds) % 60:02d}s"
+
+
+def check(t, quiet=False):
+    """Checks t (target()'s) in a fresh box and reports it: "success", "failure" or "error"."""
+    sha, began = t["sha"], time.time()
+    old = read_json(result_path(sha))
+    out = {"sha": sha, "what": t["what"], "tries": (old.get("tries") or 0) + 1 if old.get("state") == "error" else 1, "steps": []}
+    said, stopped = [], False   # the running step's lines; a signal came
+    os.makedirs(os.path.dirname(log_path(sha)), exist_ok=True)
+    steps, done = out["steps"], False
+
+    def line(text):
+        nonlocal done
+        text = plain(text)
+        if text.startswith("==> "):
+            if steps:
+                steps[-1]["seconds"] = round(time.time() - steps[-1].pop("at"), 1)
+            done = text == "==> done"
+            said.clear()
+            if not done:
+                steps.append({"name": text[4:], "at": time.time()})
+                say(f"  {words(time.time() - began)}  {text[4:]}")
+        said.append(text)
+        log.write(text + "\n")
+        log.flush()
+
+    with open(log_path(sha), "w") as log:
+        log.write(f"lab check of {t['what']} at {sha}, {datetime.datetime.now():%Y-%m-%d %H:%M}\n")
+        report(sha, "pending", "Running in a fresh box", quiet)
+        try:
+            if shutil.disk_usage(HOME).free < HOST_FREE_GB * 2 ** 30:
+                raise Lab("not enough free disk space")
+            v = versions(sha)
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.sh")) as f:
+                fallback = f.read()
+            with Box(sha, v, line) as box:
+                out["box"] = round(time.time() - began, 1)
+                code = box.run(steps_script(fallback), STEPS_MIN, line)
+                if steps and "at" in steps[-1]:
+                    steps[-1]["seconds"] = round(time.time() - steps[-1].pop("at"), 1)
+                if code:
+                    box.blame(steps[-1]["name"] if steps else "", "\n".join(said))
+            if code == 0 and not done:
+                raise Lab("the steps ended early")
+            state = "success" if code == 0 else "failure"
+            text = f"Passed in {words(time.time() - began)}" if code == 0 else f"Failed: {steps[-1]['name'] if steps else 'before its first step'}"
+        except Lab as e:
+            state, text = "error", f"The lab's trouble, not the code's: {e}"
+        except Stopped:
+            stopped = True
+            state, text = "error", "The lab's trouble, not the code's: the check was stopped"
+        except Exception as e:  # a bug here is never a pass, nor the commit's fault
+            log.write(f"lab-check: {type(e).__name__}: {e}\n")
+            state, text = "error", "The lab's trouble, not the code's: lab-check itself failed"
+        log.write(f"lab check: {state}: {text}\n")
+    for s in steps:
+        s.pop("at", None)
+    out.update(state=state, text=text, at=time.time(), seconds=round(time.time() - began, 1))
+    write(result_path(sha), json.dumps(out, indent=1))
+    report(sha, state, text, quiet)
+    if state != "success":
+        say(f"log: {log_path(sha)}")
+    tidy()
+    if stopped:
+        raise Stopped()   # said on GitHub; nothing more is checked
+    return state
+
+
+# ---- what is due --------------------------------------------------------------------------------
+
+def due(seen, when=None):
+    """The targets to check now: each open pull request's newest commit without a result, oldest first, then main once a
+    night. A "pending" nobody works on (this holds the lock) is one a killed check left."""
+    when = when or datetime.datetime.now()
+    out = []
+    prs = api(f"repos/{REPO}/pulls?state=open&base={MAIN}&sort=created&direction=asc&per_page=100") or []
+    for p in prs:
+        sha = (p.get("head") or {}).get("sha")
+        if sha in seen or not open_still(sha):
+            continue
+        try:
+            out.append(target(pr=p["number"]))
+        except Refused as e:
+            say(f"skipped: {e}")
+    night = os.path.join(HOME, "main-checked")
+    if when.hour >= NIGHT_HOUR and read_json(night).get("day") != f"{when:%Y-%m-%d}":
+        try:
+            t = target(branch=MAIN)
+        except Refused as e:
+            say(f"skipped: {e}")
+            return out
+        if t["sha"] not in seen and open_still(t["sha"]):
+            out.append({**t, "night": f"{when:%Y-%m-%d}"})
+        elif status_of(t["sha"]) in ("success", "failure"):
+            write(night, json.dumps({"day": f"{when:%Y-%m-%d}", "sha": t["sha"]}))
+    return out
+
+
+def open_still(sha):
+    """It has no result yet. After the lab's trouble it's tried again, TRIES times, a while apart."""
+    state = status_of(sha)
+    if state in ("success", "failure"):
+        return False
+    r = read_json(result_path(sha))
+    if r.get("state") == "error":
+        return (r.get("tries") or 1) < TRIES and time.time() - (r.get("at") or 0) >= TRY_AGAIN_MIN * 60
+    return True
+
+
+def poll():
+    held = lock(False)
+    if not held:
+        say("a check is running")
+        return 0
+    with held:
+        sweep()
+        seen = set()
+        while True:
+            rows = due(seen)
+            if not rows:
+                return 0
+            for t in rows[1:]:
+                if status_of(t["sha"]) != "pending":
+                    report(t["sha"], "pending", "Waiting for its turn")
+            t = rows[0]
+            seen.add(t["sha"])
+            if check(t) != "error" and t.get("night"):
+                write(os.path.join(HOME, "main-checked"), json.dumps({"day": t["night"], "sha": t["sha"]}))
+
+
+def run(a):
+    t = target(pr=a.pr, branch=a.branch)   # refused before anything waits or starts
+    with lock(True):
+        sweep()
+        t = target(pr=a.pr, branch=a.branch)   # its newest commit may be another by now
+        if not a.again and not a.no_report and status_of(t["sha"]) in ("success", "failure"):
+            state = status_of(t["sha"])
+            say(f"{t['what']} at {t['sha'][:7]} has its result: {state} (--again checks it again)")
+        else:
+            state = check(t, quiet=a.no_report)
+    return {"success": 0, "failure": 1}.get(state, 2)
+
+
+def show_log(which):
+    folder = os.path.join(HOME, "results")
+    rows = [read_json(os.path.join(folder, n)) for n in os.listdir(folder)] if os.path.isdir(folder) else []
+    rows = sorted((r for r in rows if r.get("sha") and (not which or r["sha"].startswith(which) or r.get("what") in (which, f"#{which}"))),
+                  key=lambda r: r.get("at") or 0)
+    if not rows:
+        say("no such check here")
+        return 1
+    r = rows[-1]
+    say(f"{r.get('what')} at {r['sha'][:7]}: {r.get('state')}. {r.get('text')}")
+    for s in r.get("steps") or []:
+        say(f"  {words(s.get('seconds') or 0)}  {s.get('name')}")
+    say(f"log: {log_path(r['sha'])}")
+    if r.get("state") != "success":
+        with open(log_path(r["sha"]), errors="replace") as f:
+            say("".join(f.readlines()[-40:]))
+    return 0
+
+
+# ---- by itself ----------------------------------------------------------------------------------
+
+UNIT = "shepherdr-lab-check"
+
+
+def unit_dir():
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "systemd", "user")
+
+
+def units(python, script, path):
+    service = f"""[Unit]
+Description=Shepherdr's lab check: pull requests and main, each in a fresh box
+
+[Service]
+Type=oneshot
+ExecStart={python} {script} poll
+Environment=PATH={path}
+Nice=10
+# a check takes minutes and several may wait: no limit on the whole; each has its own
+TimeoutStartSec=infinity
+# a stop tells lab-check alone, which removes its box and says so on GitHub
+KillMode=mixed
+TimeoutStopSec=120
+"""
+    timer = """[Unit]
+Description=Looks every 2 minutes for a commit Shepherdr's lab check hasn't checked
+
+[Timer]
+OnCalendar=*:0/2
+
+[Install]
+WantedBy=timers.target
+"""
+    return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
+
+
+def switch(on):
+    if not on:
+        subprocess.run(["systemctl", "--user", "disable", "--now", f"{UNIT}.timer"])
+        for name in units("", "", ""):
+            if os.path.exists(os.path.join(unit_dir(), name)):
+                os.remove(os.path.join(unit_dir(), name))
+        subprocess.run(["systemctl", "--user", "daemon-reload"])
+        say("off: nothing is checked by itself any more")
+        return 0
+    # A copy of its own, so a moved or switched checkout doesn't matter: it only fetches main's and goes on as that.
+    script = os.path.join(HOME, "lab-check")
+    with open(os.path.abspath(__file__)) as f:
+        write(script, f.read())
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.sh")) as f:
+        write(os.path.join(HOME, "check.sh"), f.read())
+    found = [shutil.which(t) for t in ("python3", "gh", "git", "docker", "bash")]
+    if not found[0] or not found[1]:
+        say("python3 and gh must be on PATH")
+        return 2
+    path = ":".join(dict.fromkeys([os.path.dirname(p) for p in found if p] + ["/usr/bin", "/bin"]))
+    for name, text in units(found[0], script, path).items():
+        write(os.path.join(unit_dir(), name), text)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"], check=True)
+    say(f"on: every 2 minutes. What it does: journalctl --user -u {UNIT}")
+    return 0
+
+
+def stop(*_):
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, signal.SIG_IGN)   # cleaning up: not twice
+    raise Stopped()
+
+
+def main(argv):
+    if argv[:1] == ["_janitor"]:
+        janitor(argv[1])
+        return 0
+    ap = argparse.ArgumentParser(prog="lab-check", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    one = r.add_mutually_exclusive_group(required=True)
+    one.add_argument("--pr", type=int)
+    one.add_argument("--branch")
+    r.add_argument("--again", action="store_true")
+    r.add_argument("--no-report", action="store_true")
+    for p in (r, sub.add_parser("poll")):
+        p.add_argument("--this-copy", action="store_true")
+    sub.add_parser("log").add_argument("which", nargs="?")
+    sub.add_parser("on")
+    sub.add_parser("off")
+    a = ap.parse_args(argv)
+    if a.cmd == "log":
+        return show_log(a.which)
+    if a.cmd in ("on", "off"):
+        return switch(a.cmd == "on")
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, stop)
+    try:
+        as_main_has_it(argv)
+        return poll() if a.cmd == "poll" else run(a)
+    except Refused as e:
+        say(f"refused: {e}")
+        return 3
+    except Lab as e:
+        say(f"the lab's trouble: {e}")
+        return 2
+    except Stopped:
+        say("stopped")
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -26,12 +26,13 @@ class Layer(unittest.TestCase):
         self.assertTrue(all(os.path.isfile(os.path.join(ROOT, t)) for t in tests), tests)
         self.assertFalse([t for t in tests if t.endswith(".py")], "Python tests run with the whole unittest suite")
 
-    def test_the_check_workflow_runs_on_the_fork_line(self):
-        # task and sync pull requests to the fork's line, main, and each merge into it, get GitHub's whole Check
-        # (SHEP-25); 3.x, the line before it (SHEP-56), stays listed until it's deleted
+    def test_the_check_is_the_labs_and_the_workflow_its_backup(self):
+        # task and sync pull requests to main, and main itself, get the whole check on our own machine
+        # (scripts/lab-check, test_lab_check.py); GitHub's workflow runs the same steps, started by hand
         workflow = read(os.path.join(ROOT, ".github", "workflows", "check.yml"))
-        self.assertIn("  pull_request:\n    branches: [main, 3.x]\n", workflow)
-        self.assertIn("  push:\n    branches: [main, 3.x]\n", workflow)
+        self.assertIn("  workflow_dispatch:\n", workflow)
+        self.assertNotIn("  pull_request:\n", workflow)
+        self.assertNotIn("  push:\n", workflow)
         self.assertIn(".github/workflows/check.yml", fork_layer.table(read(os.path.join(ROOT, "FORK.md")))[1])
 
     def test_the_table_names_own_files_then_hooks(self):
@@ -170,7 +171,7 @@ class Sync(unittest.TestCase):
         self.assertNotEqual(git(self.tmp + "/origin.git", "rev-parse", "main"), git(self.wt, "rev-parse", "HEAD"),
                             "the fork's main itself is never pushed")
         body = read(os.path.join(git(self.wt, "rev-parse", "--absolute-git-dir"), "sync-upstream.pr.md"))
-        self.assertIn("GitHub's Check workflow runs on this pull request", body)
+        self.assertIn("The lab check (docs/develop.md) runs on this pull request", body)
         self.assertNotIn("main only", body)
 
     def test_conflicts_stop_with_3_then_continue_commits_the_merge(self):
