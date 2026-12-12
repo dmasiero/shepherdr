@@ -5,8 +5,9 @@
 import type { PointerEvent as RPE } from 'react'
 
 // app: the edge of a wide pane (an MCP App's view beside the chat), kept apart from the other panes' width
-type Edge = 'side' | 'pane' | 'app' | 'term'
-const VAR: Record<Edge, string> = { side: '--side-w', pane: '--pane-w', app: '--app-w', term: '--term-h' }
+// fork: tiles: the edge of the Tasks pane with several tasks side by side, its own width too (Task tiles on desktop)
+type Edge = 'side' | 'pane' | 'app' | 'term' | 'tiles'
+const VAR: Record<Edge, string> = { side: '--side-w', pane: '--pane-w', app: '--app-w', term: '--term-h', tiles: '--tiles-w' }
 const KEY = 'shepherdr.sizes'
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 
@@ -35,10 +36,11 @@ export const CHAT_MIN = 360
  *  5120 px window those won long before 40% and 60%; the chat's least width keeps the two from squeezing it out.
  *  fork: (Tasks pane up to 80%) the pane's share is 80% of the window (upstream: 60%); on a smaller window the chat's
  *  least width stops it first. */
-export function limit(edge: Edge, v: number, width: number, chatHeight: number, others = 0): number {
+export function limit(edge: Edge, v: number, width: number, chatHeight: number, others = 0, least = 280): number {
   const room = width - others - CHAT_MIN
   if (edge === 'side') return clamp(v, 180, Math.max(180, Math.min(width * 0.4, room)))
-  if (edge === 'pane') return clamp(v, 280, Math.max(280, Math.min(width * 0.8, room)))
+  // fork: tiles as the pane, never under what they need together (`least`)
+  if (edge === 'pane' || edge === 'tiles') return clamp(v, least, Math.max(least, Math.min(width * 0.8, room)))
   if (edge === 'app') return clamp(v, 320, Math.max(320, Math.min(width * 0.7, room)))
   return clamp(v, 80, Math.max(80, chatHeight - 260))
 }
@@ -85,8 +87,9 @@ export function secondTap(prev: typeof lastTap, at: number, x: number, y: number
   return !!prev && prev.edge === which && at - prev.at < TAP2_MS && Math.hypot(x - prev.x, y - prev.y) < TAP_PX * 3
 }
 
-/** props for an edge's handle; `onDoubleTap`: what a double tap with a finger or pen does instead of resizing */
-export function edge(which: Edge, onDoubleTap?: () => void) {
+/** props for an edge's handle; `onDoubleTap`: what a double tap with a finger or pen does instead of resizing;
+ *  fork: `least`: the tiles' least width */
+export function edge(which: Edge, onDoubleTap?: () => void, least?: number) {
   return {
     'aria-hidden': true,
     onDoubleClick: () => {
@@ -132,8 +135,8 @@ export function edge(which: Edge, onDoubleTap?: () => void) {
       const move = (ev: PointerEvent) => {
         far = Math.max(far, Math.hypot(ev.clientX - x0, ev.clientY - y0))
         if (touch && far < TAP_PX) return
-        const raw = which === 'side' ? ev.clientX - shell.left : which === 'pane' || which === 'app' ? (paneLeft !== null ? ev.clientX - paneLeft : shell.right - ev.clientX) : t0 + (y0 - ev.clientY)
-        last = limit(which, raw, shell.width, chatH, others)
+        const raw = which === 'side' ? ev.clientX - shell.left : which !== 'term' ? (paneLeft !== null ? ev.clientX - paneLeft : shell.right - ev.clientX) : t0 + (y0 - ev.clientY)
+        last = limit(which, raw, shell.width, chatH, others, least)
         document.documentElement.style.setProperty(VAR[which], `${last}px`)
       }
       const end = () => {

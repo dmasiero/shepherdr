@@ -19,6 +19,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | reactions | yes | Emoji reactions on messages | No emoji row in a message's menu |
 | mcp-apps | yes | MCP Apps: the view of an MCP tool an agent called, drawn in the chat ([mcp-apps.md](mcp-apps.md)) | Calls show as plain steps |
 | next | yes | Next waiting (an experiment): N and a small Next button open the next task that waits on you, across spaces, oldest first, at its card | No Next button or N |
+| tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
 | diff | yes, off until switched on | Diff viewer: the Changes pane beside Tasks and Artifacts. What a task changed against its base, or what isn't committed in a space's folder, file by file; read only. A Ready card's files open there | No Changes button, pane or menu row |
@@ -48,6 +49,19 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - Pick a task (what it changed against its base, committed or not) or a space's folder (what isn't committed). Tap a
   file for its lines. A Ready card's changed files open here too. Read only: nothing is staged, committed or edited.
 - git runs on the task's or space's machine through herdr-core (`service/worktree.ts`, `GET /api/worktree`).
+
+## Task tiles
+
+- On a desktop, the Tasks pane holds up to three task chats as equal columns. The space's own chat stays beside them.
+- **Open beside** in a task's row menu opens it as a new tile. **Open another beside** in an open task's menu (B) puts
+  the task list beside it, to pick one from. The list gives its place when there is no room for another tile.
+- One tile has the focus (a thin line around it): a click in a tile or `[` and `]` move it. What you open, N, F, E and
+  the other keys act on it. A task already shown is focused, never opened twice.
+- Each tile is the whole task chat: its own box, draft, cards and scroll place. Esc leaves its message box, so the keys
+  work again. × closes that tile; maximizing one leaves the others, and minimizing puts it back in its place.
+- A tile is at least 380 px wide and the space's chat 360 px, so 1920 px holds three, 1440 px two and 1280 px one (two
+  with the list hidden). No room: a short notice says so. Narrower later: as many as fit show, the rest come back.
+- The tiles are in the page's address, so a reload keeps them. Closing the pane lets them go.
 
 ## Screens
 
