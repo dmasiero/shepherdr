@@ -1,6 +1,4 @@
-# Shepherdr's check on GitHub's runners, on every pull request to main and every push to main (a merge). A task
-# waits for its pull request's run before it merges. A branch with no pull request can still be checked by hand:
-# gh workflow run check.yml --ref <branch>.
+# Shepherdr's check on GitHub's runners, by hand: gh workflow run check.yml --ref <branch>.
 #
 # One lean job (GitHub bills by the minute): the helpers' shared paths, the shared core's and the Herdr button's
 # JavaScript parsed, the service and web app typechecked, tested and built, the shell scripts parsed, the repo's own
@@ -11,15 +9,8 @@
 name: Check
 
 on:
-  # no paths-ignore here: a docs-only pull request must report a check too, or it could never merge
-  # fork: 3.x, the fork's line before main (FORK.md): its pull requests still open get a check until it's deleted
-  pull_request:
-    branches: [main, 3.x]
-  push:
-    branches: [main, 3.x]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
+  # fork: (Run checks in discobox) no pull_request or push: the lab check on our own machine is the one that runs by
+  # itself (docs/develop.md); this one is the backup, started by hand
   workflow_dispatch:
 
 concurrency:
@@ -42,49 +33,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - name: the helpers carry layout.py's paths (the SHEP block)
-        run: python3 bin/sync-shared --check
-      - name: JavaScript parses (the shared core, the Herdr button)
-        run: |
-          fail=0
-          for f in core/*.js $(find herdr -name 'main.js'); do
-            node --input-type=module --check < "$f" || { echo "::error file=$f::doesn't parse"; fail=1; }
-          done
-          exit $fail
-      - name: JSON parses
-        run: for f in package.json tsconfig.json web/plugins.json lib/addons.json $(find herdr -name '*.json'); do python3 -m json.tool "$f" > /dev/null || exit 1; done
-      - name: service, shared core and web app (types, tests, build)
-        run: |
-          bun install --frozen-lockfile
-          bun web/build-plugins.ts   # web/generated/ (not in git): the plugin list the app imports
-          bunx tsc --noEmit -p .
-          bun test service core web
-          bun run build
-      - name: every tappable thing is big enough for a finger (the built demo, phone and tablet widths)
-        # SHEP-317: web/demo/tap-check.ts in the runner's own Chrome; it names what's under the minimum
-        run: bun web/demo/tap-check.ts
-      - name: chats and terminals open at the newest line (the built demo, phone and desktop)
-        run: bun web/demo/scroll-check.ts
-      - name: typing in a long chat's box doesn't lay out or restyle the whole page (the built demo, ?case=heavy)
-        # fork: (Typing in the chat box burns CPU) web/demo/perf-check.ts in the runner's own Chrome
-        run: bun web/demo/perf-check.ts --keys 40 --guard
-      - name: dictation and the call stay inside the message box, their wave moves, their buttons stay put
-        # web/demo/dict-check.ts in the runner's own Chrome with a fake microphone (3.2.3's broken dictation)
-        run: bun web/demo/dict-check.ts
-      - name: shell scripts parse
-        # every script under plain bash (macOS's bash 3.2 is what people run; #908), and one whose first line says sh
-        # also under sh (dash here). test_repo's test_each_parses checks every shipped script the same way.
-        run: |
-          for f in install.sh bin/shepherdr-browser bin/shepherdr-desktop hooks/*.sh $(ls service/restart.sh 2>/dev/null); do
-            bash -n "$f" || { echo "::error file=$f::doesn't parse under bash"; exit 1; }
-            case "$(head -1 "$f")" in *bash*) ;; *) sh -n "$f" || { echo "::error file=$f::doesn't parse under sh"; exit 1; } ;; esac
-          done
-      - name: tests (repo rules, installer, shepherdr-task)
-        run: python3 -m unittest discover -s test -v
-      - name: installer into a brand-new throwaway home (dry run, install, doctor, uninstall)
-        run: |
-          root=$(mktemp -d)
-          ./install.sh --root "$root" --dry-run --yes
-          ./install.sh --root "$root" --yes
-          python3 bin/shepherdr doctor --root "$root"
-          python3 bin/shepherdr uninstall --root "$root"
+      # fork: (Run checks in discobox) the steps are in scripts/check.sh, which the lab check (scripts/lab-check) runs too
+      - name: the check's steps
+        run: bash scripts/check.sh

@@ -46,7 +46,7 @@ copies.
 ## Checks
 
 A task runs only the ones for what it touched (the test files for its area, plus a type check or build if its change
-could break one). The whole list below is the full suite: GitHub's run on main, and a release, which starts only from
+could break one). The whole list below is the full suite: the lab check's run on main, and a release, which starts only from
 a green main and runs all of it before it ships.
 
 ```bash
@@ -59,8 +59,34 @@ for f in install.sh bin/shepherdr-browser bin/shepherdr-desktop hooks/*.sh servi
 python3 -m unittest discover -s test
 ```
 
-GitHub runs these on every pull request to main and after each merge (`.github/workflows/check.yml`), and then
-installs into a new throwaway home: dry run, install, doctor, uninstall.
+`scripts/check.sh` is the one list of these steps (and then it installs into a new throwaway home: dry run, install,
+doctor, uninstall). The lab check runs it on every pull request to main and on main once a night; GitHub's workflow
+(`.github/workflows/check.yml`) runs the same file, only when started by hand: `gh workflow run check.yml --ref <branch>`.
+
+### The lab check
+
+`scripts/lab-check` checks one commit in a fresh box on our own machine and reports it on that commit as the status
+`lab check`. A new push is a new commit, so it needs a new check.
+
+```bash
+scripts/lab-check run --pr 12        # or --branch main; waits its turn (one at a time), --again repeats a finished one
+scripts/lab-check log [12]           # the last check (or that one's): times per step, the log's path and its end
+scripts/lab-check on                 # look every 2 minutes by itself (a systemd user timer); off stops it
+```
+
+- **Results.** `success` and `failure` are the commit's. `error` is the lab's trouble (no Docker, no disk, no network,
+  out of memory, too slow, stopped), never the code's: the timer tries it again, 3 times at most, 15 minutes apart.
+- **What it runs.** Only the newest commit of a branch in this repo that its owner pushed. Never another repo's pull
+  request: the repo is public and this is somebody's machine.
+- **Who decides.** main's copy of `scripts/lab-check`, fetched at each start. To work on that file use `--this-copy`, with
+  `--no-report` to say nothing on GitHub. The steps are the commit's own `scripts/check.sh`, as on GitHub.
+- **The box.** A [byre](https://github.com/pjlsergeant/byre) box: Ubuntu 24.04 with the Python, Node and Bun that
+  `check.yml` names and a pinned Chrome, baked into an image the first time. 8 GB of memory, 8 CPUs, 4096 processes, 10 GB
+  of disk, 20 minutes. It gets a throwaway copy of the commit and no other folder, no Docker socket and no sign-in, and
+  reaches only the npm registry (and public DNS). It is a container: it shares the machine's kernel.
+- **Where things are.** Logs, results and its byre home: `~/.local/state/shepherdr-lab-check` (`LAB_CHECK_HOME`). byre:
+  `~/scratch-byre/bin/byre` (`LAB_CHECK_BYRE`). The timer's log: `journalctl --user -u shepherdr-lab-check`.
+- **An upstream sync** that changes a step in `check.yml` conflicts there: make the change in `scripts/check.sh`.
 
 ## Looking at the app
 
