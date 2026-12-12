@@ -28,6 +28,7 @@ import { Store } from "./store.ts";
 import { Host } from "./host.ts";
 import { Sync } from "./sync.ts";
 import { Live } from "./live.ts";
+import { ZIP, canZip, noZip } from "./zip.ts"; // fork: (Lighter page load)
 import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
 import { checkFlags } from "./flags.ts";
@@ -1049,6 +1050,7 @@ const server = Bun.serve<{ who: string }>({
       if (why !== pass.why && why !== saidPeer) console.error(`web: ${(saidPeer = why)}`);
       return new Response(why, { status: pass.status });
     }
+    if (socket && !canZip(path, req.headers.get("user-agent"))) noZip(req); // fork: (Lighter page load)
     if (path === "/api/screen" || path === "/api/desktop") {
       // an agent's browser tab or desktop, live (the Screens plugin): relayed from this machine only, never a raw port
       const key = (url.searchParams.get("key") ?? "").slice(0, 300);
@@ -1323,6 +1325,7 @@ const server = Bun.serve<{ who: string }>({
     return file(path);
   },
   websocket: {
+    perMessageDeflate: ZIP, // fork: (Lighter page load)
     open(ws) {
       const d: any = ws.data;
       const page = { send: (x: any) => { ws.send(x); }, close: () => ws.close(), buffered: () => ws.getBufferedAmount() };
