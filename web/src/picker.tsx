@@ -398,7 +398,7 @@ function AgentPicker({ title, machine, start, typed, onChange, close, live }: { 
                 if (x.id !== p.agent) {
                   const first = x.models.find((y) => y.id === x.defaultModel) ?? x.models[0]
                   const eff = first?.efforts ?? x.efforts
-                  set({ agent: x.id, model: first?.id ?? null, effort: p.effort && eff.includes(p.effort) ? p.effort : (first?.defaultEffort ?? x.defaultEffort ?? eff[Math.min(2, eff.length - 1)] ?? null), fast: false, perm: null })
+                  set({ agent: x.id, model: first?.id ?? null, effort: effortOn(eff, p.effort, first?.defaultEffort ?? x.defaultEffort) ?? eff[Math.min(2, eff.length - 1)] ?? null, fast: false, perm: null })
                 }
                 open('model')
               }}
@@ -458,10 +458,15 @@ function AgentPicker({ title, machine, start, typed, onChange, close, live }: { 
   )
 }
 
+/** fork: the effort a model starts on: the one picked, else its agent's own setting, each only when the model has it
+ *  (Persistent is GPT-6.3 Astra's alone). Neither fits: High, said outright, since Codex would read its config's again */
+const effortOn = (eff: string[], picked?: string | null, own?: string | null) =>
+  [picked, own].find((e) => e && eff.includes(e)) ?? (picked || own ? eff[Math.min(2, eff.length - 1)] : null) ?? null
+
 /** a pick with another model: its effort and speed kept where the model has them */
-function withModel(p: Pick, a: CatalogAgent | undefined, x: CatalogModel): Pick {
+export function withModel(p: Pick, a: CatalogAgent | undefined, x: CatalogModel): Pick {
   const eff = x.efforts ?? a?.efforts ?? []
-  return { ...p, label: null, model: x.id, effort: p.effort && eff.includes(p.effort) ? p.effort : (x.defaultEffort ?? null), fast: tiersOf(x).includes(speedOf(p)) ? p.fast : false }
+  return { ...p, label: null, model: x.id, effort: effortOn(eff, p.effort, x.defaultEffort), fast: tiersOf(x).includes(speedOf(p)) ? p.fast : false }
 }
 
 /** the model a typed name means ("sonnet", "gpt-5.5", "Opus 5.5"): by id or name, then by their start; the agent's
