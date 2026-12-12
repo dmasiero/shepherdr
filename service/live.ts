@@ -11,6 +11,7 @@ import type { Compat } from "./compat.ts";
 import type { Chat, Snapshot } from "../web/shared/types.ts";
 import { cut, diff, chatDiff, type Cut } from "../web/shared/patch.ts";
 import { needsCount } from "../web/shared/view.ts";
+import { sendZip } from "./zip.ts"; // fork: (Lighter page load)
 
 // A page's socket: the chats it follows (by 2.1's chat key), each with the terminal and the watcher it holds.
 type WS = ServerWebSocket<{ who: string; keys?: string[]; chats?: Map<string, { addr: string; watcher: Watcher }>; push?: string | null; visible?: boolean; seen?: number; from?: string | null;
@@ -101,7 +102,8 @@ export class Live {
     // a page that can't keep up gets the next one (from the snapshot it has)
     if (ws.getBufferedAmount() >= 1 << 20) return;
     const p = ws.data.base ? diff(ws.data.base, now) : null;
-    ws.send(p ? JSON.stringify({ type: "patch", patch: p }) : `{"type":"snapshot","snapshot":${now.json}}`);
+    // fork: (Lighter page load) big ones go compressed, here and in out()
+    sendZip(ws, p ? JSON.stringify({ type: "patch", patch: p }) : `{"type":"snapshot","snapshot":${now.json}}`);
     ws.data.base = now;
   }
 
@@ -176,7 +178,7 @@ export class Live {
   private out(ws: WS, chat: Chat) {
     if (ws.readyState !== 1) return;
     const sent = (ws.data.sent ??= new Map());
-    if (!Array.isArray(chat.messages)) { sent.delete(chat.key); return ws.send(JSON.stringify({ type: "chat", chat })); }
+    if (!Array.isArray(chat.messages)) { sent.delete(chat.key); return sendZip(ws, JSON.stringify({ type: "chat", chat })); }
     const msgs = chat.messages.map((m) => JSON.stringify(m));
     const was = sent.get(chat.key);
     const d = was ? chatDiff(was, chat, msgs) : null;
@@ -184,9 +186,9 @@ export class Live {
     sent.set(chat.key, { msgs });
     // a long-open page that saw many chats: the oldest it hasn't seen lately goes whole next time
     if (sent.size > 100) sent.delete(sent.keys().next().value!);
-    if (!d) return ws.send(JSON.stringify({ type: "chat", chat }));
+    if (!d) return sendZip(ws, JSON.stringify({ type: "chat", chat }));
     const { messages: _, ...rest } = chat;
-    ws.send(JSON.stringify({ type: "chatp", key: chat.key, keep: d.keep, add: d.add, chat: rest }));
+    sendZip(ws, JSON.stringify({ type: "chatp", key: chat.key, keep: d.keep, add: d.add, chat: rest }));
   }
 
   /** The chats a page has open now (2.1 sends their keys): followed until it closes them. */
