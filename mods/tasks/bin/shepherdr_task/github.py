@@ -906,7 +906,8 @@ def update_main(s, task):
         git(main, "fetch", remote, f"{base}:{base}")
 
 
-MAIN_WATCH_MS = 3 * 3600000  # how long main is watched after a task merges through its pull request
+# fork: upstream watches 3 hours; the lab check (labcheck.py) looks at main once a night
+MAIN_WATCH_MS = 36 * 3600000  # how long main is watched after a task merges through its pull request
 
 
 def watch_main(s, task, sha=None):
