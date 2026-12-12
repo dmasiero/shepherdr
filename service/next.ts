@@ -19,6 +19,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "recaps", name: "Recaps" }, { id: "mcp-apps", name: "MCP Apps" },
   // fork: Next waiting, an experiment (web/plugins/next): its own switch so it can go
   { id: "next", name: "Next waiting" },
+  // fork: Task tiles on desktop, an experiment (web/plugins/tiles): its own switch so it can go
+  { id: "tiles", name: "Task tiles" },
   { id: "search", name: "Search", always: true }, { id: "alerts", name: "Alerts", always: true },
   { id: "files", name: "Files", offByDefault: true },
   { id: "diff", name: "Diff viewer", offByDefault: true },

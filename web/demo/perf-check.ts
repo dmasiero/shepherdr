@@ -6,6 +6,8 @@
 // main thread's time per key, long tasks, layouts and style recalcs, and how many elements each layout touched.
 // --max-ms fails the run when a key costs more than that on average; --guard fails it on what makes typing cost the
 // whole page, the same on any machine (CI runs it); --idle waits the same time with nothing typed.
+// --tiles SHOP-14,NOTES-6,EV-13 opens those tasks side by side (Task tiles on desktop); --in-tile types in the first one's
+// box instead of the space's.
 import { chromium } from 'playwright-core'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,6 +24,8 @@ const keys = Number(arg('keys', '200')), gap = Number(arg('gap', '100'))
 const ext = arg('extension')
 // --idle: the same wait with nothing typed, the page's own cost at rest to compare with
 const idle = process.argv.includes('--idle')
+const tiles = arg('tiles')
+const sel = process.argv.includes('--in-tile') ? '.ttile textarea[name="message"]' : 'textarea[name="message"]'
 
 const demo = url ? null : await startDemo()
 const base = url ?? demo!.url
@@ -50,8 +54,8 @@ if (ext) await (await ctx.browser()!.newBrowserCDPSession()).send('Extensions.lo
 const page = ctx.pages()[0] ?? (await ctx.newPage())
 const cdp = await ctx.newCDPSession(page)
 try {
-  await page.goto(`${base}?case=heavy&place=${encodeURIComponent('p:mac-mini:shop')}`)
-  const box = page.locator('textarea[name="message"]').first()
+  await page.goto(`${base}?case=heavy&place=${encodeURIComponent('p:mac-mini:shop')}${tiles ? `&task=${tiles.split(',')[0]}&tiles=${tiles}` : ''}`)
+  const box = page.locator(sel).first()
   await box.waitFor()
   await page.waitForFunction(() => document.querySelectorAll('[data-msg]').length > 400, null, { timeout: 20_000 })
   // let pictures, clips and PDF previews load and settle
@@ -63,16 +67,16 @@ try {
   await page.waitForTimeout(500)
 
   await cdp.send('Performance.enable', { timeDomain: 'timeTicks' })
-  await page.evaluate(() => {
+  await page.evaluate((sel) => {
     const w = window as unknown as { __long: number[] }
     w.__long = []
     new PerformanceObserver((l) => l.getEntries().forEach((e) => w.__long.push(e.duration))).observe({ type: 'longtask' })
     // the box's own text node rewritten (a controlled textarea's defaultValue): what made Chrome restyle on each key
-    const t = document.querySelector('textarea[name="message"]')!
+    const t = document.querySelector(sel)!
     const m = window as unknown as { __boxText: number }
     m.__boxText = 0
     new MutationObserver((l) => void (m.__boxText += l.length)).observe(t, { childList: true, characterData: true, subtree: true })
-  })
+  }, sel)
   const trace: unknown[] = []
   cdp.on('Tracing.dataCollected', (e: { value: unknown[] }) => void trace.push(...e.value))
   const done = new Promise<void>((r) => cdp.once('Tracing.tracingComplete', () => r()))
@@ -98,8 +102,8 @@ try {
   const boxText = await page.evaluate(() => (window as unknown as { __boxText: number }).__boxText)
   // a layout after the box's text changes, against one after the message list changes, on this same machine: the
   // first must not cost what laying out every message does (it did while the list's min-height was a percentage)
-  const ratio = await page.evaluate(() => {
-    const t = document.querySelector('textarea[name="message"]') as HTMLTextAreaElement
+  const ratio = await page.evaluate((sel) => {
+    const t = document.querySelector(sel) as HTMLTextAreaElement
     const list = document.querySelector('.msgs') as HTMLElement
     const time = (f: (i: number) => void) => { let s = 0; for (let i = 0; i < 30; i++) { void document.body.offsetHeight; const a = performance.now(); f(i); void document.body.offsetHeight; s += performance.now() - a } return s / 30 }
     const was = t.value
@@ -108,7 +112,7 @@ try {
     const all = time((i) => { list.style.paddingTop = `${8 + (i % 2)}px` })
     list.style.paddingTop = ''
     return { box: +box.toFixed(3), list: +all.toFixed(3) }
-  })
+  }, sel)
   const d = (k: string) => (m1[k] ?? 0) - (m0[k] ?? 0)
   // the renderer's main thread in the trace: each Layout's objects, each RunTask's time
   const ev = trace as { name: string; ph: string; dur?: number; tid: number; pid: number; args?: any }[]
@@ -122,7 +126,7 @@ try {
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0)
   const avg = (a: number[]) => (a.length ? sum(a) / a.length : 0)
   const result = {
-    viewport: `${width}x${height}`, messages: msgs, extension: ext ? (extOn ? 'loaded' : 'not loaded') : 'none', keys, typedOk: idle || typed.length === keys,
+    viewport: `${width}x${height}`, tiles: await page.locator('.ttile').count(), messages: msgs, extension: ext ? (extOn ? 'loaded' : 'not loaded') : 'none', keys, typedOk: idle || typed.length === keys,
     perKeyMs: +((d('TaskDuration') * 1000) / keys).toFixed(2),
     scriptPerKeyMs: +((d('ScriptDuration') * 1000) / keys).toFixed(2),
     layoutPerKeyMs: +((d('LayoutDuration') * 1000) / keys).toFixed(2),
