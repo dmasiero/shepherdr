@@ -15,7 +15,7 @@ const empty: Trail = { now: null, past: [] }
 /** each place looked at for `for` ms, in order */
 const walk = (steps: [Spot, number][], from = empty, t = 1_000_000) => steps.reduce(([trail, at], [s, stay]) => [visit(trail, s, at), at + stay] as const, [from, t] as const)[0]
 const ids = (t: Trail, s = snap) => recent(t, s).map((x) => x.task ?? `#${x.place}`)
-/** what B does: the one on screen counts, then the last one opens */
+/** what the key does: the one on screen counts, then the last one opens */
 const flip = (t: Trail, at = 9_000_000) => visit(settle(t), recent(t, snap)[0], at)
 
 test('back flips between the last two, across spaces, again and again', () => {

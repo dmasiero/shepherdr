@@ -1,5 +1,5 @@
-// fork: Back to the last task (an experiment, Settings › Plugins can turn it off): one key (B) flips between the last two
-// things looked at, like Alt+Tab or sway's `workspace back_and_forth`, across spaces, and ⇧B lists the recent ones. What
+// fork: Back to the last task (an experiment, Settings › Plugins can turn it off): one key (Alt+`) flips between the last two
+// things looked at, like Alt+Tab or sway's `workspace back_and_forth`, across spaces, and Alt+Shift+` lists the recent ones. What
 // was looked at is read off the app's own state (order.ts), kept on this device only (localStorage); going there is a
 // link in the app as any other (openLink), so drafts stay and Back undoes it. The app opens every chat at its newest
 // message; a flip puts you back where you were reading instead.
@@ -8,7 +8,7 @@ import { definePlugin, getState, notice, openLink, subscribe, useSnap } from '@c
 import { keysOf } from '@client/commands.ts'
 import { chordOf } from '@client/keys.ts'
 import { Kbd } from '@client/kbd.tsx'
-import { openForm } from '@client/overlay.tsx'
+import { hasLayer, openForm } from '@client/overlay.tsx'
 import { SpaceIcon } from '@client/space-icon.tsx'
 import { IB, Row } from '@client/ui.tsx'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
@@ -107,7 +107,8 @@ function showRecent() {
   openForm(Recent, { bare: true, label: 'Recent' })
 }
 
-/** the recent ones, the last one picked: Enter goes there, ↑ ↓ (and the list's own key again) walk, Esc closes */
+/** the recent ones, the last one picked: Enter goes there, ↑ ↓ (and the list's own key again) walk, Esc closes. The
+ *  flip's key goes to the first, as it would without the list */
 function Recent({ close }: { close: () => void }) {
   const snap = useSnap()
   const [at, setAt] = useState(0)
@@ -123,6 +124,7 @@ function Recent({ close }: { close: () => void }) {
     const down = e.key === 'ArrowDown' || (!!chord && keysOf('back.recent').includes(chord))
     if (down || e.key === 'ArrowUp') setAt((on + (down ? 1 : -1) + spots.length) % Math.max(1, spots.length))
     else if (e.key === 'Enter') pick(spots[on])
+    else if (chord && keysOf('back.flip').includes(chord)) pick(spots[0])
     else return
     e.preventDefault()
   }
@@ -170,11 +172,13 @@ export default definePlugin({
       /* nothing kept, or not ours: a new trail */
     }
     subscribe(look)
-    // B, for back: no command has it, and Chrome and sway use it only with Ctrl, Alt or the logo key. Not on a phone
-    const when = () => !!getState().snap && !getState().ui.phone
+    // Alt+` sits by Alt+Tab and is free in the app, in Chrome on Linux and in sway (its keys hold the logo key). A chord,
+    // not a letter: on a desktop every chat opened puts the cursor in its message box (#1550), where a letter is typing,
+    // so a letter could never flip back. It types nothing, and a draft stays as it is. Not on a phone, nor over a dialog
+    const when = () => { const { snap, ui } = getState(); return !!snap && !ui.phone && !ui.settings && !hasLayer() }
     reg.commands.push(
-      { id: 'back.flip', title: 'Back to the last task', area: 'Go to', icon: 'back', keys: ['B'], words: 'previous flip switch toggle alt tab return recent', when, run: flip },
-      { id: 'back.recent', title: 'Recent tasks', area: 'Go to', icon: 'clock', keys: ['Shift+B'], words: 'last switch switcher alt tab history back', when, run: showRecent },
+      { id: 'back.flip', title: 'Back to the last task', area: 'Go to', icon: 'back', keys: ['Alt+`'], words: 'previous flip switch toggle alt tab return recent', when, run: flip },
+      { id: 'back.recent', title: 'Recent tasks', area: 'Go to', icon: 'clock', keys: ['Alt+Shift+`'], words: 'last switch switcher alt tab history back', when, run: showRecent },
     )
   },
 })
