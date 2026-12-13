@@ -4,7 +4,7 @@
 // link in the app as any other (openLink), so drafts stay and Back undoes it. The app opens every chat at its newest
 // message; a flip puts you back where you were reading instead.
 import { useState } from 'react'
-import { definePlugin, getState, notice, openLink, subscribe, useSnap } from '@client/kernel.ts'
+import { definePlugin, getState, notice, openLink, openTask, subscribe, useSnap } from '@client/kernel.ts'
 import { keysOf } from '@client/commands.ts'
 import { chordOf } from '@client/keys.ts'
 import { Kbd } from '@client/kbd.tsx'
@@ -87,9 +87,10 @@ function open(s: Spot) {
   const { snap, ui } = getState()
   if (!snap) return
   trail = settle(trail)
+  // a tile already on screen (Task tiles on desktop) only takes the focus: a link would open its chat at the newest again
+  if (s.task && s.task !== ui.max && ui.pane === 'tasks' && ui.tiles.includes(s.task)) return openTask(s.task)
   openLink(hrefOf(s, snap, ui), true)
-  // a tile already on screen (Task tiles on desktop) only takes the focus: its scroll is where you left it
-  if (!ui.tiles.includes(s.task ?? '')) backToReading(s)
+  backToReading(s)
 }
 
 const list = () => {

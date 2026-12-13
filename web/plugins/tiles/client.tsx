@@ -2,7 +2,7 @@
 // in the Tasks pane, like windows in a tiling window manager. Each is the whole task chat with its own box, draft, cards
 // and scroll place; one has the focus, and it is the app's open task (`ui.task`), so a plain click, the keys and Next
 // waiting act on it as they always did. The rules are web/src/tiles.ts', the pane's width web/src/resize.ts'.
-import { useRef, type FC } from 'react'
+import { useLayoutEffect, useRef, type FC } from 'react'
 import { definePlugin, getState, notice, setUI, useSnap, useUI, type Command } from '@client/kernel.ts'
 import { useTiles, room } from '@client/use-tiles.ts'
 import { beside, MOST, step, type Tile } from '@client/tiles.ts'
@@ -32,6 +32,17 @@ function Tiles({ Slot }: { Slot: FC<{ id: Tile; drawer?: boolean }> }) {
   const termAt = useRef<Tile>(null)
   if (!term) termAt.current = null
   else if (!termAt.current || !tiles.includes(termAt.current)) termAt.current = at
+  // the focus moved while the cursor was in another tile's box (Alt+` works there, a voice call too): the cursor goes
+  // along, so what is typed next never lands in the task just left
+  useLayoutEffect(() => {
+    const was = document.activeElement
+    const from = several && was instanceof HTMLElement && was.matches('input, textarea') ? was.closest<HTMLElement>('.ttile') : null
+    if (!from || from.dataset.tile === (at ?? '')) return
+    const box = [...from.parentElement!.children].find((t) => (t as HTMLElement).dataset.tile === (at ?? ''))?.querySelector<HTMLTextAreaElement>('textarea[data-box]')
+    if (!box) return (was as HTMLElement).blur()
+    box.focus({ preventScroll: true })
+    box.setSelectionRange(box.value.length, box.value.length)
+  }, [at, several])
   const focus = (id: Tile, el: EventTarget) => {
     // Close on a tile out of focus leaves the focus where it is
     if (several && !(el as Element).closest?.('[data-tile-close]') && getState().ui.task !== id) setUI({ task: id })
