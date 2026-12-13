@@ -16,6 +16,7 @@ import { setupGuarded } from './guard.tsx'
 import { HttpError, wakeAll } from './uploads.ts'
 import { SHOW_AFTER } from './pending.ts'
 import { dismiss, toast, type ToastOpts } from './toasts.ts'
+import * as tiling from './tiles.ts' // fork: Task tiles on desktop
 
 /* ---------- the places plugins fill ---------- */
 
@@ -108,6 +109,8 @@ export interface Registry {
     taskTop?: FC<{ task: Task }>
     /** Tasks › Scheduled: the schedules of a space, or of every space (schedules) */
     scheduled?: FC<{ place: string }>
+    /** fork: (Task tiles on desktop) the Tasks pane's tiles on a desktop, each a Slot: a task's chat, or the task list */
+    tiles?: FC<{ Slot: FC<{ id: string | null; drawer?: boolean }> }>
     /** a page as a picture tile: in a chat, on a review card, in the Artifacts grid (artifacts) */
     tile?: FC<{ id: string }>
     /** search: one box for spaces, tasks and artifacts */
@@ -190,6 +193,8 @@ export const has = (name: string) => enabledNames.includes(name)
 
 export function installPlugins(plugins: ClientPlugin[], enabled: string[], user: string[] = []) {
   enabledNames = enabled
+  // fork: (Task tiles on desktop) switched off: tiles still in the page's address are not kept unseen
+  if (!has('tiles') && state.ui.tiles.length) state = { ...state, ui: { ...state.ui, tiles: [] } }
   for (const p of plugins) {
     if (user.includes(p.name)) setupGuarded(p.name, registry, (r) => p.setup(r))
     else p.setup(registry)
@@ -227,6 +232,8 @@ export interface UI {
   /** the task maximized into the middle column (SHEP-435): it stays there, whatever the pane shows, until its own
    *  Minimize or another space; the pane's own task (`task`) is another matter */
   max: string | null
+  /** fork: (Task tiles on desktop) the tasks side by side in the pane, `task` the one in focus (tiles.ts); empty: one */
+  tiles: tiling.Tile[]
   /** the open artifact, at a version picked or its latest */
   art: string | null
   artV: number | null
@@ -344,6 +351,7 @@ let state: State = {
     task: taskOfUrl(params),
     // a phone has no middle beside a pane: a maximized task opens as its pane
     max: MQ?.matches ? null : params.get('max'),
+    tiles: MQ?.matches || paneOfUrl(params) !== 'tasks' ? [] : tiling.fromUrl(params.get('tiles'), params.get('task')), // fork: Task tiles on desktop
     art: params.get('artifact'),
     artV: null,
     artBack: null,
@@ -394,13 +402,15 @@ export const getState = () => state
 
 /** what makes a step in the browser's history: Back closes a task, a pane, the settings */
 const ART_ROUTE = ['at', 'pane', 'task', 'art', 'max'] as const
-const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'art', 'max', 'artWide', 'scrFull', 'settings', 'drawer', 'search']
+const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'tiles', 'art', 'max', 'artWide', 'scrFull', 'settings', 'drawer', 'search']
 
 export function setUI(patch: Partial<UI> | ((ui: UI) => Partial<UI>)) {
   const ui = state.ui
   const change = typeof patch === 'function' ? patch(ui) : patch
   const leftArtifact = ui.artBack && !('artBack' in change) && ART_ROUTE.some((k) => k in change && change[k] !== ui[k])
-  const p = leftArtifact ? { ...change, artBack: null } : change
+  const p: Partial<UI> = leftArtifact ? { ...change, artBack: null } : { ...change }
+  // fork: (Task tiles on desktop) whatever opens, closes or maximizes a task, the tiles follow; none open: nothing to do
+  if (ui.tiles.length && !('tiles' in p) && ('task' in p || 'pane' in p || 'max' in p)) Object.assign(p, tiling.follow(ui, { ...ui, ...p }))
   const keys = Object.keys(p) as (keyof UI)[]
   if (keys.every((k) => Object.is(p[k], state.ui[k]))) return
   state = { ...state, ui: { ...state.ui, ...p } }
@@ -471,8 +481,8 @@ if (typeof window !== 'undefined')
 
 /* ---------- the address bar and Back ---------- */
 
-type Step = Pick<UI, 'at' | 'pane' | 'task' | 'art' | 'max' | 'artWide' | 'scrFull' | 'settings' | 'drawer' | 'search'>
-const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, settings: ui.settings, drawer: ui.drawer, search: ui.search })
+type Step = Pick<UI, 'at' | 'pane' | 'task' | 'tiles' | 'art' | 'max' | 'artWide' | 'scrFull' | 'settings' | 'drawer' | 'search'>
+const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, tiles: ui.tiles, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, settings: ui.settings, drawer: ui.drawer, search: ui.search })
 
 function urlOf(s: Step) {
   const q = new URLSearchParams()
@@ -481,6 +491,7 @@ function urlOf(s: Step) {
   if (s.task) q.set('task', s.task)
   else if (s.art) q.set('artifact', s.art)
   else if (s.pane) q.set('pane', s.pane)
+  if (s.tiles.length) q.set('tiles', tiling.toUrl(s.tiles)) // fork: Task tiles on desktop
   const t = q.toString()
   return location.pathname + (t ? `?${t}` : '')
 }
@@ -499,7 +510,7 @@ function writeUrl(replace: boolean) {
   if (deeper) history.pushState({ shep: 2, step }, '', urlOf(step))
   else history.replaceState({ shep: 2, step }, '', urlOf(step))
 }
-const depth = (s: Step) => (s.drawer || s.search ? 1 : 0) + (s.settings ? 1 + (s.settings.sec ? 1 : 0) : 0) + (s.pane ? 1 : 0) + (s.task || s.art ? 1 : 0) + (s.max ? 1 : 0) + (s.artWide ? 1 : 0) + (s.scrFull && s.pane === 'screen' ? 1 : 0)
+const depth = (s: Step) => (s.drawer || s.search ? 1 : 0) + (s.settings ? 1 + (s.settings.sec ? 1 : 0) : 0) + (s.pane ? 1 : 0) + (s.tiles.length || (s.task || s.art ? 1 : 0)) + (s.max ? 1 : 0) + (s.artWide ? 1 : 0) + (s.scrFull && s.pane === 'screen' ? 1 : 0)
 
 if (typeof window !== 'undefined') {
   // The chat and terminal position themselves when a history entry comes back.
@@ -507,7 +518,7 @@ if (typeof window !== 'undefined') {
   addEventListener('popstate', (e) => {
     const st = (e as PopStateEvent).state as { shep?: number; step?: Step } | null
     const q = new URLSearchParams(location.search)
-    const step: Partial<Step> = st?.shep === 2 && st.step ? st.step : { at: q.get('place') ?? state.ui.at, task: taskOfUrl(q), art: q.get('artifact'), pane: paneOfUrl(q), max: MQ?.matches ? null : q.get('max'), artWide: false, scrFull: false, settings: null, drawer: false, search: false }
+    const step: Partial<Step> = st?.shep === 2 && st.step ? (st.step.tiles && has('tiles') ? st.step : { ...st.step, tiles: [] }) : { tiles: [], at: q.get('place') ?? state.ui.at, task: taskOfUrl(q), art: q.get('artifact'), pane: paneOfUrl(q), max: MQ?.matches ? null : q.get('max'), artWide: false, scrFull: false, settings: null, drawer: false, search: false }
     state = { ...state, ui: { ...state.ui, ...step, artBack: null, jump: q.get('focus'), chatLink: null } }
     written = JSON.stringify(stepOf(state.ui))
     stayOnShown()
@@ -543,7 +554,8 @@ export function openLink(href: string, step = false) {
       drawer: false,
       search: false,
       ...(place ? { at: place } : {}),
-      task: task ?? (state.ui.phone ? max : null),
+      // fork: (Task tiles on desktop) a link to a space leaves the tiles as they are
+      task: task ?? (state.ui.phone ? max : state.ui.tiles.length && !art && !pane ? state.ui.task : null),
       art,
       ...(art ? { artV: null, artBack: step && (!place || place === state.ui.at) ? artifactBackFrom(state.ui, art) : null } : {}),
       pane: art ? 'artifacts' : task || (max && state.ui.phone) ? 'tasks' : pane && pane !== 'screen' ? pane : state.ui.phone ? null : state.ui.pane,
@@ -785,7 +797,7 @@ export function visibleChats(ui: UI, snap: Snapshot): string[] {
   const keys = new Set<string>(extra)
   const p = placeOf(snap, ui.at)
   if (p) keys.add(p.chat)
-  for (const id of [ui.task, ui.max]) {
+  for (const id of [ui.task, ui.max, ...ui.tiles]) {
     const task = taskOf(snap, id)
     if (task) keys.add(taskChat(task))
   }
@@ -809,10 +821,11 @@ function stayOnShown() {
   const here = placeOf(snap, ui.at)
   const at = here?.id ?? everything(snap)?.id ?? ''
   const gone = (id: string | null) => !!id && !taskOf(snap, id) && !snap.machines.some((m) => m.connecting)
-  const task = gone(ui.task) ? null : ui.task
+  // fork: (Task tiles on desktop) a task gone leaves its tile
+  const { task, tiles } = tiling.keep(ui, gone)
   const max = gone(ui.max) ? null : ui.max
-  if (at === ui.at && task === ui.task && max === ui.max) return
-  state = { ...state, ui: { ...ui, at, task, max, artBack: at === ui.at ? ui.artBack : null } }
+  if (at === ui.at && task === ui.task && max === ui.max && tiles === ui.tiles) return
+  state = { ...state, ui: { ...ui, at, task, tiles, max, artBack: at === ui.at ? ui.artBack : null } }
   writeUrl(true)
 }
 
@@ -898,8 +911,8 @@ export function go(place: string) {
     search: false,
     jump: null,
     chatLink: null,
-    // another space: the open task goes with the one it was opened in
-    ...(ui.phone ? { pane: null, task: null, art: null } : { task: null }),
+    // another space: the open task goes with the one it was opened in; fork: tiles stay, they may be any space's
+    ...(ui.phone ? { pane: null, task: null, art: null } : ui.tiles.length ? {} : { task: null }),
     ...(ui.pane === 'screen' && ui.scr ? (ui.scr.key.startsWith('chat:') ? { scr: { key: `chat:${place}`, src: 'b' as const, drive: false } } : { pane: null }) : {}),
   }))
 }
@@ -915,7 +928,8 @@ export function openTask(id: string) {
 
 /** a task's chat takes the middle and stays (SHEP-435): the pane it was in closes, free for anything else */
 export function maximize(id: string) {
-  setUI((ui) => ({ max: id, artWide: false, ...(ui.task === id ? { task: null, pane: null } : {}) }))
+  // fork: (Task tiles on desktop) the others stay in the pane, and Minimize puts it back in its place among them
+  setUI((ui) => ({ max: id, artWide: false, ...(ui.task === id && !ui.tiles.length ? { task: null, pane: null } : {}) }))
 }
 
 /** the maximized task goes back to the pane, the space's chat back to the middle */
@@ -923,11 +937,11 @@ export function minimize() {
   setUI((ui) => (ui.max ? { max: null, task: ui.max, pane: 'tasks', art: null, artWide: false } : {}))
 }
 
-type ArtifactBack = Pick<UI, 'pane' | 'task' | 'art' | 'artV' | 'artWide' | 'drawer' | 'search' | 'artBack'>
+type ArtifactBack = Pick<UI, 'pane' | 'task' | 'tiles' | 'art' | 'artV' | 'artWide' | 'drawer' | 'search' | 'artBack'>
 
 function artifactBackFrom(ui: UI, id: string): ArtifactBack | null {
-  const { pane, task, art, artV, artWide, drawer, search, artBack } = ui
-  return art === id ? artBack : { pane, task, art, artV, artWide, drawer, search, artBack }
+  const { pane, task, tiles, art, artV, artWide, drawer, search, artBack } = ui
+  return art === id ? artBack : { pane, task, tiles, art, artV, artWide, drawer, search, artBack }
 }
 
 export function openArtifact(id: string, v: number | null = null) {
@@ -938,9 +952,16 @@ export function backFromArtifact() {
   setUI((ui) => {
     const back = ui.artBack
     if (!back) return { art: null, artV: null }
-    if (back.task && state.snap && !taskOf(state.snap, back.task)) return { ...back, task: null }
+    if (back.task && state.snap && !taskOf(state.snap, back.task)) return { ...back, task: null, tiles: [] }
     return back
   })
+}
+
+/** fork: (Task tiles on desktop) an open task's own Close (null: the task list's): its tile, or the pane when it is alone */
+export function closeTask(id: string | null) {
+  const left = tiling.without(getState().ui, id)
+  if (left) setUI(left)
+  else togglePane(null)
 }
 
 /** open or close a pane from its button: pressed again on a desktop, it closes */
