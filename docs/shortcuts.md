@@ -26,6 +26,8 @@ folders, artifacts, schedules, Settings pages) and runs any command. On a phone,
 | | Open Scheduled | G then S |
 | | Go to Everything | G then E |
 | | Go to the chat | G then C |
+| | Back to the last task or chat, and back again (any space) | ⌥\` |
+| | Recent tasks and chats: the same keys or ↓ walk down, Enter opens | ⌥⇧\` |
 | Spaces | New space | ⌘⇧O |
 | | Next / previous space | ⌥↓ / ⌥↑ |
 | | Space 1 to 9 in the list | ⌥1 … ⌥9 |
