@@ -18,6 +18,7 @@ from .agents import (
 from .provider import provider_cut, provider_error
 from .sessions import find_lost_logs, refresh_sessions
 from . import github as github_mod, ghnews as ghnews_mod
+from .github import (base_tip_ref, left_behind, merged_since, remote_of, since_landed)  # fork: upstream #1738
 from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, checks_state, collision, collision_reason, collision_words, CHECKS_NEVER, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
                      pr_view, pr_wait, queue_dropped_why, released, queue_entry, queue_merge, queue_refusal, unqueue, tidy_done, tidy_due, update_main, watch_main)
 from .launch import default_space
@@ -171,6 +172,8 @@ def facts(s, t, report):
         if v.get("state") == "MERGED":
             if merge_held(s, t):
                 return
+            if left_behind(s, t, v):  # fork: commits since the merge, nowhere in its base: never filed as merged
+                return
             t["merged"] = True
             watch_main(s, t, (v.get("mergeCommit") or {}).get("oid"))
             if t.get("merge_queued"):
@@ -285,6 +288,54 @@ def facts(s, t, report):
                 watch_main(s, t, (gone.get("mergeCommit") or {}).get("oid"))
             finish(s, t)
             report["done"].append(t["id"])
+
+
+SINCE_EVERY = 3 * 60000  # fork: how often commits made after its merge are looked for in its base
+
+
+def since_pass(s, t, report):
+    """Fork (FORK.md, "Merged task alert repeats"; upstream #1738): a task that needs the person because its branch went
+    on after its pull request merged (github.note_since()). Done as merged once those commits are in its base, however
+    they got there. Its branch gone here and on the remote with the commits not found there: never called merged, its
+    alert turns into a note that names the last one. True while the task is about that (facts() has nothing to add)."""
+    m = merged_since(t)
+    if not m:
+        return False
+    main, br = s.loc["folder"], t.get("branch")
+    tip = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")[1]
+    if tip and tip != m["tip"]:
+        m["tip"], m["looked"] = tip, 0
+        s.dirty = True
+    if now() - m.get("looked", 0) < SINCE_EVERY or at_work(s, t):
+        return True
+    m["looked"] = now()
+    s.dirty = True
+    ref = base_tip_ref(s, t, fetch=True)
+    there = (True, "")
+    if not tip:
+        with released(s):
+            there = git(main, "ls-remote", remote_of(main), f"refs/heads/{br}")
+    m = merged_since(t)  # the list was let go meanwhile
+    if not m or t["state"] not in ("running", "ready"):
+        return True
+    at = f"{m['tip']} {git(main, 'rev-parse', ref)[1] if ref else ''}"
+    if m.get("not_in") != at and since_landed(s, t, m.get("head"), m["tip"], ref):
+        t["merged"], t["own"] = True, m["tip"]
+        t.setdefault("pr", m["pr"])
+        t.pop("merged_since")
+        finish(s, t)
+        report["done"].append(t["id"])
+        return True
+    m["not_in"] = at  # looked through: again only once its base or its branch moved
+    says = m["alert"]
+    if not tip and there[0] and not there[1].strip():
+        last, base = (m["tip"] or "")[:9], t.get("base") or "main"
+        # what matters first: a phone's row cuts the rest
+        says = (f"Commits not found in {base}" + (f" (last: {last})" if last else "") + f". They were made after pull request "
+                f"#{m['pr']['number']} merged, and their branch {br} is gone." +
+                (f" To bring them back: git branch <name> {last}" if last and git(main, "cat-file", "-e", f"{m['tip']}^{{commit}}")[0] else ""))
+    t["attention"] = m["says"] = says
+    return True
 
 
 PR_OPEN_EVERY = 3 * 60000  # how often a Working task's branch is looked up for a pull request its agent opened
@@ -526,7 +577,8 @@ def tick_turn(s, report):
             except Exception as e:  # never stops the tick
                 report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t.get("worktree") and t["state"] in ("running", "ready"):
-            facts(s, t, report)
+            if not since_pass(s, t, report):  # fork: commits after its merge (upstream #1738)
+                facts(s, t, report)
             if t["state"] == "ready" and (t.get("pr") or {}).get("news"):
                 try:
                     pr_deliver(s, t, report)
