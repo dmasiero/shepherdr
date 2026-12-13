@@ -9,7 +9,7 @@
 // A hub whose machine.exec runs here with HOME a throwaway: its Codex stand-in names the models, its templates folder
 // holds the Assistant's, and PATH has stand-in CLIs. hc is a script that records what it was asked to run.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, utimesSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, utimesSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agents } from "./agents.ts";
@@ -24,6 +24,9 @@ const home = mkdtempSync(join(tmpdir(), "shep-fresh-")), bin = join(home, "bin")
 mkdirSync(bin); mkdirSync(tpl, { recursive: true }); mkdirSync(join(home, ".codex"));
 writeFileSync(join(tpl, "assistant.md"), "---\nname: assistant\ndescription: The Assistant\ncommand: claude\n---\nYou are the Assistant.\n");
 for (const c of ["claude", "codex"]) { writeFileSync(join(bin, c), "#!/bin/sh\n"); chmodSync(join(bin, c), 0o755); }
+// fork: on NixOS (nextgate's envfs /usr/bin) the hub's narrow PATH below finds no head (Codex's own level) or cat (the
+// Assistant's template): the tools its scripts run are linked into the fake bin, as assistant-start.test.ts does
+for (const t of ["sh", "cat", "head", "sed", "rm"]) { const p = Bun.which(t); if (p) symlinkSync(p, join(bin, t)); }
 // Codex's models come from OpenAI's published list (core/agents.js): Shepherdr never asks Codex's App Server.
 const appServer = join(home, "app-server-called");
 writeFileSync(join(bin, "codex"), `#!/bin/sh\n[ "$1" = app-server ] && touch "${appServer}"\nexit 1\n`, { mode: 0o755 });
