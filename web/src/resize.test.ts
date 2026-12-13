@@ -61,3 +61,15 @@ test('a wide pane remembered on a 5120 px window fits a zoomed-in window and lea
     expect(w - f.side! - f.pane!).toBeGreaterThanOrEqual(CHAT_MIN)
   }
 })
+
+// fork: (Task pane broken on a fold) the list hides beside an open pane under 1024 px, so it takes no room from it
+test('an unfolded phone, its list hidden, gives the pane all but the chat CHAT_MIN', () => {
+  const kept = { side: 300, pane: 600 }
+  expect(fit(kept, 830, 288, true).pane).toBe(830 - CHAT_MIN)
+  expect(fit({ pane: 600 }, 830, 288, true).pane).toBe(830 - CHAT_MIN)
+  // a width that fits is kept as it is
+  expect(fit({ pane: 396 }, 830, 288, true).pane).toBe(396)
+  // beside a list that shows, its room is still taken off
+  expect(fit(kept, 1100, 288).pane).toBe(1100 - 300 - CHAT_MIN)
+  expect(kept).toEqual({ side: 300, pane: 600 })
+})

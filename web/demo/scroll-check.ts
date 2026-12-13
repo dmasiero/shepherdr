@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { chromium, type Page } from 'playwright-core'
 import { chrome } from './tap-check.ts'
+import { foldChecks } from './fold-check.ts'
 import { EV } from './data.ts'
 import type { Chat, Message } from '../shared/types.ts'
 
@@ -265,6 +266,8 @@ async function runChecks() {
     await sc.locator('[data-msg]').first().waitFor()
     await bottom(page, 'browser Back')
     console.log(`Browser Back reopened at the bottom (restored from cache: ${await page.locator('body').getAttribute('data-restored')})`)
+    // fork: (Task pane broken on a fold) fold-check.ts, here so it needs no CI step of its own
+    await foldChecks(browser, base)
   } finally {
     await browser.close()
   }

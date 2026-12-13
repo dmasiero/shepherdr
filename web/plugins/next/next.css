@@ -3,3 +3,16 @@
 .btn.nextw .n{color:var(--muted);font-variant-numeric:tabular-nums}
 .btn.nextw .i{color:var(--muted)}
 .btn.nextw.tight{padding:0 4px 0 8px;gap:2px}
+/* fork: (Task pane broken on a fold) an open task's header in a narrow pane: first the status line drops its agent (the
+   message box shows it too), so its words can be read, and Next its word; narrower still, the title and status get a
+   line of their own under the buttons, the whole pane wide. A finger's buttons are bigger, so there it starts sooner.
+   A phone's header has fewer buttons: only the agent goes. */
+.pane>.hd:has(>.nextw){container:taskhd/inline-size}
+.app:not(.phone) .pane>.hd:has(>.nextw){flex-wrap:wrap;height:auto;min-height:var(--hd)}
+.pane>.hd>.nextw{margin-left:auto}
+@container taskhd (max-width:460px){.hd .head-agent{display:none}}
+@container taskhd (max-width:340px){.app:not(.phone) .nextw>.w{display:none}}
+@container taskhd (max-width:300px){.app:not(.phone) .hd>.ttl{order:1;flex:1 0 100%;padding-bottom:8px}}
+@container taskhd (max-width:560px){.app.tap .hd .head-agent{display:none}}
+@container taskhd (max-width:460px){.app.tap:not(.phone) .nextw>.w{display:none}}
+@container taskhd (max-width:380px){.app.tap:not(.phone) .hd>.ttl{order:1;flex:1 0 100%;padding-bottom:8px}}

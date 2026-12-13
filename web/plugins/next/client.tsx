@@ -40,7 +40,7 @@ function NextButton({ thread, compact }: { thread?: Thread; compact?: boolean })
   if (!others) return null
   return (
     <button type="button" className={compact ? 'btn s nextw tight' : 'btn s nextw'} aria-label={`Next waiting task, ${list.length} ${list.length === 1 ? 'waits' : 'wait'} on you`} onClick={goNext}>
-      {!compact && 'Next'}<span className="n">{list.length}</span><I n="right" />
+      {!compact && <span className="w">Next</span>}<span className="n">{list.length}</span><I n="right" />
     </button>
   )
 }

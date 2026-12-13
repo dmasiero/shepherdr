@@ -2,7 +2,7 @@
 // (the whole screen on a phone), and the phone's bottom bar. SHEP-336: beside a pane the chat can swap to the right
 // (the pane then sits between the list and the chat); the page's order follows, so Tab goes the way it reads. It only lays out what the plugins put in the kernel's
 // places; the layout itself is the design system's (ds.css).
-import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import type { Snapshot } from '@shared/types.ts'
 import { downWords, isEverything, needsCount, placeDown, placeOf, spaceLabel, spaceName, taskOf, type Space } from '@shared/view.ts'
 import { getState, openSettings, registry, setUI, sideHidden, togglePane, useSnap, useStore, useUI, type Thread } from './kernel.ts'
@@ -11,7 +11,7 @@ import { handleKey } from './commands.ts'
 import { List, spaceMenu } from './list.tsx'
 import { HeaderPath } from './where.tsx'
 import { closeTop, Layers } from './overlay.tsx'
-import { edge } from './resize.ts'
+import { applySizes, edge } from './resize.ts'
 import { columnsOf, swapSides, useSides } from './sides.ts'
 import { useTiles } from './use-tiles.ts' // fork: Task tiles on desktop
 import { TILE_MIN } from './tiles.ts'
@@ -227,6 +227,10 @@ export function App() {
   const { side } = useSides()
   const coarse = useCoarse()
   const tiles = useTiles().length // fork: Task tiles on desktop: 1 without them
+  // fork: (Task pane broken on a fold) the pane's room depends on whether the list is beside it
+  const noside = sideHidden(ui)
+  const drawn = !!snap
+  useLayoutEffect(() => applySizes(noside), [noside, drawn, ui.phone, coarse])
   // the document says which layout it is in, for the few styles outside the shell
   useEffect(() => {
     document.documentElement.classList.toggle('is-phone', ui.phone)

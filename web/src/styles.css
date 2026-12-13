@@ -173,6 +173,9 @@ button:disabled{opacity:.5;cursor:default}
    Settings folded, whether its agent has it under it */
 .bfrom{justify-self:end;margin-top:8px;color:var(--muted);font-size:12px;line-height:16px}
 .b.brief{display:grid;justify-items:start;gap:4px;padding-block:10px}
+/* fork: (Task pane broken on a fold) its one column is the bubble's width: an auto one grew to a code block's or a
+   table's full width once Show all was on, past the bubble and the pane */
+.b.brief{grid-template-columns:minmax(0,1fr)}
 .b.brief .bt{margin:0;font-weight:600}
 .b.brief .md{white-space:normal}
 .bbody{justify-self:stretch}
