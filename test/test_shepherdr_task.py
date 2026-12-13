@@ -10838,10 +10838,14 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
     def test_a_running_server_is_stopped_and_the_folder_is_gone(self):
         p = self.server()
         self.assertIn(p.pid, [pid for pid, _ in self.github.procs_in(self.wt)])
+        # fork: the name the system gives it, read while it runs: Nix's python3 is a wrapper that execs python3.13, so
+        # it isn't sys.executable's
+        with open(f"/proc/{p.pid}/comm") as f:
+            name = f.read().rstrip("\n")
         self.assertTrue(self.github.remove_worktree(self.s, self.task))
         self.assertFalse(os.path.exists(self.wt))
         self.assertIsNotNone(p.wait(timeout=5))
-        self.assertEqual(self.task["worktree_stopped"], [f"{os.path.basename(sys.executable)[:15]} (pid {p.pid})"])
+        self.assertEqual(self.task["worktree_stopped"], [f"{name} (pid {p.pid})"])
         self.assertNotIn("task/1", subprocess.run(["git", "-C", self.main, "branch"], capture_output=True, text=True).stdout)
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "reads /proc")
