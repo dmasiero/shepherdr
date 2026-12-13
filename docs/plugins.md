@@ -19,6 +19,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | reactions | yes | Emoji reactions on messages | No emoji row in a message's menu |
 | mcp-apps | yes | MCP Apps: the view of an MCP tool an agent called, drawn in the chat ([mcp-apps.md](mcp-apps.md)) | Calls show as plain steps |
 | next | yes | Next waiting (an experiment): N and a small Next button open the next task that waits on you, across spaces, oldest first, at its card | No Next button or N |
+| back | yes | Back to the last task (an experiment): B flips between the last two tasks or chats you looked at, across spaces; ⇧B lists the recent ones. Kept on this device only | No B or ⇧B |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
 | diff | yes, off until switched on | Diff viewer: the Changes pane beside Tasks and Artifacts. What a task changed against its base, or what isn't committed in a space's folder, file by file; read only. A Ready card's files open there | No Changes button, pane or menu row |
