@@ -129,8 +129,10 @@ def pr_push(s, task, repo):
     if gone and to == br:
         done = pr_merged(task, repo) if repo else None
         if done:
-            raise Fail(f"Pull request #{done['number']} for {br} is already merged (GitHub deleted its branch), and {br} has "
-                       f"commits since. Put them on a new branch (a new task) rather than a second pull request.")
+            # fork: kept on the task too, so it is told once and settles by itself (note_since())
+            raise Fail(note_since(s, task, repo, done, f"Pull request #{done['number']} for {br} is already merged (GitHub deleted its "
+                                  f"branch), and {br} has commits since. Put them on a new branch (a new task) rather than a "
+                                  "second pull request."))
     tracking = git(wt, "rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{to}")[1]
     expected = (pr.get("lease") or tracking) if to != br else ("" if gone else tracking)
     # Older taken PRs may have no saved tip and no tracking ref. Git can still push a fast-forward.
@@ -177,8 +179,7 @@ def pr_open(s, task, repo, summary=None):
     # is done before this: already_merged()); commits made since go on a new branch.
     done = pr_merged(task, repo)
     if done:
-        raise Fail(f"Pull request #{done['number']} for {br} is already merged, and {br} has commits since. "
-                   f"Put them on a new branch (a new task) rather than a second pull request.")
+        raise Fail(note_since(s, task, repo, done, SINCE.format(n=done["number"], br=br)))  # fork: as pr_push's
     if commit_base(task):
         raise Fail(f"This task's base is a commit ({task['base'][:9]}), not a branch: its folder was on a detached commit "
                    f"when it started. Give it a branch to merge into (shepherdr-task edit <task> --base <branch>), then ready again.")
@@ -371,6 +372,78 @@ def landed(s, task):
         if ok and has and tree and tree.split()[0] == have:
             return True
     return False
+
+
+# ---- fork: commits made after its pull request merged (FORK.md, "Merged task alert repeats"; upstream #1738) ----------
+# ready refuses a second pull request for them and the task needs the person. What that is about is kept on the task
+# (merged_since: {pr, head: the commit it merged at, tip: the branch's newest, says: its attention}), so the news tells
+# it once per tip (news.py) and the tick settles it by itself (tick.since_pass()).
+SINCE = ("Pull request #{n} for {br} is already merged, and {br} has commits since. Put them on a new branch (a new task) "
+         "rather than a second pull request.")
+
+
+def note_since(s, task, repo, merged, says):
+    """Keeps on the task that `merged` (a pull request as pr_merged() gives it) left commits behind; returns says."""
+    pr = gitea.record(repo, merged) if gitea.is_target(repo) else {"number": merged["number"], "url": merged["url"], "repo": repo}
+    task["merged_since"] = {"pr": pr, "head": merged.get("headRefOid"), "tip": last_tip(s, task), "says": says, "alert": says}
+    s.dirty = True
+    return says
+
+
+def merged_since(task):
+    """What note_since() kept while it is what the task needs the person for, else None."""
+    m = task.get("merged_since")
+    return m if m and task.get("attention") == m.get("says") else None
+
+
+def since_landed(s, task, head, tip, ref):
+    """Whether everything on tip since head (the commit its pull request merged at) is in ref (its base's newest):
+    the commits themselves, each one's patch (cherry-picked, rebased), all of them as one patch (squash-merged), or
+    nothing left that merging them would change. Anything git can't say is a no."""
+    main = s.loc["folder"]
+    if not (tip and ref):
+        return False
+    if git(main, "merge-base", "--is-ancestor", tip, ref)[0]:
+        return True
+    if not head or not git(main, "merge-base", "--is-ancestor", head, tip)[0]:
+        head = git(main, "merge-base", ref, tip)[1]  # rebased since (or that commit isn't here): all it has beyond its base
+        if not head:
+            return False
+
+    def picked(commit):
+        ok, out, _ = git(main, "cherry", ref, commit, head)
+        return ok and bool(out) and all(x.startswith("- ") for x in out.splitlines())
+
+    # git cherry leaves merge commits out, and what one resolved with them: only the two looks below judge those
+    ok, merges, _ = git(main, "rev-list", "--merges", f"{head}..{tip}", f"^{ref}")
+    if ok and not merges and picked(tip):
+        return True
+    ok, one, _ = git(main, "-c", "user.name=shepherdr", "-c", "user.email=shepherdr@localhost", "commit-tree", f"{tip}^{{tree}}",
+                     "-p", head, "-m", "all of it as one commit")
+    if ok and one and picked(one):
+        return True
+    ok, tree, _ = git(main, "merge-tree", "--write-tree", f"--merge-base={head}", ref, tip)  # git 2.40+
+    has, have, _ = git(main, "rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}")
+    return bool(ok and has and tree and tree.split()[0] == have)
+
+
+def left_behind(s, task, v):
+    """Its pull request merged (v: pr_view's answer), but its branch here went on from the commit that merged, and that
+    work isn't in its base: never done as merged then (its worktree and branch would go, the commits with them). It
+    needs the person, as when ready finds out."""
+    head, tip = v.get("headRefOid"), last_tip(s, task)
+    main = s.loc["folder"]
+    if not (head and tip) or not git(main, "cat-file", "-e", f"{head}^{{commit}}")[0] or \
+            git(main, "merge-base", "--is-ancestor", tip, head)[0]:
+        return False  # nothing more here than what merged (or that commit isn't here, so nobody can tell: as before)
+    if since_landed(s, task, head, tip, base_tip_ref(s, task, fetch=True)):
+        return False
+    if (task.get("merged_since") or {}).get("tip") != tip:
+        pr = task["pr"]
+        task["attention"] = note_since(s, task, pr if gitea.on(task) else pr["repo"], {**pr, "headRefOid": head},
+                                       SINCE.format(n=pr["number"], br=task.get("branch")))
+        task.pop("attention_at", None)  # as ready's: no grace, nobody else is told of it
+    return True
 
 
 def last_tip(s, task):

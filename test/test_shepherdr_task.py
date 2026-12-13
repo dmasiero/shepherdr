@@ -11173,6 +11173,368 @@ class MergedWhileWaiting(unittest.TestCase):
         self.assertEqual(t["state"], "ready")
 
 
+# fork: "Merged task alert repeats" (upstream #1738). A task whose pull request merged while its agent went on committing.
+class MergedTaskAlert(unittest.TestCase):
+    """Its alert ("already merged, and the branch has commits since") is said once per tip, its agent's turns or not; the
+    task is done as merged by itself once those commits are in the base; and with the branch gone and the commits nowhere
+    in the base it is never called merged: one note with the tip. A real throwaway repo and remote, the real tick, news
+    and finish; gh, hc and the clock are stand-ins."""
+    git, patch, commit, args = TaskFlow.git, TaskFlow.patch, TaskFlow.commit, TaskFlow.args
+
+    def setUp(self):
+        from unittest import mock
+        TaskFlow.setUp(self)
+        import shepherdr_task.agents as agents
+        import shepherdr_task.assistant_settings as assistant_settings
+        import shepherdr_task.github as github
+        import shepherdr_task.news as news
+        import shepherdr_task.reactions as reactions
+        import shepherdr_task.tick as tick
+        self.github, self.news, self.tick, self.mock = github, news, tick, mock
+        self.ahead, real = 0, time.time
+        self.patch(time, "time", lambda: real() + self.ahead)
+        self.wt = self.task["worktree"]
+        self.task.update(title="Reactions", space="sp1")
+        self.bare = os.path.join(self.root, "remote.git")
+        self.git(self.root, "init", "-q", "--bare", self.bare)
+        self.git(self.main, "remote", "add", "origin", self.bare)
+        self.write(self.main, "app.txt", "".join(f"line {i}\n" for i in range(1, 31)), "the app")
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.git(self.wt, "reset", "-q", "--hard", "main")
+        self.task["start"] = self.git(self.wt, "rev-parse", "HEAD")
+        self.prs, self.sent = {}, []
+
+        def gh(*a, **k):
+            if a[:2] == ("pr", "view"):
+                v = self.prs.get(int(a[2]))
+                return (True, v["state"] if "-q" in a else json.dumps(v), "") if v else (False, "", "none")
+            if a[:2] == ("pr", "list"):
+                state = a[a.index("--state") + 1].upper()
+                return True, json.dumps([p for p in self.prs.values() if p["state"] == state
+                                         and p["headRefName"] == a[a.index("--head") + 1]]), ""
+            return False, "", "not in this test"
+        self.patch(github, "gh", gh)
+        for mod in (github, self.commands, tick):
+            self.patch(mod, "github", lambda s: "o/r")
+        self.patch(github, "after_accept", lambda *a, **k: None)
+        self.patch(github, "live_helpers", lambda key: [])
+        self.patch(agents, "hc_json", lambda *a: {})
+        for mod in (github, tick, news):
+            self.patch(mod, "live_agents", lambda key: self.live)
+            self.patch(mod, "detail", lambda k: k)
+        self.patch(tick, "watch_main", lambda *a: None)
+        self.patch(self.commands, "merge_policy", lambda *a: "ask")
+        for name, value in (("NEWS", os.path.join(self.root, "news.json")), ("HELD", os.path.join(self.root, "held.json")),
+                            ("NEWS_SETTLE_MS", -1), ("store_files", lambda folder=None: ["/f.json"]), ("core_spaces", lambda: []),
+                            ("read_list", lambda p: {"folder": self.main, "tasks": self.store.data["tasks"]}),
+                            ("locate", lambda f: self.store.loc), ("Store", lambda loc, write=True: self.store),
+                            ("coordinator_in", lambda space: "asst-1"), ("hc_json", lambda *a: {}),
+                            ("news_send", lambda to, text, **k: self.sent.append(text) or True)):
+            self.patch(news, name, value)
+        self.patch(assistant_settings, "settings_pass", lambda *a: None)
+        self.patch(reactions, "reactions_pass", lambda *a: None)
+
+    def write(self, cwd, file, text, words):
+        with open(os.path.join(cwd, file), "w") as f:
+            f.write(text)
+        self.git(cwd, "add", file)
+        self.git(cwd, "commit", "-q", "-m", words)
+        return self.git(cwd, "rev-parse", "HEAD")
+
+    def change(self, cwd, n, to, words):
+        """Line n of app.txt reads `to`, committed."""
+        with open(os.path.join(cwd, "app.txt")) as f:
+            lines = f.read().split("\n")
+        lines[n - 1] = to
+        return self.write(cwd, "app.txt", "\n".join(lines), words)
+
+    def merged_pr(self, known=False):
+        """The task's pull request #7, squash-merged on the forge; its branch deleted there."""
+        head = self.change(self.wt, 2, "the feature", "the feature")
+        self.git(self.wt, "push", "-q", "-u", "origin", "task/1")
+        self.git(self.main, "merge", "-q", "--squash", "task/1")
+        self.git(self.main, "commit", "-q", "-m", "Reactions (#7)")
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.git(self.bare, "branch", "-D", "task/1")
+        self.prs[7] = {"number": 7, "url": "https://github.com/o/r/pull/7", "state": "MERGED", "isCrossRepository": False,
+                       "headRefName": "task/1", "baseRefName": "main", "headRefOid": head, "mergeCommit": {"oid": "f00"}}
+        if known:
+            self.task["pr"] = {"number": 7, "url": "https://github.com/o/r/pull/7", "repo": "o/r"}
+        return head
+
+    def two_more(self):
+        self.change(self.wt, 12, "a follow-up", "a follow-up")
+        return self.change(self.wt, 22, "one more", "one more")
+
+    def carry_over(self, how="cherry-pick"):
+        """The two commits since, merged through another task: as they are, or squashed into one."""
+        if how == "cherry-pick":
+            self.git(self.main, "cherry-pick", "task/1~1", "task/1")
+        else:
+            self.git(self.main, "cherry-pick", "-n", "task/1~1", "task/1")
+            self.git(self.main, "commit", "-q", "-m", "Follow-ups (#8)")
+        self.git(self.main, "push", "-q", "origin", "main")
+
+    def main_moves_on(self):
+        """Main changes the same lines again: merging the old branch's tip into it conflicts now (landed() says no)."""
+        for n, to in ((2, "the feature, v2"), (12, "a follow-up, v2"), (22, "one more, v2")):
+            self.change(self.main, n, to, f"later work on line {n}")
+        self.git(self.main, "push", "-q", "origin", "main")
+
+    def drop(self, branch=True):
+        self.git(self.main, "worktree", "remove", "--force", self.wt)
+        if branch:
+            self.git(self.main, "branch", "-D", "task/1")
+
+    def ready(self):
+        """Its agent says ready (the part of `ready` after its checks)."""
+        self.task["head"] = self.git(self.wt, "rev-parse", "HEAD")
+        self.github.own_work(self.store, self.task)
+        self.task["ready_turns"] = {k["address"]: k["turn"] for k in self.live}
+        return self.commands.finalize(self.store, self.task)
+
+    def agent(self, state="idle", turn=1):
+        self.live = [{"address": "t1", "state": "live", "status": {"state": state}, "turn": turn, "agent": "claude",
+                      "foreground": {"name": "claude"}, "labels": {}}]
+
+    def a_minute(self, minutes=1):
+        """One tick, then the news: what was told."""
+        self.ahead += 60 * minutes
+        told, report = len(self.sent), {"attention": [], "done": [], "started": []}
+        self.tick.tick_store(self.store, report)
+        self.news.news_pass(report)
+        return [(re.search(r'event="([^"]+)"', x).group(1), x) for text in self.sent[told:] for x in text.split("\n")]
+
+    def rounds(self, n=4):
+        """n times: a message reaches its agent, it answers (a turn), and is quiet again for a few minutes."""
+        told = []
+        for _ in range(n):
+            turn = self.live[0]["turn"] if self.live else 1
+            self.agent("working", turn + 1)
+            told += self.a_minute()
+            self.agent("idle", turn + 1)
+            told += self.a_minute() + self.a_minute(3)
+        return told
+
+    def alerted(self, known=False, **kw):
+        """Up to the first alert: the pull request merged, two more commits, ready refused."""
+        self.agent("working")
+        self.a_minute()  # a first look: old news isn't news
+        head = self.merged_pr(known)
+        if known:
+            self.task.update(kept_open=True, was_merged=True)  # reopened after its merge (`reopen`, or a message)
+        tip = self.two_more()
+        self.agent()
+        self.assertIn("commits since", self.ready())
+        told = self.a_minute()
+        self.assertEqual([e for e, _ in told], ["needs-you"])
+        self.assertIn("Pull request #7 for task/1 is already merged", told[0][1])
+        return head, tip
+
+    # ---- (a) once per tip ----------------------------------------------------------------------------------------
+    def told_once(self, known):
+        self.alerted(known)
+        self.assertEqual(self.rounds(), [])
+        self.assertIn("commits since", self.task["attention"])
+        # ready again at the same commits: the same alert, not told again
+        self.assertIn("commits since", self.ready())
+        self.assertEqual(self.a_minute() + self.rounds(1), [])
+
+    def test_the_alert_is_told_once_whatever_its_agent_does(self):
+        self.told_once(known=False)
+
+    def test_the_alert_is_told_once_on_a_reopened_task(self):
+        self.told_once(known=True)
+
+    def test_new_commits_are_told_again_once(self):
+        self.alerted()
+        self.assertEqual(self.rounds(1), [])
+        self.agent("working", 9)
+        self.a_minute()
+        self.change(self.wt, 28, "a third", "a third")
+        self.agent("idle", 9)
+        self.ready()
+        self.assertEqual([e for e, _ in self.a_minute() + self.rounds(2)], ["needs-you"])
+
+    def test_another_problem_is_still_told(self):
+        self.alerted()
+        self.task["attention"] = "Couldn't push task/1: no route to host"
+        self.assertEqual([e for e, _ in self.rounds(1)], ["working-again", "needs-you"])
+
+    def test_going_quiet_around_it_is_not_told(self):
+        self.alerted()
+        self.task["progress"] = {"text": "Looking", "set": self.tick.now(), "at": self.tick.now(), "left": 3600000}
+        self.assertEqual(self.a_minute(1) + self.a_minute(30), [])
+        self.assertEqual(self.task["attention"], self.task["merged_since"]["says"])
+
+    def test_a_question_of_its_agents_is_still_told(self):
+        self.alerted()
+        self.agent("working", 2)
+        self.assertEqual(self.a_minute(), [])
+        self.agent("blocked", 2)
+        told = self.a_minute()
+        self.assertEqual([e for e, _ in told], ["needs-you"])
+        self.assertNotIn("already merged", told[0][1])
+
+    # ---- (b) done by itself once the commits are in the base -----------------------------------------------------
+    def settles(self, how, moves_on, gone, known=False):
+        head, tip = self.alerted(known)
+        self.assertEqual(self.rounds(1), [])
+        self.carry_over(how)
+        if moves_on:
+            self.main_moves_on()
+        if gone:
+            self.drop()
+        told = self.rounds(2)
+        self.assertEqual([e for e, _ in told], ["done"])
+        self.assertIn('"Reactions" is done: merged', told[0][1])
+        self.assertEqual((self.task["state"], self.task["merged"], self.task["pr"]["number"]), ("done", True, 7))
+
+    def test_cherry_picked_then_everything_deleted(self):
+        self.settles("cherry-pick", moves_on=False, gone=True)
+
+    def test_cherry_picked_and_main_moved_on(self):
+        self.settles("cherry-pick", moves_on=True, gone=True)
+
+    def test_squashed_and_main_moved_on(self):
+        self.settles("squash", moves_on=True, gone=True)
+
+    def test_its_branch_gone_only_on_the_remote(self):
+        self.settles("squash", moves_on=True, gone=False)
+
+    def test_a_reopened_task_settles_too(self):
+        self.settles("cherry-pick", moves_on=True, gone=True, known=True)
+
+    def test_settled_under_its_agent_its_worktree_goes_once_the_agent_ended(self):
+        self.settles("squash", moves_on=True, gone=False)
+        self.assertTrue(os.path.isdir(self.wt))
+        self.live = []
+        self.patch(self.github, "hc_json", lambda *a: {"terminals": []})
+        self.assertTrue(self.github.tidy_done(self.store, self.task))
+        self.assertFalse(os.path.isdir(self.wt))
+
+    def test_only_part_of_it_in_the_base_is_not_merged(self):
+        self.alerted()
+        self.git(self.main, "cherry-pick", "task/1~1")
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.assertEqual(self.rounds(2), [])
+        self.assertIn("commits since", self.task["attention"])
+        self.assertTrue(self.git(self.main, "branch", "--list", "task/1"))
+
+    def test_what_a_merge_commit_changed_by_hand_is_not_lost(self):
+        self.agent("working")
+        self.a_minute()
+        self.merged_pr()
+        self.git(self.wt, "merge", "-q", "--no-commit", "--no-ff", "main")
+        self.change(self.wt, 15, "only in the merge", "Merge main")
+        self.agent()
+        self.ready()
+        self.assertEqual([e for e, _ in self.a_minute() + self.rounds(2)], ["needs-you"])
+        self.assertNotEqual(self.task["state"], "done")
+
+    # ---- (c) its branch gone, its commits nowhere ----------------------------------------------------------------
+    def never_merged(self, known):
+        head, tip = self.alerted(known)
+        self.drop()
+        self.assertEqual(self.rounds(), [])
+        self.assertNotEqual(self.task["state"], "done")
+        self.assertFalse(self.task.get("merged"))
+        self.assertTrue(self.task["attention"].startswith(f"Commits not found in main (last: {tip[:9]})"))
+        self.assertIn(f"git branch <name> {tip[:9]}", self.task["attention"])
+
+    def test_commits_nowhere_in_the_base_are_never_called_merged(self):
+        self.never_merged(known=False)
+
+    def test_nor_on_a_reopened_task(self):
+        self.never_merged(known=True)
+
+    def test_found_later_it_settles(self):
+        head, tip = self.alerted()
+        self.drop()
+        self.rounds(1)
+        self.git(self.main, "cherry-pick", f"{tip}~1", tip)
+        self.git(self.main, "push", "-q", "origin", "main")
+        self.assertEqual([e for e, _ in self.rounds(2)], ["done"])
+
+    def test_its_remote_out_of_reach_says_nothing_about_its_branch(self):
+        self.alerted()
+        self.drop()
+        os.rename(self.bare, self.bare + ".away")
+        self.assertEqual(self.rounds(1), [])
+        self.assertIn("commits since", self.task["attention"])
+
+    def test_ready_with_its_worktree_gone_keeps_what_it_needs(self):
+        self.alerted()
+        self.drop()
+        for name in ("review_refusal", "find_proof"):
+            self.patch(self.commands, name, lambda *a, **k: None)
+        self.patch(self.commands, "task_settings", lambda *a: [])
+        with self.assertRaisesRegex(self.commands.Fail, "is gone"):
+            self.commands.cmd_ready(self.args(summary="Done.", details=None, agents_md=None))
+        self.assertEqual(self.rounds(2), [])
+        self.assertIn("Commits not found in main", self.task["attention"])
+
+    def test_a_gitea_pull_request_is_kept_as_one(self):
+        target = {"forge": "gitea", "repo": "o/r", "login": "me", "web": "https://git.example"}
+        self.github.note_since(self.store, self.task, target, {"number": 7, "url": "u", "headRefOid": "abc"}, "says")
+        self.assertEqual(self.task["merged_since"]["pr"]["forge"], "gitea")
+
+    def test_accept_leaves_it_alone(self):
+        self.alerted(known=True)
+        with self.assertRaisesRegex(self.commands.Fail, "needs attention first"):
+            self.task["state"] = "ready"
+            self.commands.cmd_accept(self.args())
+        self.assertTrue(self.git(self.main, "branch", "--list", "task/1"))
+
+    # ---- never filed as merged with commits left behind; a normal merge as ever ----------------------------------
+    def test_unpushed_commits_are_kept_when_its_pull_request_merges(self):
+        """Its pull request on record merged while its branch here had gone on: it was done as merged, and its worktree
+        and branch went with the commits."""
+        self.agent("working")
+        self.a_minute()
+        self.merged_pr(known=True)
+        tip = self.two_more()
+        self.task.update(state="ready", ready_at=1, head=tip)
+        self.live = []
+        self.assertEqual([e for e, _ in self.a_minute() + self.a_minute(5)], ["needs-you"])
+        self.assertNotEqual(self.task["state"], "done")
+        self.assertEqual(self.git(self.main, "rev-parse", "task/1"), tip)
+        self.carry_over("squash")
+        self.assertEqual([e for e, _ in self.a_minute(5)], ["done"])
+        self.assertFalse(os.path.isdir(self.wt))
+
+    def test_so_are_ones_on_a_branch_rebased_after_the_merge(self):
+        self.agent("working")
+        self.a_minute()
+        self.merged_pr(known=True)
+        self.git(self.wt, "reset", "-q", "--hard", "main")  # what a rebase onto main leaves of it
+        tip = self.two_more()
+        self.task.update(state="ready", ready_at=1, head=tip)
+        self.live = []
+        self.assertEqual([e for e, _ in self.a_minute() + self.a_minute(5)], ["needs-you"])
+        self.assertEqual(self.git(self.main, "rev-parse", "task/1"), tip)
+        self.carry_over("squash")
+        self.main_moves_on()
+        self.assertEqual([e for e, _ in self.a_minute(5)], ["done"])
+
+    def finishes(self, known):
+        self.agent("working")
+        self.a_minute()
+        head = self.merged_pr(known)
+        self.task.update(state="ready", ready_at=1, head=head)
+        self.live = []
+        self.assertEqual([e for e, _ in self.a_minute()], ["done"])
+        self.assertTrue(self.task["merged"])
+        self.assertFalse(os.path.isdir(self.wt))
+        self.assertNotIn("merged_since", self.task)
+
+    def test_a_normal_merged_task_still_finishes(self):
+        self.finishes(known=True)
+
+    def test_a_normal_one_whose_pull_request_its_agent_opened_still_finishes(self):
+        self.finishes(known=False)
+
+
 # ---- Shepherdr 3.2 (SHEP-292): its own herdr-core session, Stopped, Stop, schedules, the new task commands ----
 
 class OwnSession(unittest.TestCase):

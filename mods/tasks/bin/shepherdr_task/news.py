@@ -17,6 +17,7 @@ from .agents import (
     STATUSES, startup_asked,
 )
 from .sessions import session_of
+from .github import merged_since  # fork: upstream #1738
 from .launch import coordinator_in, core_spaces, everything_of, tilde_of
 from .store import locate, read_list, Store, store_files
 from .output import line, minutes, view
@@ -85,6 +86,17 @@ def news_line(s, t, v, event, words=None):
             "done": f"{title} is done" + (": merged" if t.get("merged") else ": nothing to merge" if t.get("nothing_to_merge")
                                           else ": accepted" if t.get("accepted_at") else "")}[event]
     return f'<shepherdr-news task="{attr(ref)}" event="{event}">{text.replace("<", "‹").replace(">", "›")}</shepherdr-news>'
+
+
+def same_alert(t, v, prev, event, told):
+    """Fork (FORK.md, "Merged task alert repeats"; upstream #1738): its alert about commits made after its pull request
+    merged was told at this very tip (told), so it isn't again, nor its agent's turns around it (working again, quiet).
+    Whatever else it comes to need is told as ever."""
+    m = merged_since(t)
+    if not (m and told and told == m.get("tip")):
+        return False
+    return (v.get("needs") == "attention" if event == "needs-you" else
+            (prev or {}).get("needs") not in ("asks", "reply") if event == "working-again" else event == "stalled")
 
 
 def untold(t):
@@ -227,16 +239,20 @@ def news_pass(report, folder=None):
                     lines.append((event, news_line(s, t, v, event, words)))
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
+                since = state.setdefault("since", {})  # fork: {task: the tip its "commits since" alert was sent at}
+                lines = [x for x in lines if not same_alert(t, v, prev, x[0], since.get(key))]
+                tip = (merged_since(t) or {}).get("tip") if v.get("needs") == "attention" else None
                 for ev, text in lines:
                     # A newer word on the same task replaces one not sent yet.
                     # A failed command's line stands apart: it neither replaces nor is replaced.
                     outbox[:] = [x for x in outbox if not (x["key"] == key and not APART & {ev, x["event"]}
                                                            and (x["event"] == ev or ev != "stalled"))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
-                                   "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now()})
+                                   "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), **({"since": tip} if tip and ev == "needs-you" else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}
             for k in [k for k in mine if k not in ids and k != "_init"]:
                 mine.pop(k)
+                state.get("since", {}).pop(f"{s.slug}#{k}", None)  # fork
     report.setdefault("news", [])
     # Still true? A line whose task moved on since (or was removed) goes unsaid.
     def holds(x):
@@ -253,6 +269,7 @@ def news_pass(report, folder=None):
         k = hc_json("get", to) if to else None
         if to and news_send(to, "\n".join(x["text"] for x in batch)):
             outbox[:] = [x for x in outbox if x not in batch]
+            state.setdefault("since", {}).update({x["key"]: x["since"] for x in batch if x.get("since")})  # fork: told
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:

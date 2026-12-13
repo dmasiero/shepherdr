@@ -22,7 +22,7 @@ from .agents import (
 )
 from .sessions import refresh_sessions
 from .github import (already_merged, checks_missing, collision, collision_reason, collision_words, github_unreachable, pr_for_branch, checks_since, drop_branch, expected_checks, finish, gh, github, landed, merged_here, needs_approval, note_checks, own_work, pr_adopt, pr_open,
-                     merge_checks, merge_method, mid_turn, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
+                     merge_checks, merge_method, merged_since, mid_turn, pr_pending, pr_problem, pr_view, queue_refusal, remote_of, update_main, watch_main)
 from .github import CHECKS_RUNNING as PR_CHECKS_RUNNING
 from .github import remote_of  # fork: for gitea.local_merge_refused (gitea.py)
 from . import gitea  # fork: Gitea pull requests through tea (gitea.py)
@@ -811,6 +811,8 @@ def cmd_ready(args):
             for k in ("attention", "attention_at", "handed_at", "fix_requested", "progress", "retry", "review_out", "back", "merge_failed",
                       "merge_failed_at"):
                 t.pop(k, None)
+            if t.get("merged_since") and wt and not os.path.isdir(wt):
+                t["attention"] = t["merged_since"]["says"]  # fork: refused below, its worktree gone: what it needs stays (#1738)
             clear_stopped(t)
             # Its agents' turns now: a later turn of theirs takes it back to work (busy_again()).
             t["ready_turns"] = ready_turns(live_agents(s.key(t)))
@@ -2135,7 +2137,8 @@ def cmd_accept(args):
             s.dirty = True
         # A pull request's problems are read fresh (merge_now()): one fixed since, or a merge that
         # failed once, doesn't stand in the way. Without one, only a failed try doesn't.
-        elif t.get("attention") and not t.get("pr") and not t["attention"].startswith(("Couldn't ask for the merge", MERGE_FAILED)):
+        # fork: nor one whose branch went on after its pull request merged (merged_since(): those commits would go with it)
+        elif t.get("attention") and (not t.get("pr") or merged_since(t)) and not t["attention"].startswith(("Couldn't ask for the merge", MERGE_FAILED)):
             raise Fail(f"{s.name(t)} needs attention first: {t['attention']}")
     if back:
         raise Fail(f"{s.name(t)} is working again: its agent took up more work after it said ready. Accept it once it says ready again.")
