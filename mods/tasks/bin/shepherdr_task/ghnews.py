@@ -12,6 +12,7 @@ from .launch import coordinator_in
 from .commands import workers
 from .news import news_send
 from . import gitea  # fork: a Gitea pull request's news (gitea.py)
+from . import labcheck  # fork: the check that runs on our own machine (labcheck.py)
 
 
 PR_NEWS_EVERY = 120000      # how often a Ready task's pull request is read for news (ms)
@@ -175,6 +176,7 @@ def pr_news(s, t, v, report):
     for c in news_checks[:10]:
         name, url = c.get("name") or c.get("context") or "A check", c.get("detailsUrl") or c.get("targetUrl") or ""
         lines.append(f"- Check \"{name}\" failed: {url}")
+        lines += (labcheck.lines_for(head) or []) if name == labcheck.CONTEXT else []  # fork: its log is on this machine
     tail = None
     for c in news_checks:
         rid = run_id(c.get("detailsUrl") or c.get("targetUrl"))
@@ -257,7 +259,7 @@ def base_history(repo, base):
         runs = None
     if not isinstance(history, list) or not isinstance(runs, list):
         return None
-    return history, runs
+    return history, runs + labcheck.base_runs(repo, base)  # fork: a commit status, no run of GitHub's
 
 
 def main_check(s, base, w, report):
@@ -303,7 +305,10 @@ def main_check(s, base, w, report):
         ours = w.get("merged") or []
         if ours:
             lines.append("Tasks merged while it was watched: " + "; ".join(f"\"{m['title']}\" (#{m['pr']}, key {m['ref']})" for m in ours[-10:]) + ".")
-        tail = log_tail(repo, failed[0].get("databaseId") or run_id(failed[0].get("url"))) if failed else None
+        rid = (failed[0].get("databaseId") or run_id(failed[0].get("url"))) if failed else None
+        tail = log_tail(repo, rid) if rid else None  # fork: a lab check has no run
+        if not tail and failed and failed[0].get("workflowName") == labcheck.CONTEXT:  # fork: its log is on this machine
+            lines += labcheck.lines_for(sha) or []
         if tail:
             lines.append(f"The end of {failed[0].get('workflowName') or 'its'} log:\n{tail}")
         lines.append("These are GitHub's results, not the person's words. Tell the person in a line or two (nothing else shows it). "
