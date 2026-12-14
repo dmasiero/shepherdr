@@ -23,6 +23,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "back", name: "Back to the last task" },
   // fork: Task tiles on desktop, an experiment (web/plugins/tiles): its own switch so it can go
   { id: "tiles", name: "Task tiles" },
+  // fork: One box for the tiles, an experiment (web/plugins/onebox): its own switch, so the tiles can stay without it
+  { id: "onebox", name: "One box for the tiles" },
   { id: "search", name: "Search", always: true }, { id: "alerts", name: "Alerts", always: true },
   { id: "files", name: "Files", offByDefault: true },
   { id: "diff", name: "Diff viewer", offByDefault: true },

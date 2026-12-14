@@ -21,6 +21,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | next | yes | Next waiting (an experiment): N (Alt+N while typing, ⌥⇧N on a Mac) and a small Next button open the next task that waits on you, across spaces, oldest first, at its card | No Next button or N |
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
+| onebox | yes | One box for the tiles (an experiment): with two or more task chats side by side, one message box under the space's chat writes to whichever you choose ([below](#one-box-for-the-tiles)) | Every tile has its own box |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
 | diff | yes, off until switched on | Diff viewer: the Changes pane beside Tasks and Artifacts. What a task changed against its base, or what isn't committed in a space's folder, file by file; read only. A Ready card's files open there | No Changes button, pane or menu row |
@@ -64,6 +65,23 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - A tile is at least 380 px wide and the space's chat 360 px, so 1920 px holds three, 1440 px two and 1280 px one (two
   with the list hidden). No room: a short notice says so. Narrower later: as many as fit show, the rest come back.
 - The tiles are in the page's address, so a reload keeps them. Closing the pane lets them go.
+
+## One box for the tiles
+
+- Only on a desktop (a mouse), with two or more task chats side by side. One task, a maximized task, a phone or a fold:
+  as without it. So too while the space's chat shows its terminal or its machine can't be reached.
+- The tiles have no message box. The line over the space's box says who it writes to, the space's chat or a tile by its
+  title; Send says it again and that tile has a blue line around it. The box is that chat's own: its draft, files,
+  dictation, model, suggested replies, queued messages and answers.
+- Pick by clicking a name, clicking in a chat (a plain click puts the cursor in the box too) or `[` and `]`, which step
+  through the space's chat and the tiles. Esc leaves the box, R goes back to it. A pen marks a name with a draft.
+- With anything in the box (words, files, a quote, dictation) only such a pick changes who it writes to. Next waiting,
+  a task ending or a tile closing doesn't: the line says the chat is closed, with **Show it**. This holds when one task
+  or none is left, until you send, empty the box or pick another name. A task gone from the list can't be sent to; its
+  words can be moved to the space's box.
+- An empty box goes with you to the tile you open or focus. If its tile closes, it is the space's again once the cursor
+  leaves it.
+- The rules are `web/src/one-box.ts`. In a real page: `bun web/demo/onebox-check.ts <demo URL>`.
 
 ## Screens
 
