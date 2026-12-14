@@ -7,7 +7,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Hub } from "./hub.ts";
-import { HOME, where } from "./paths.ts";
+import { HOME, tasksDir } from "./paths.ts"; // fork: (Test copies show real tasks)
 import { buildId } from "./build.ts";
 
 const BUILD = buildId();
@@ -75,7 +75,7 @@ export class Host {
 
   /** The machines this one's shepherdr-task has run tasks on (~/.local/share/shepherdr/tasks/.remote/<name>). */
   remotes(): string[] {
-    try { return readdirSync(join(where().tasks, ".remote")).filter((x) => /^[\w.-]+$/.test(x) && !x.endsWith(".secret")); } catch { return []; }
+    try { return readdirSync(join(tasksDir(), ".remote")).filter((x) => /^[\w.-]+$/.test(x) && !x.endsWith(".secret")); } catch { return []; }
   }
 
   /** Machines with a Shepherdr service of their own, by name here: each does its own machine's work. */

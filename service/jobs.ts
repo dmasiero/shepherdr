@@ -12,7 +12,7 @@ import { existsSync, readdirSync, utimesSync, writeFileSync, mkdirSync } from "n
 import { join } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Host } from "./host.ts";
-import { HOME, appHome, where, writable } from "./paths.ts";
+import { HOME, appHome, isCopy, tasksDir, writable } from "./paths.ts"; // fork: (Test copies show real tasks)
 import { kindOf } from "../core/chat-reader.js"; // fork: SHEP-28
 import { spawn } from "./spawn.ts";
 
@@ -81,13 +81,14 @@ export class Jobs {
       if (ensure) await run([cli, "scheduler", "--ensure", "--json"]);
       let remote: string[] = [];
       if (this.host) remote = this.host.tickOn();
-      else try { remote = readdirSync(join(where().tasks, ".remote")).filter((x) => /^[\w.-]+$/.test(x) && !x.endsWith(".secret")); } catch {}
+      else try { remote = readdirSync(join(tasksDir(), ".remote")).filter((x) => /^[\w.-]+$/.test(x) && !x.endsWith(".secret")); } catch {}
       // and those running an Assistant with no tasks yet: their tick brings it back after a crash (shepherdr-task revive.py)
       if (!this.host || this.host.serving() || !this.host.reachable()) {
         const own = this.host?.participants() ?? new Set<string>();
         remote = [...new Set([...remote, ...agentMachines(this.hub.terminals.values())])].filter((m) => !own.has(m)
           && (!this.host || this.host.machines.get(m)?.state === "connected"));
       }
+      if (isCopy()) remote = []; // fork: (Test copies show real tasks) its tick there would write that machine's real lists
       for (const m of remote) {
         await run([cli, "--on", m, "tick", "--json"]);
         if (ensure) await run([cli, "--on", m, "scheduler", "--ensure", "--json"]);

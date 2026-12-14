@@ -51,6 +51,30 @@ export const RESTART = join(import.meta.dir, "restart.sh");
 // test's own file holds whichever module loaded first.
 const realSettings = () => where().settings;
 export const settingsFile = () => process.env.SHEPHERDR_TASK_SETTINGS || realSettings();
+
+// fork: (Test copies show real tasks) a test copy's own task lists (SHEPHERDR_TASK_STORE). What herdr-core runs for the
+// service gets the core's environment, not the service's, so the store goes along in the command itself. Not set (the
+// live service): every command is exactly as without this.
+const copyStore = () => (process.env.SHEPHERDR_TASK_STORE ? resolve(process.env.SHEPHERDR_TASK_STORE) : null);
+/** Whether this service is a test copy with task lists of its own. */
+export const isCopy = () => copyStore() !== null;
+/** This machine's task lists folder, as this service reads it. */
+export const tasksDir = () => copyStore() ?? where().tasks;
+const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+/** Put first in a `sh -c` script that reads the task lists on a machine (null: here). A copy's path means nothing on
+ *  another machine: there it reads only a store that machine's core names itself (another test copy), never the real one. */
+export function storeSh(on: string | null): string {
+  const s = copyStore();
+  return !s ? "" : on ? '[ -n "${SHEPHERDR_TASK_STORE:-}" ] || exit 0\n' : `SHEPHERDR_TASK_STORE=${shq(s)}\n`;
+}
+/** Put first in the command of an agent started here: its own shepherdr-task then writes the copy's lists. */
+export function copyExports(): string {
+  const s = copyStore(), file = process.env.SHEPHERDR_TASK_SETTINGS;
+  if (!s) return "";
+  const vars = { SHEPHERDR_TASK_STORE: s, SHEPHERDR_TASK_SETTINGS: file && resolve(file), SHEPHERDR_SESSION: process.env.SHEPHERDR_SESSION, SHEPHERDR_NO_MIGRATE: process.env.SHEPHERDR_NO_MIGRATE };
+  return Object.entries(vars).filter(([, v]) => v).map(([k, v]) => `export ${k}=${shq(v!)}; `).join("");
+}
+
 /** Running under bun test (test/preload.ts sets SHEPHERDR_TEST; bun sets NODE_ENV=test). */
 export const underTest = () => !!process.env.SHEPHERDR_TEST || process.env.NODE_ENV === "test";
 /** The settings file to write: a test is refused the real one, so it can never change the person's settings (nor have

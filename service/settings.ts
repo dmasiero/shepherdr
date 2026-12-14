@@ -9,7 +9,7 @@
 // space: the update keeps the words in a plain file beside this one).
 import { existsSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { HOME, settingsFile, where, writableSettings } from "./paths.ts";
+import { HOME, settingsFile, tasksDir, where, writableSettings } from "./paths.ts";
 import * as C from "../core/settings.js";
 import { SH } from "../core/paths.js";
 import * as M from "../core/machines.js";
@@ -22,7 +22,7 @@ const { HOLD } = M as any;
 const TEMPLATES = join(HOME, ".config", "herdr-core", "templates");
 // shepherdr-task's check of each machine's CLIs (installed, signed in), and its home round (each machine's home space)
 const CLI_CHECK = where()["cli-check"];
-const HOME_ROUND = join(where().tasks, ".home.json");
+const HOME_ROUND = join(tasksDir(), ".home.json"); // fork: (Test copies show real tasks)
 const LOCAL = "local";
 const { SERVE } = HC as any;
 /** Settings › Web's Serve from, as the service tells it (service/main.ts serveNow) */
