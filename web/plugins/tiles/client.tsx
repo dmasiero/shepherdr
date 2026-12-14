@@ -56,7 +56,7 @@ function Tiles({ Slot }: { Slot: FC<{ id: Tile; drawer?: boolean }> }) {
       {tiles.map((id) => (
         // by its task, so opening, closing or focusing another never starts this one's chat (its scroll, a half
         // answered card) over
-        <section key={id ?? '-'} className={cx('col pane ttile', several && id === at && 'on', several && one.on && id && id === one.to && 'to')} data-tile={id ?? ''}
+        <section key={id ?? '-'} className={cx('col pane ttile', several && id === at && 'on', several && one.on && id && 'nobox', several && one.on && id && id === one.to && 'to')} data-tile={id ?? ''}
           aria-label={several ? (id ? snap?.tasks.find((t) => t.id === id)?.name : 'Tasks') : undefined}
           onPointerDownCapture={(e) => focus(id, e.target)} onFocusCapture={(e) => focus(id, e.target)}>
           <Slot id={id} drawer={id === termAt.current} />
