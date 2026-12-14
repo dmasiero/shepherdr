@@ -8,6 +8,7 @@ import { withCursor } from '@client/commands.ts'
 import { useTiles, room } from '@client/use-tiles.ts'
 import { beside, MOST, step, type Tile } from '@client/tiles.ts'
 import { cx } from '@client/ui.tsx'
+import { useOne } from '@client/one-box.ts'
 import { open } from '@plugins/tasks/client.tsx'
 import { tstate } from '@shared/view.ts'
 import './tiles.css'
@@ -29,6 +30,8 @@ function Tiles({ Slot }: { Slot: FC<{ id: Tile; drawer?: boolean }> }) {
   const at = useUI((u) => u.task)
   const term = useUI((u) => u.tterm)
   const several = tiles.length > 1
+  // One box for the tiles (web/plugins/onebox): the one the shared box writes to is marked
+  const one = useOne()
   // the terminal stays under the task it was opened on: one jumping along with the focus would move what is clicked
   const termAt = useRef<Tile>(null)
   if (!term) termAt.current = null
@@ -53,7 +56,7 @@ function Tiles({ Slot }: { Slot: FC<{ id: Tile; drawer?: boolean }> }) {
       {tiles.map((id) => (
         // by its task, so opening, closing or focusing another never starts this one's chat (its scroll, a half
         // answered card) over
-        <section key={id ?? '-'} className={cx('col pane ttile', several && id === at && 'on')} data-tile={id ?? ''}
+        <section key={id ?? '-'} className={cx('col pane ttile', several && id === at && 'on', several && one.on && id && 'nobox', several && one.on && id && id === one.to && 'to')} data-tile={id ?? ''}
           aria-label={several ? (id ? snap?.tasks.find((t) => t.id === id)?.name : 'Tasks') : undefined}
           onPointerDownCapture={(e) => focus(id, e.target)} onFocusCapture={(e) => focus(id, e.target)}>
           <Slot id={id} drawer={id === termAt.current} />

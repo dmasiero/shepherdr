@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type PointerEvent as RPE } from 'react'
 import { getState, setUI } from '@client/kernel.ts'
 import { attr } from '@client/attr.ts'
+import { boxFor } from '@client/one-box.ts' // fork: One box for the tiles
 import { I } from '@client/ui.tsx'
 import { placeOf } from '@shared/view.ts'
 import type { Task } from '@shared/types.ts'
@@ -142,6 +143,7 @@ export function replyToTask(t: Pick<Task, 'id' | 'name'>) {
     ...(ui.max ? { max: null } : {}),
     ...(ui.phone && ui.pane ? { pane: null, task: null } : {}),
   }))
+  boxFor(key) // fork: (One box for the tiles) the shared box turns to this chat
   // the box may only show once the chat is back in front
   const focus = () => globalThis.document?.querySelector?.<HTMLTextAreaElement>(`textarea[data-box="${attr(key)}"]`)?.focus?.()
   if (ui.max || (ui.phone && ui.pane)) setTimeout(focus, 60)

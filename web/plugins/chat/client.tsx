@@ -6,6 +6,7 @@ import { copyText } from '@client/copy.ts'
 import { dictatedInto, TEXT_IN_CALL, useDictating } from '@client/dictate.tsx'
 import { attr } from '@client/attr.ts'
 import { boxPart, focusBox, focusChat } from '@client/commands.ts'
+import { boxFor } from '@client/one-box.ts' // fork: One box for the tiles
 import { act, attempt, definePlugin, dismissNotice, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { boxHint, boxSends, enterLines, hasEnterSwitch, useEnterSends } from '@client/phone-enter.ts' // fork: Enter sends on phone (SHEP-123)
@@ -232,6 +233,7 @@ function Quote({ q }: { q: NonNullable<Message['reply']> }) {
 export function replyTo(msg: Message, key: string) {
   const text = msg.text ?? msg.file?.name ?? ''
   setUI((ui) => ({ reply: { ...ui.reply, [key]: { id: msg.id, who: msg.who, text: text.slice(0, 200) } } }))
+  boxFor(key) // fork: (One box for the tiles) the shared box turns to this chat
   document.querySelector<HTMLTextAreaElement>(`textarea[data-box="${attr(key)}"]`)?.focus()
 }
 

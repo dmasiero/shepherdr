@@ -3,6 +3,7 @@
 // palette's recent picks (this device). Plain rules (chords, where they fire, clashes) are keys.ts'.
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
+import { boxChat, boxFor } from './one-box.ts' // fork: One box for the tiles
 import { getState, registry, setDraft, subscribe, type Command } from './kernel.ts'
 import { hasLayer } from './overlay.tsx'
 import { chordOf, focusOf, held, here, isMac, mayFire } from './keys.ts'
@@ -155,8 +156,9 @@ export function focusChat(): string | undefined {
 }
 
 /** put the cursor in the message box of the chat in focus (Reply), with words to start it with */
-export function focusBox(chat = focusChat(), start?: string) {
+export function focusBox(chat = boxChat() ?? focusChat(), start?: string) {
   if (!chat || typeof document === 'undefined') return false
+  boxFor(chat) // fork: (One box for the tiles) the shared box turns to this chat
   const box = [...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-box]')].find((b) => b.dataset.box === chat)
   if (!box) return false
   if (start !== undefined && !box.value.trim()) setDraft(chat, start)
@@ -179,11 +181,12 @@ export function withCursor(run: () => void) {
   if (ui.task === from.task && ui.max === from.max && ui.pane === from.pane && ui.tiles === from.tiles) return
   const id = ui.max && ui.max !== from.max ? ui.max : ui.task
   const t = id ? snap?.tasks.find((x) => x.id === id) : undefined
-  if (!t || !focusBox(taskChat(t))) (document.activeElement as HTMLElement | null)?.blur()
+  // (One box for the tiles) with one box, to it as it is: words in it stay with the chat they were written for
+  if (!t || !focusBox(boxChat() ?? taskChat(t))) (document.activeElement as HTMLElement | null)?.blur()
 }
 
 /** a part of the message box of the chat in focus (its agent line, its mic) */
-export function boxPart(selector: string, chat = focusChat()): HTMLElement | null {
+export function boxPart(selector: string, chat = boxChat() ?? focusChat()): HTMLElement | null {
   if (!chat || typeof document === 'undefined') return null
   const box = [...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-box]')].find((b) => b.dataset.box === chat)
   return box?.closest('.cbox')?.querySelector<HTMLElement>(selector) ?? null

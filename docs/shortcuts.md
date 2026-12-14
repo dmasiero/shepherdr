@@ -37,7 +37,7 @@ folders, artifacts, schedules, Settings pages) and runs any command. On a phone,
 | Tasks | Next / previous task | J / K (Tasks open) |
 | | Next waiting task (any space, oldest first) | N or Alt+N (⌥⇧N on a Mac) |
 | | Open a task beside the open one (desktop) | B or ⌥B |
-| | Focus the task to the left / right (several side by side) | [ / ], or ⌥[ / ⌥] |
+| | Focus the task to the left / right (several side by side; with one box for them, who it writes to) | [ / ], or ⌥[ / ⌥] |
 | | New task (asks the space's Assistant) | C |
 | | Mark as done and merge (a task waiting for you) | E |
 | | Not now | H |

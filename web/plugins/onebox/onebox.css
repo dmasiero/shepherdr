@@ -1,0 +1,21 @@
+/* fork: One box for the tiles. The line over the box (who it writes to), the same name at Send, and the marked tile. */
+.ob{display:grid;gap:4px;margin-bottom:8px}
+.ob-who{display:flex;align-items:center;gap:4px;min-width:0}
+.ob-w{flex:none;margin-inline-end:4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.ob-c{display:inline-flex;align-items:center;gap:6px;min-width:0;height:var(--btns);padding:0 10px;border-radius:8px;color:var(--muted);font-size:14px;line-height:20px}
+.ob-c>:not(.ob-n){flex:none}
+.ob-c:hover{background:var(--control)}
+.ob-c.on{flex:0 1 auto;background:var(--control);color:var(--fg);font-weight:600;box-shadow:inset 0 0 0 1px var(--ob)}
+.ob-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-d{display:grid;color:var(--amber)}
+.ob-note{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.ob-note>.btn{flex:none;color:var(--fg)}
+.ob-gone .ob-note{padding:0 8px 8px 16px}
+.ob-to{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto;max-width:240px;margin-inline-end:4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.ob-to>.ob-n{color:var(--fg);font-weight:600}
+/* a tile without its box keeps the fade at its chat's end that ds.css gives a chat over its box: the same look, and
+   without it each letter typed had Chrome paint the tiles again (about 0.8 ms more a key in a long chat) */
+.ttile.nobox>.scroll:not(:has(>.msgs>.tw)){-webkit-mask:linear-gradient(#000,#000) right/var(--sbw,0px) 100% no-repeat,linear-gradient(to bottom,#000 calc(100% - 16px),transparent);mask:linear-gradient(#000,#000) right/var(--sbw,0px) 100% no-repeat,linear-gradient(to bottom,#000 calc(100% - 16px),transparent)}
+:root{--ob:var(--blue)}
+/* the tile it writes to; the thin grey line stays the keys' focus */
+.ttile.to::after{content:"";position:absolute;inset:0;border:2px solid var(--ob);pointer-events:none;z-index:14}
