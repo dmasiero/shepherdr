@@ -27,8 +27,8 @@ interface Item {
   sub?: string
   icon?: IconName
   lead?: ReactNode
-  /** a shortcut to show */
-  chord?: string
+  /** the shortcuts to show (fork: both, where a command has a second one for while you type) */
+  chords?: string[]
   /** more words it is found by */
   words?: string
   /** a task's key (SHOP-12): found by its start, typed with or without the dash */
@@ -43,14 +43,14 @@ const AREAS = ['General', 'Go to', 'Spaces', 'Chat', 'Tasks', 'Terminal', 'Voice
 
 const KIND_WORD: Record<Kind, string> = { Command: '', Action: '', Space: 'Space', Task: 'Task', Repo: 'Folder', Artifact: 'Artifact', Schedule: 'Schedule', Settings: 'Settings' }
 
-const fromCommand = (c: Command): Item => ({ key: `cmd:${c.id}`, kind: 'Command', label: c.title, icon: c.icon, chord: keysOf(c.id)[0], words: `${c.area} ${c.words ?? ''}`, run: () => runCommand(c) })
+const fromCommand = (c: Command): Item => ({ key: `cmd:${c.id}`, kind: 'Command', label: c.title, icon: c.icon, chords: keysOf(c.id), words: `${c.area} ${c.words ?? ''}`, run: () => runCommand(c) })
 
 /** a menu's rows as palette rows, a sub-menu's rows flattened ("Move to › #web") */
 function fromRows(rows: MenuRow[], of: string, prefix: string, cmds: Set<string>): Item[] {
   return rows.flatMap((r): Item[] => {
     if (r.cmd && cmds.has(r.cmd)) return []
     if (r.sub) return r.sub.map((s) => ({ key: `${prefix}:${r.label}›${s.label}`, kind: 'Action', label: `${r.label} › ${s.label}`, sub: of, icon: r.icon, run: () => s.run?.() }))
-    return r.run ? [{ key: `${prefix}:${r.label}`, kind: 'Action', label: r.label, sub: of, icon: r.icon, chord: r.cmd ? keysOf(r.cmd)[0] : undefined, run: r.run }] : []
+    return r.run ? [{ key: `${prefix}:${r.label}`, kind: 'Action', label: r.label, sub: of, icon: r.icon, chords: r.cmd ? keysOf(r.cmd) : undefined, run: r.run }] : []
   })
 }
 
@@ -212,7 +212,7 @@ function Palette({ close }: { close: () => void }) {
                   label={i.label}
                   sub={i.kind === 'Action' && g.label === i.sub ? undefined : i.sub}
                   value={KIND_WORD[i.kind] || undefined}
-                  end={i.chord ? <Kbd chord={i.chord} /> : undefined}
+                  end={i.chords?.length ? i.chords.slice(0, 2).map((k) => <Kbd key={k} chord={k} />) : undefined}
                   onMouseMove={() => me !== at && setAt(me)}
                   onClick={() => pick(i)}
                 />

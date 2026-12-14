@@ -3,6 +3,8 @@
 // through them is one tap each. What waits is the app's own Needs you (order.ts); it opens as a link in the app does
 // (openLink: its space, the task, the card brought into view).
 import { definePlugin, getState, notice, openLink, useSnap, useUI, type Thread } from '@client/kernel.ts'
+import { withCursor } from '@client/commands.ts'
+import { isMac } from '@client/keys.ts'
 import { I } from '@client/ui.tsx'
 import './next.css'
 import { isEverything } from '@shared/view.ts'
@@ -65,6 +67,9 @@ export default definePlugin({
     reg.header.push({ order: 5, phone: true, View: ChatNext })
     reg.taskHeader.push({ order: 5, View: TaskNext })
     // N: free, and the next of J/K (Tasks' next and previous), as Gmail's and Superhuman's N goes to the next one
-    reg.commands.push({ id: 'next.waiting', title: 'Next waiting task', area: 'Tasks', icon: 'right', keys: ['N'], words: 'needs you waiting inbox queue jump review answer', run: goNext })
+    // and a chord for while you type (Task keys work while typing): a desktop puts the cursor in each chat's box it
+    // opens, where N is a letter. Alt+N is free in Chrome and sway; on a Mac ⌥N is a dead key (the ~ of ñ), which the
+    // page can't stop, so there it is ⌥⇧N
+    reg.commands.push({ id: 'next.waiting', title: 'Next waiting task', area: 'Tasks', icon: 'right', keys: ['N', isMac() ? 'Alt+Shift+N' : 'Alt+N'], words: 'needs you waiting inbox queue jump review answer', run: () => withCursor(goNext) })
   },
 })
