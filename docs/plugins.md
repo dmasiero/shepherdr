@@ -73,10 +73,10 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - The tiles have no message box. The line over the space's box says who it writes to, the space's chat or a tile by its
   title; Send says it again and that tile has a blue line around it. The box is that chat's own: its draft, files,
   dictation, model, suggested replies, queued messages and answers.
-- Pick by clicking a name, clicking in a chat (a plain click puts the cursor in the box too) or `[` and `]`, which step
-  through the space's chat and the tiles. Esc leaves the box, R goes back to it. A pen marks a name with a draft.
-- With anything in the box (words, files, a quote, dictation) only such a pick changes who it writes to. Next waiting,
-  a task ending or a tile closing doesn't: the line says the chat is closed, with **Show it**. This holds when one task
+- Pick by clicking a name, clicking in a chat (a plain click puts the cursor in the box too) or `[` and `]` (with ⌥
+  while typing), which step through the space's chat and the tiles. Esc leaves the box, R goes back to it. A pen marks a name with a draft.
+- With anything in the box (words, files, a quote, dictation) only such a pick changes who it writes to. Next waiting
+  (⌥N while typing too), a task ending or a tile closing doesn't: the line says the chat is closed, with **Show it**. This holds when one task
   or none is left, until you send, empty the box or pick another name. A task gone from the list can't be sent to; its
   words can be moved to the space's box.
 - An empty box goes with you to the tile you open or focus. If its tile closes, it is the space's again once the cursor
