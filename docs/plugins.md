@@ -18,7 +18,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | schedules | yes | Tasks › Scheduled | No Scheduled tab |
 | reactions | yes | Emoji reactions on messages | No emoji row in a message's menu |
 | mcp-apps | yes | MCP Apps: the view of an MCP tool an agent called, drawn in the chat ([mcp-apps.md](mcp-apps.md)) | Calls show as plain steps |
-| next | yes | Next waiting (an experiment): N and a small Next button open the next task that waits on you, across spaces, oldest first, at its card | No Next button or N |
+| next | yes | Next waiting (an experiment): N (Alt+N while typing, ⌥⇧N on a Mac) and a small Next button open the next task that waits on you, across spaces, oldest first, at its card | No Next button or N |
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
@@ -54,10 +54,11 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 ## Task tiles
 
 - On a desktop, the Tasks pane holds up to three task chats as equal columns. The space's own chat stays beside them.
-- **Open beside** in a task's row menu opens it as a new tile. **Open another beside** in an open task's menu (B) puts
-  the task list beside it, to pick one from. The list gives its place when there is no room for another tile.
-- One tile has the focus (a thin line around it): a click in a tile or `[` and `]` move it. What you open, N, F, E and
-  the other keys act on it. A task already shown is focused, never opened twice.
+- **Open beside** in a task's row menu opens it as a new tile. **Open another beside** in an open task's menu (B, or
+  ⌥B while typing) puts the task list beside it, to pick one from. The list gives its place when there is no room for
+  another tile.
+- One tile has the focus (a thin line around it): a click in a tile or `[` and `]` (with ⌥ while typing) move it. What
+  you open, N, F, E and the other keys act on it. A task already shown is focused, never opened twice.
 - Each tile is the whole task chat: its own box, draft, cards and scroll place. Esc leaves its message box, so the keys
   work again. × closes that tile; maximizing one leaves the others, and minimizing puts it back in its place.
 - A tile is at least 380 px wide and the space's chat 360 px, so 1920 px holds three, 1440 px two and 1280 px one (two

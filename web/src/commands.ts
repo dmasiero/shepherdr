@@ -2,6 +2,7 @@
 // them (kept for the person in the settings file, every device alike), the one key handler that runs them, and the
 // palette's recent picks (this device). Plain rules (chords, where they fire, clashes) are keys.ts'.
 import { useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { getState, registry, setDraft, subscribe, type Command } from './kernel.ts'
 import { hasLayer } from './overlay.tsx'
 import { chordOf, focusOf, held, here, isMac, mayFire } from './keys.ts'
@@ -21,7 +22,10 @@ export const prefsOf = (): KeyPrefs => getState().snap?.config?.shortcuts ?? NO_
 export function keysOf(id: string, prefs = prefsOf(), mac = isMac()): string[] {
   const own = prefs.keys[id]
   const cmd = registry.commands.find((c) => c.id === id)
-  return (own ?? cmd?.keys ?? []).map((k) => here(k, mac))
+  if (own) return own.map((k) => here(k, mac))
+  // fork: (Task keys work while typing) a default never takes a key the person put on another command
+  const theirs = new Set(registry.commands.flatMap((c) => prefs.keys[c.id] ?? []).map((k) => here(k, mac)))
+  return (cmd?.keys ?? []).map((k) => here(k, mac)).filter((k) => !theirs.has(k))
 }
 
 /** every command's keys now, by id */
@@ -159,6 +163,23 @@ export function focusBox(chat = focusChat(), start?: string) {
   box.focus()
   requestAnimationFrame(() => box.setSelectionRange(box.value.length, box.value.length))
   return true
+}
+
+/** fork: (Task keys work while typing) a command that opens or focuses another task, run by a chord with the cursor in a
+ *  text box of the list, a chat or a pane (or in the palette, which the command closes): the cursor goes along to that
+ *  task's message box (none, as on the task list: it leaves the box), so the next word never lands in what was just
+ *  left. Drawn at once, so no key falls between. One in a dialog or Settings is left alone, and a plain key starts in no
+ *  box, so nothing differs for it. */
+export function withCursor(run: () => void) {
+  const was = document.activeElement as HTMLElement | null
+  const from = getState().ui
+  if (!was || focusOf(was) !== 'text' || !(was.closest('.shell') || from.search)) return run()
+  flushSync(run)
+  const { snap, ui } = getState()
+  if (ui.task === from.task && ui.max === from.max && ui.pane === from.pane && ui.tiles === from.tiles) return
+  const id = ui.max && ui.max !== from.max ? ui.max : ui.task
+  const t = id ? snap?.tasks.find((x) => x.id === id) : undefined
+  if (!t || !focusBox(taskChat(t))) (document.activeElement as HTMLElement | null)?.blur()
 }
 
 /** a part of the message box of the chat in focus (its agent line, its mic) */

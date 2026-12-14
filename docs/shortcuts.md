@@ -35,9 +35,9 @@ folders, artifacts, schedules, Settings pages) and runs any command. On a phone,
 | | Change model or effort | ⌘⇧M |
 | | Send, new line | Enter, ⇧Enter |
 | Tasks | Next / previous task | J / K (Tasks open) |
-| | Next waiting task (any space, oldest first) | N |
-| | Open a task beside the open one (desktop) | B |
-| | Focus the task to the left / right (several side by side) | [ / ] |
+| | Next waiting task (any space, oldest first) | N or Alt+N (⌥⇧N on a Mac) |
+| | Open a task beside the open one (desktop) | B or ⌥B |
+| | Focus the task to the left / right (several side by side) | [ / ], or ⌥[ / ⌥] |
 | | New task (asks the space's Assistant) | C |
 | | Mark as done and merge (a task waiting for you) | E |
 | | Not now | H |
@@ -54,6 +54,7 @@ Menus show a row's shortcut at its end. Shortcut hints hide where a finger is th
 ## Where keys go
 
 - **Typing in a box:** single letters, `?` and G-then sequences stay text. Chords with ⌘, Ctrl or ⌥ still work.
+  The four task keys with a second, ⌥ chord take the cursor along: it ends in the message box of the task they open.
 - **A terminal or a screen you took over:** it keeps every key except ⌘K (the palette) and Ctrl+\` (your terminal),
   so the shell's Ctrl+B, Ctrl+K and Ctrl+L reach it.
 - **A menu, dialog, the palette or Settings open:** single letters wait; chords still work.

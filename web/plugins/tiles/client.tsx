@@ -4,6 +4,7 @@
 // waiting act on it as they always did. The rules are web/src/tiles.ts', the pane's width web/src/resize.ts'.
 import { useLayoutEffect, useRef, type FC } from 'react'
 import { definePlugin, getState, notice, setUI, useSnap, useUI, type Command } from '@client/kernel.ts'
+import { withCursor } from '@client/commands.ts'
 import { useTiles, room } from '@client/use-tiles.ts'
 import { beside, MOST, step, type Tile } from '@client/tiles.ts'
 import { cx } from '@client/ui.tsx'
@@ -66,13 +67,14 @@ const row = () => document.activeElement?.closest<HTMLElement>('[data-task-row]'
 const several = () => { const { ui } = getState(); return !ui.phone && ui.pane === 'tasks' && ui.tiles.length > 1 }
 
 /** B: beside, on the row the keyboard is on, else another beside the open task. [ and ]: the two keys that sit side by
- *  side, pointing left and right. Plain keys, so a message box keeps them (keys.ts), and free: Chrome on Linux has
- *  Alt+←/→ (Back, Forward) and Ctrl+Tab, sway has everything with its own Super key, the app has H, J and K. */
+ *  side, pointing left and right. A message box keeps these plain keys (keys.ts), so each has the same one with Alt for
+ *  while you type (Task keys work while typing). All free: Chrome on Linux has Alt+D, E, F and Alt+←/→ (Back, Forward),
+ *  a Mac has no dead key on them, sway has everything with its own Super key, the app has H, J and K. */
 function commands(): Command[] {
   return [
-    { id: 'tiles.beside', title: 'Open a task beside', area: 'Tasks', icon: 'panel', keys: ['B'], words: 'tile split side window column another', when: () => { const { ui } = getState(); return !ui.phone && ui.pane === 'tasks' && !!(row() || ui.task) }, run: () => openBeside(row() ?? null) },
-    { id: 'tiles.left', title: 'Focus the task to the left', area: 'Tasks', keys: ['['], words: 'tile window column previous', when: several, run: () => setUI((ui) => ({ task: step(ui, -1) })) },
-    { id: 'tiles.right', title: 'Focus the task to the right', area: 'Tasks', keys: [']'], words: 'tile window column next', when: several, run: () => setUI((ui) => ({ task: step(ui, 1) })) },
+    { id: 'tiles.beside', title: 'Open a task beside', area: 'Tasks', icon: 'panel', keys: ['B', 'Alt+B'], words: 'tile split side window column another', when: () => { const { ui } = getState(); return !ui.phone && ui.pane === 'tasks' && !!(row() || ui.task) }, run: () => withCursor(() => openBeside(row() ?? null)) },
+    { id: 'tiles.left', title: 'Focus the task to the left', area: 'Tasks', keys: ['[', 'Alt+['], words: 'tile window column previous', when: several, run: () => withCursor(() => setUI((ui) => ({ task: step(ui, -1) }))) },
+    { id: 'tiles.right', title: 'Focus the task to the right', area: 'Tasks', keys: [']', 'Alt+]'], words: 'tile window column next', when: several, run: () => withCursor(() => setUI((ui) => ({ task: step(ui, 1) }))) },
   ]
 }
 
