@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { CoreClient } from "./hc/client.ts";
 import type { Hub } from "./hub.ts";
 import { readDue, type Live } from "./live.ts";
-import { where } from "./paths.ts";
+import { storeSh, tasksDir } from "./paths.ts"; // fork: (Test copies show real tasks)
 import { READ_CHANGES, changesArgs, changedLists } from "../core/tasklists.js";
 import { carryOver, IMPORTED } from "./carry-over.ts";
 import { HOME } from "./paths.ts";
@@ -63,7 +63,7 @@ export class Model {
       if (e.type === "reset") void this.refresh();
       else if ("terminal" in e && e.terminal) this.soon();
     });
-    const tasks = where().tasks;
+    const tasks = tasksDir(); // fork: (Test copies show real tasks)
     if (existsSync(tasks)) watch(tasks, () => this.soon(() => this.readLists(null)));
     // every 10 s while a page is open, else every 2 minutes (alerts); a page opening reads at once (#1325)
     setInterval(() => { if (readDue(this.live.anyone(), this.readAt)) void this.refresh(); }, 10_000);
@@ -298,7 +298,7 @@ export class Model {
   }
   private async readOnce(m: string | null, retry = true): Promise<void> {
     try {
-      const r = await sh(this.hub, READ_CHANGES, changesArgs(this.files.get(m)), m);
+      const r = await sh(this.hub, storeSh(m) + READ_CHANGES, changesArgs(this.files.get(m)), m); // fork: (Test copies show real tasks)
       if (r.code !== 0) return;
       const got = changedLists(r.stdout, this.files.get(m));
       if (got.stale) {

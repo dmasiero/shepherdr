@@ -16,7 +16,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, w
 import { join, normalize } from "node:path";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
-import { DATA, SOCK, TOKEN, PORT, HOME, ensureData, settingsFile, where } from "./paths.ts";
+import { DATA, SOCK, TOKEN, PORT, HOME, ensureData, settingsFile, storeSh, where } from "./paths.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer, peerUid } from "./peer.ts";
@@ -99,10 +99,10 @@ function knownSpaces() {
     return { id: s.id.split("/").pop()!, name: p?.name ?? "", folder: s.folder, machine: s.machine ?? null, everything: s.id === compat.last?.everything, ...(p?.emoji && !isPicture(p.emoji) ? { emoji: p.emoji } : {}), assistant: !!(p && compat.addrOf(p.chat)) };
   });
 }
-function reachOf(machine: string | null) {
+function reachOf(machine: string | null) { // fork: (Test copies show real tasks) storeSh: a copy's own map
   const k = machine ?? "", was = reaches.get(k);
   if (was && Date.now() - was.at < 60_000) return was.got;
-  const got = exec(hub, ["sh", "-c", REACH_FILE], machine, 20).then((r) => {
+  const got = exec(hub, ["sh", "-c", storeSh(machine) + REACH_FILE], machine, 20).then((r) => {
     const d = JSON.parse(r.stdout || "null");
     return { from: d?.graph?.core?.name ?? machine, spaces: reachable(d?.graph, knownSpaces()), checked: d?.at ?? null };
   }).catch(() => null).then((r) => r?.checked ? r : {

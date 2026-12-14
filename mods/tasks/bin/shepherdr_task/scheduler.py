@@ -4,7 +4,7 @@ import hashlib
 import os
 import sys
 
-from .base import bundle, ENTRY, hc_json, HOME, run, SESSION
+from .base import bundle, copy_env, ENTRY, hc_json, HOME, run, SESSION
 from .store import read_list, store_files
 
 
@@ -34,6 +34,6 @@ def ensure_scheduler(quiet=False):
         run(["hc", "kill", SCHEDULER])
         run(["hc", "rm", SCHEDULER])
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
-             "--", sys.executable, ENTRY, "scheduler"])
+             "--", *copy_env(), sys.executable, ENTRY, "scheduler"])  # fork: (Test copies show real tasks) copy_env
     started = r.returncode == 0
     return {"running": started, "started": started, "note": "Started the scheduler." if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}

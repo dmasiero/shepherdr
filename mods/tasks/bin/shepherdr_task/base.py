@@ -31,6 +31,17 @@ STORE = os.environ.get("SHEPHERDR_TASK_STORE") or WHERE.path("tasks")
 WORKTREES = WHERE.worktrees()
 
 
+def copy_env():
+    """fork: (Test copies show real tasks) `env K=V ...` for a program herdr-core starts here for a test copy (its own
+    SHEPHERDR_TASK_STORE): a terminal gets the core's environment, not ours, and without these its shepherdr-task would
+    read and write the real lists. [] for the real one: its commands stay as they are."""
+    if not os.environ.get("SHEPHERDR_TASK_STORE"):
+        return []
+    return ["env", *(f"{k}={os.path.abspath(os.environ[k]) if path else os.environ[k]}" for k, path in (
+        ("SHEPHERDR_TASK_STORE", True), ("SHEPHERDR_TASK_SETTINGS", True), ("SHEPHERDR_SESSION", False),
+        ("SHEPHERDR_NO_MIGRATE", False)) if os.environ.get(k))]
+
+
 def beside_store(kind, name):
     """A shepherdr-task file kept beside the task lists: its own place in Shepherdr's folders, or beside a
     test's own SHEPHERDR_TASK_STORE."""

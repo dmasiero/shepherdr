@@ -5,7 +5,7 @@
 // words and rules are core/newspace.js.
 import { existsSync } from "node:fs";
 import type { Hub } from "./hub.ts";
-import { HOME } from "./paths.ts";
+import { HOME, copyExports } from "./paths.ts"; // fork: (Test copies show real tasks)
 import { exec } from "./model.ts";
 import * as NS from "../core/newspace.js";
 import * as SP from "../core/spaces.js";
@@ -109,7 +109,7 @@ export async function execTemplate(hub: Hub, name: string, machine: string | nul
   if (asks) cmd = asks.map(shellWord).join(" ");
   const labels = asks ? ["--label", ASKS_LABEL] : [];
   const one = `shepherdr-${name}-${Date.now().toString(36)}`;
-  const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: ${startCommand(cmd)}\n---\n${src.slice(head[0].length)}`;
+  const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: ${machine ? "" : copyExports()}${startCommand(cmd)}\n---\n${src.slice(head[0].length)}`;
   const w = await exec(hub, ["sh", "-c", DIR + 'printf "%s" "$2" > "$dir/$1.md"', "x", one, file], machine).catch(() => null);
   if (w?.code !== 0) return plain;
   return { name: one, words: src.slice(head[0].length).trim(), labels, done: () => void exec(hub, ["sh", "-c", DIR + 'rm -f "$dir/$1.md"', "x", one], machine).catch(() => null) };
