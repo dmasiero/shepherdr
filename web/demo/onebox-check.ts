@@ -10,7 +10,7 @@ import { chromium, type Page } from 'playwright-core'
 import { chrome } from './tap-check.ts'
 
 const base = process.argv[2] ?? 'http://127.0.0.1:7799/', old = process.argv[3]
-const SHOP = 'p:mac-mini:shop', A = 'SHOP-14', B = 'NOTES-6', C = 'EV-13'
+const SHOP = 'p:mac-mini:shop', A = 'SHOP-14', B = 'NOTES-6', C = 'EV-13', D = 'SHOP-12'
 const chat = (id: string) => `${id}/worker`
 const browser = await chromium.launch({ executablePath: chrome(), headless: true, args: ['--headless=new', '--use-mock-keychain', '--password-store=basic'] })
 
@@ -59,7 +59,13 @@ const is = async (page: Page, want: Partial<Awaited<ReturnType<typeof now>>>, wh
 }
 const last = (chat: string, text: string, why: string) => assert.deepEqual(sent.at(-1), { chat, text }, why)
 const check = async (name: string, run: () => Promise<void>) => { await run(); console.log(`ok  ${name}`) }
-const NAME = { [A]: 'Switch payment provider', [B]: 'Reply to a refund request', [C]: '' } as Record<string, string>
+const NAME = { [A]: 'Switch payment provider', [B]: 'Reply to a refund request', [C]: '', [D]: 'Faster product search' } as Record<string, string>
+/** fork: (Suggested replies in tiles) the bubbles drawn in each tile, and over the one box */
+const bubbles = (page: Page) => page.evaluate(() => ({
+  tiles: Object.fromEntries([...document.querySelectorAll<HTMLElement>('.ttile')].map((t) => [t.dataset.tile, [...t.querySelectorAll('.sugs .sug')].map((b) => b.textContent)])),
+  middle: [...document.querySelectorAll('.col.chat>.foot .sugs .sug')].map((b) => b.textContent),
+}))
+const bubble = (page: Page, id: string, text: string) => tile(page, id).locator('.sugs .sug', { hasText: text })
 
 // first, on fresh demos: the messages sent below would be the difference
 if (old) {
@@ -85,6 +91,58 @@ if (old) {
   await same('a wide touch screen', [A, B], [1500, 950], true)
   await same('390 px', [A], [390, 844], true)
 }
+
+// fork: (Suggested replies in tiles) first, while the demo's two tasks still have their bubbles
+await check('a held bubble in a tile goes in the one box, that task chosen, nothing sent', async () => {
+  const page = await open([A, D])
+  const n = sent.length
+  const b = await bubble(page, D, 'Show me the diff').boundingBox()
+  await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2)
+  await page.mouse.down()
+  await page.waitForTimeout(700)
+  await page.mouse.up()
+  await is(page, { to: NAME[D], send: NAME[D], box: chat(D), mark: D, words: 'Show me the diff', inBox: true }, 'held')
+  assert.equal(sent.length, n, 'nothing sent')
+  // emptied again, so the next check finds the set unused
+  await page.keyboard.press('Control+a')
+  await page.keyboard.press('Backspace')
+  await is(page, { words: '' }, 'emptied')
+  await page.context().close()
+})
+
+await check('suggested replies in tiles: each tile shows its own, a tap sends exactly that one to that task, whoever the box writes to', async () => {
+  const page = await open([A, D])
+  const shop = (await bubbles(page)).middle
+  assert.ok(shop.length, 'the space’s chat has bubbles over the box')
+  assert.deepEqual(await bubbles(page), { tiles: { [A]: ['Go with Stripe', 'Compare the fees again'], [D]: ['Looks good, merge it', 'Show me the diff', 'status?'] }, middle: shop }, 'each its own')
+  // the box writes to the first task with words in it; a bubble in the other tile goes to the other task, alone
+  await chip(page, NAME[A]!).click()
+  await is(page, { to: NAME[A], box: chat(A) }, 'the first task picked')
+  assert.deepEqual((await bubbles(page)).middle, [], 'the chosen task’s bubbles show once, in its tile')
+  assert.deepEqual((await bubbles(page)).tiles[A], ['Go with Stripe', 'Compare the fees again'], 'still in its tile')
+  await page.keyboard.type('a half-written note')
+  const n = sent.length
+  await bubble(page, D, 'Show me the diff').click()
+  await page.waitForTimeout(400)
+  assert.equal(sent.length, n + 1, 'one message')
+  last(chat(D), 'Show me the diff', 'the tapped tile’s task, exactly its text')
+  await chip(page, NAME[A]!).click()
+  await is(page, { to: NAME[A], words: 'a half-written note' }, 'the other’s draft untouched')
+  // a tap in the chosen tile: to that task, its draft stays in the box
+  await bubble(page, A, 'Compare the fees again').click()
+  await page.waitForTimeout(400)
+  assert.equal(sent.length, n + 2, 'one message more')
+  last(chat(A), 'Compare the fees again', 'the chosen tile’s task')
+  await is(page, { to: NAME[A], words: 'a half-written note' }, 'its draft stays')
+  // the box on the space's chat: a tile's bubble still goes to its task, the space's bubble to the space
+  await chip(page, 'shop').click()
+  await page.locator('.col.chat>.foot .sugs .sug').first().click()
+  await page.waitForTimeout(400)
+  last(SHOP, shop[0]!, 'the space’s bubble to the space')
+  assert.equal(sent.filter((s) => s.chat === chat(D)).length, 1, 'a used set is gone')
+  assert.deepEqual((await bubbles(page)).tiles[D] ?? [], [], 'the tapped tile’s set is used up')
+  await page.context().close()
+})
 
 await check('two tiles: no box in them, the one box is the space’s; each message lands where the box said', async () => {
   const page = await open([A, B])

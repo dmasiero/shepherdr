@@ -1158,7 +1158,37 @@ export function showDraft(box: { value: string } | null, text: string) {
   if (box && box.value !== text) box.value = text
 }
 
-function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
+/** the suggested replies a chat shows now (sg: its agent's, sug: unless they hide), and whether its agent works */
+function useSug(key: string, chat: Chat | undefined, snap: Snapshot) {
+  const sg = suggestionOf(chat, suggestionsOn(snap.settings))
+  const busy = !!chat?.working && !chat.finished
+  const call = useUI((u) => u.call)
+  const dictating = useDictating()
+  const sending = useStore((s) => s.outbox.some((o) => o.chat === key))
+  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
+  return { sg, sug, busy }
+}
+
+/** a suggested reply tapped: exactly its text sent at once to this chat as its own message, alone (whatever is in its
+ *  box stays there) */
+function sendReply(key: string, sug: { id: string }, t: string) {
+  if (getState().ui.call && !TEXT_IN_CALL) return
+  spent.add(sug.id)
+  send(key, key, t, false, true)
+}
+
+/** fork: (Suggested replies in tiles) a chat's bubbles without its box, for a tile whose box is the one box's (web/plugins/onebox):
+ *  the same ones its own box would show, hidden as they would be, a tap sent to this chat as from its own box. A hold
+ *  hands the text to onEdit */
+export function ChatReplies({ chat: key, onEdit }: { chat: string; onEdit: (t: string) => void }) {
+  const snap = useSnap()!
+  const chat = useChat(key)
+  const { sug } = useSug(key, chat, snap)
+  return sug ? <Replies texts={sug.texts} onSend={(t) => sendReply(key, sug, t)} onEdit={onEdit} /> : null
+}
+
+/** replies: false: its bubbles show elsewhere (fork: Suggested replies in tiles, in its tile) */
+function Box({ thread, placeholder, replies = true }: { thread: Thread; placeholder: string; replies?: boolean }) {
   const key = thread.chat
   const snap = useSnap()!
   const chat = useChat(key)
@@ -1196,12 +1226,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   }, [key])
   const ment = useMentions(key, thread.task?.place ?? thread.place, text, setText, ref)
   const slash = useSlash(key, text, setText, ref)
-  const sg = suggestionOf(chat, suggestionsOn(snap.settings))
-  const busy = !!chat?.working && !chat.finished
-  const call = useUI((u) => u.call)
-  const dictating = useDictating()
-  const sending = useStore((s) => s.outbox.some((o) => o.chat === key))
-  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
+  const { sg, sug, busy } = useSug(key, chat, snap)
   const machine = snap.places.find((p) => p.id === thread.place)?.machine ?? snap.host
   const pick = pickOf(snap, chat, thread)
   // a question of its agent's is open: what the box sends answers it, as Other… on its card (fork: Typed message
@@ -1285,9 +1310,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   /** a suggested reply tapped: exactly its text sent at once as its own message (no keyboard comes up: its bubble takes
    *  no focus). Whatever is in the box (text, files, a quoted reply) is neither sent nor merged: it stays as it was */
   const sendSug = (t: string) => {
-    if (!sug || (getState().ui.call && !TEXT_IN_CALL)) return
-    spent.add(sug.id)
-    send(key, key, t, false, true)
+    if (sug) sendReply(key, sug, t)
   }
   /** a suggested reply held: written into the box to edit, the box focused at its end */
   const editSug = (t: string) => {
@@ -1312,7 +1335,7 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
     {paths.list /* fork: SHEP-50 (before the replies, which hide once the box has words) */}
     <Jobs chat={chat} />
     <Held thread={thread} />
-    {sug && <Replies texts={sug.texts} onSend={sendSug} onEdit={editSug} />}
+    {sug && replies /* fork: (Suggested replies in tiles) */ && <Replies texts={sug.texts} onSend={sendSug} onEdit={editSug} />}
     <div
       className="cbox"
       onDragOver={(e) => e.preventDefault()}

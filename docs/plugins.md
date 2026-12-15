@@ -72,7 +72,10 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   as without it. So too while the space's chat shows its terminal or its machine can't be reached.
 - The tiles have no message box. The line over the space's box says who it writes to, the space's chat or a tile by its
   title; Send says it again and that tile has a blue line around it. The box is that chat's own: its draft, files,
-  dictation, model, suggested replies, queued messages and answers.
+  dictation, model, queued messages and answers.
+- Each tile keeps its own task's suggested replies at its foot, where its box was (the chosen one's too, so they show
+  once). A tap sends that reply to that tile's task at once, whoever the box writes to; a hold puts it in the box with
+  that task chosen. The space's chat has its own over the box, as always.
 - Pick by clicking a name, clicking in a chat (a plain click puts the cursor in the box too) or `[` and `]` (with ⌥
   while typing), which step through the space's chat and the tiles. Esc leaves the box, R goes back to it. A pen marks a name with a draft.
 - With anything in the box (words, files, a quote, dictation) only such a pick changes who it writes to. Next waiting

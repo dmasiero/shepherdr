@@ -39,7 +39,9 @@ export class ReplyPress {
   private held = false
   constructor(
     private readonly edit: () => void,
-    private readonly later: (f: () => void, ms: number) => unknown = setTimeout,
+    // fork: (Suggested replies in tiles) called as this.later, the browser's own setTimeout threw "Illegal invocation"
+    // (its this was the press), so a held bubble never went in the box: only a right-click did
+    private readonly later: (f: () => void, ms: number) => unknown = (f, ms) => setTimeout(f, ms),
     private readonly cancel: (t: unknown) => void = (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   ) {}
   down(x: number, y: number) {
