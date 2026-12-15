@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn, suggestsOfMessage, SUGGEST_CHARS } from './suggest.ts'
 import { SUGGEST_MOST } from '@shared/suggest.ts'
+import { HOLD_MS } from './press.ts'
 import type { Chat, Message } from '@shared/types.ts'
 
 const chat = (messages: Partial<Message>[]) => ({ key: 'p:sp1', messages: messages.map((m, i) => ({ id: `m${i}`, who: 'agent', ...m })) }) as Chat
@@ -162,4 +163,24 @@ test('an ordinary numbered list is no question: steps, a summary, or a question 
   expect(suggestionOf(chat([{ text: 'Which?\n1. A' }]), true)).toBeNull()
   // an ordinary reply still shows at most three of the agent's own
   expect(suggestionOf(chat([{ text: 'Merged.', suggests: ['a', 'b', 'c', 'd'] }]), true)!.texts).toEqual(['a', 'b', 'c'])
+})
+
+// fork: (Suggested replies in tiles) a press on the real clock: the browser's setTimeout refuses any this but the window
+test('a held bubble goes in the box on the real clock too, whose setTimeout takes no other this', async () => {
+  const real = globalThis.setTimeout
+  const strict = function (this: unknown, f: () => void, ms?: number) {
+    if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation')
+    return real(f, ms)
+  }
+  globalThis.setTimeout = strict as unknown as typeof setTimeout
+  try {
+    let held = 0
+    const p = new ReplyPress(() => held++)
+    p.down(0, 0)
+    await new Promise((r) => real(r, HOLD_MS + 50))
+    expect(held).toBe(1)
+    expect(p.click()).toBe(false)
+  } finally {
+    globalThis.setTimeout = real
+  }
 })

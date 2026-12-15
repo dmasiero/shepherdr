@@ -1,6 +1,6 @@
 // fork: One box for the tiles (an experiment, Settings › Plugins can turn it off): on a desktop with two or more task
 // chats side by side (Task tiles, web/plugins/tiles), the message box under the space's chat writes to the space's chat or
-// to one of them, and the tiles have none: they are for reading and for their cards. A line over the box says who it
+// to one of them, and the tiles have none: they are for reading, for their cards and for their suggested replies. A line over the box says who it
 // writes to, Send says it again, that tile is marked. It is the chat plugin's own Box, shown for that chat, so files,
 // dictation, the model, answers to questions, Stop and the draft are that chat's as in its own box. Who it writes to, and
 // why it never changes by itself with words in it, is web/src/one-box.ts'. Switched off, none of this runs.
@@ -16,6 +16,7 @@ import { SpaceIcon } from '@client/space-icon.tsx'
 import { shown } from '@client/tiles.ts'
 import { room, useTiles } from '@client/use-tiles.ts'
 import { Btn, cx, I } from '@client/ui.tsx'
+import { ChatReplies } from '@plugins/chat/client.tsx' // fork: (Suggested replies in tiles)
 import { getPastes } from '@plugins/chat/fold.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { openBeside } from '@plugins/tiles/client.tsx'
@@ -23,7 +24,7 @@ import type { Snapshot, Task } from '@shared/types.ts'
 import { isEverything, placeDown, placeOf, spaceName, taskChat, taskOf } from '@shared/view.ts'
 import './onebox.css'
 
-type BoxView = FC<{ thread: Thread; placeholder: string }>
+type BoxView = FC<{ thread: Thread; placeholder: string; replies?: boolean }>
 
 /* ---------- what is on screen, and in the person's hands ---------- */
 
@@ -112,11 +113,26 @@ function wrapBox(Own: BoxView): BoxView {
     const inside = useContext(InMessages)
     const tiles = useTiles().filter(Boolean).length
     if (inside) return <Own thread={thread} placeholder={placeholder} />
-    // a tile's: none, and with one task left only while the middle still holds what was written for that one
-    if (thread.where === 'pane') return one.on && (tiles > 1 || one.to === thread.task?.id) ? null : <Own thread={thread} placeholder={placeholder} />
+    // a tile's: none, and with one task left only while the middle still holds what was written for that one. Its
+    // suggested replies stay at its foot (fork: Suggested replies in tiles)
+    if (thread.where === 'pane') return one.on && (tiles > 1 || one.to === thread.task?.id) ? <TileReplies thread={thread} /> : <Own thread={thread} placeholder={placeholder} />
     return <Middle Own={Own} one={thread.task ? OFF : one} thread={thread} placeholder={placeholder} />
   }
   return OneBox
+}
+
+/** fork: (Suggested replies in tiles) a tile's suggested replies, at its foot where its box was: a tap sends that one to
+ *  this tile's task at once, by its own chat's key, whoever the one box writes to; a hold picks this task and puts the
+ *  text in the one box to edit, as a hold does in a task's own box */
+function TileReplies({ thread }: { thread: Thread }) {
+  const id = thread.task?.id
+  const edit = (text: string) => {
+    if (!id) return
+    setDraft(thread.chat, text)
+    write(id)
+    requestAnimationFrame(() => boxEl()?.setSelectionRange(text.length, text.length))
+  }
+  return id ? <ChatReplies chat={thread.chat} onEdit={edit} /> : null
 }
 
 /** The middle's box. One element in one place whoever it writes to, as when you switch spaces: the cursor stays in it */
@@ -127,13 +143,16 @@ function Middle({ Own, one, thread, placeholder }: { Own: BoxView; one: One; thr
   const left = one.from ? placeOf(snap, one.from) : undefined
   const at: Thread = t ? { chat: taskChat(t), place: t.place, task: t, where: 'chat' } : left ? { chat: left.chat, place: left.id, where: 'chat' } : thread
   const down = placeDown(snap, at.place)
+  // a task drawn in a tile has its suggested replies there, not here too (fork: Suggested replies in tiles)
+  const tiled = useTiles()
+  const inTile = !!t && ui.pane === 'tasks' && tiled.includes(t.id)
   const why = !t && !left ? null : t && !taskOf(snap, t.id) ? <Gone t={t} thread={thread} />
     : down ? <p className="ob-note">Can't reach {down.name}, so nothing can be sent there now.</p>
     : t && registry.chatBody.some((b) => b.when(ui, { ...at, where: 'pane' })) ? <p className="ob-note">This task shows its terminal: type in it there.</p> : null
   return (
     <>
       {one.on && <Who one={one} />}
-      {why ?? <Own key="box" thread={at} placeholder={t ? `Reply to ${t.name}` : at === thread ? placeholder : placeholderOf(snap, at)} />}
+      {why ?? <Own key="box" thread={at} replies={!inTile} placeholder={t ? `Reply to ${t.name}` : at === thread ? placeholder : placeholderOf(snap, at)} />}
     </>
   )
 }

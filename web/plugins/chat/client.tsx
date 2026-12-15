@@ -1158,7 +1158,28 @@ export function showDraft(box: { value: string } | null, text: string) {
   if (box && box.value !== text) box.value = text
 }
 
-function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
+/** fork: (Suggested replies in tiles) a chat's bubbles without its box, for a tile whose box is the one box's (web/plugins/onebox):
+ *  the same ones its own box would show, hidden as Box hides them, a tap sent to this chat alone as Box's sendSug does. A
+ *  hold hands the text to onEdit */
+export function ChatReplies({ chat: key, onEdit }: { chat: string; onEdit: (t: string) => void }) {
+  const snap = useSnap()!
+  const chat = useChat(key)
+  const sg = suggestionOf(chat, suggestionsOn(snap.settings))
+  const call = useUI((u) => u.call)
+  const dictating = useDictating()
+  const sending = useStore((s) => s.outbox.some((o) => o.chat === key))
+  const sug = sg && !repliesHidden({ dictating, call, working: !!chat?.working && !chat.finished, sending, spent: spent.has(sg.id) }) ? sg : null
+  if (!sug) return null
+  const tap = (t: string) => {
+    if (getState().ui.call && !TEXT_IN_CALL) return
+    spent.add(sug.id)
+    send(key, key, t, false, true)
+  }
+  return <Replies texts={sug.texts} onSend={tap} onEdit={onEdit} />
+}
+
+/** replies: false: its bubbles show elsewhere (fork: Suggested replies in tiles, in its tile) */
+function Box({ thread, placeholder, replies = true }: { thread: Thread; placeholder: string; replies?: boolean }) {
   const key = thread.chat
   const snap = useSnap()!
   const chat = useChat(key)
@@ -1201,7 +1222,8 @@ function Box({ thread, placeholder }: { thread: Thread; placeholder: string }) {
   const call = useUI((u) => u.call)
   const dictating = useDictating()
   const sending = useStore((s) => s.outbox.some((o) => o.chat === key))
-  const sug = sg && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
+  // fork: (Suggested replies in tiles) replies: false, they show in its tile instead
+  const sug = sg && replies && !repliesHidden({ dictating, call, working: busy, sending, spent: spent.has(sg.id) }) ? sg : null
   const machine = snap.places.find((p) => p.id === thread.place)?.machine ?? snap.host
   const pick = pickOf(snap, chat, thread)
   // a question of its agent's is open: what the box sends answers it, as Other… on its card (fork: Typed message
