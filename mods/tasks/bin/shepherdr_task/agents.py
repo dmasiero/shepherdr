@@ -734,9 +734,11 @@ def ask_reason(task, address, req=None, kind=None, msg=None):
     return last_question(task, address) or REASONS["question"]
 
 
-# ask-hook.sh holds an ask at most 30 minutes (its loop, the hooks' timeout): a request file older
-# than that was left by a hook that was killed, and holds nothing.
-HELD_MAX_MS = 31 * 60_000
+# ask-hook.sh holds an ask as long as the hooks' timeout lets it: a request file older than that was left
+# by a hook that was killed, and holds nothing. fork: SHEP-40's hook waits up to a week (launch.ASK_TIMEOUT, 604800 s),
+# so a card still waiting past upstream's 30 minutes holds too: at 31 minutes it read as answered, and news told
+# "working again" of a task still on the same permission (No false "working again").
+HELD_MAX_MS = (604800 + 60) * 1000
 
 
 HELD_SETTLE_MS = 3000  # the agent's log written this long after the ask: it went on without an answer
