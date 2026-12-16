@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 
-from .base import ASK_HOME, OLD_SESSION, SESSION, SHARE, sync_held, bundle, ENTRY, Fail, guard, HOME, hc_json, layout, now, PACKAGE, portable_script, run, STORE, WHERE
+from .base import ASK_HOME, OLD_SESSION, SESSION, SHARE, sync_held, bundle, ENTRY, Fail, guard, HOME, hc_json, layout, now, PACKAGE, portable_script, run, STORE, WHERE, own_artifacts
 from .news import NO_AGENT, is_assistant, news_send, send_or_hold, typing
 from .agents import front, status_word
 from .revive import restart_assistant
@@ -515,7 +515,7 @@ def sync_machine(machine, m, op="install", force=False, link=None):
             res = _remote_python(machine, INSTALL, {**me, "op": "install", "files": send}, timeout=EXEC_MAX if missing else 180)
             state, details = _verdict(res)
             for f in m["files"]:
-                mark = {".local/bin/shepherdr-task": STORE, f"{ARTIFACT_HOME}/bin/shepherdr-artifact": WHERE.path("artifacts")}.get(f["path"])
+                mark = {".local/bin/shepherdr-task": STORE, f"{ARTIFACT_HOME}/bin/shepherdr-artifact": own_artifacts() or WHERE.path("artifacts")}.get(f["path"])  # fork: (Test copies use own artifacts)
                 if mark and res["files"].get(f["path"]) in ("current", "installed"):
                     _mark(os.path.join(mark, ".remote", machine), hashlib.sha1(f["data"]).hexdigest())
     except Refused as e:   # reached, but the call itself failed: said as it is, never "can't reach"

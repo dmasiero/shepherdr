@@ -478,3 +478,88 @@ class LinkWhenOnlyLocal(Base):
         self.assertIn(A.NO_LINK, err)
         code, out, _ = self.link(aid, {"on": True, "link": "https://box.example.ts.net/shepherdr", "serve": {"host": None}})
         self.assertEqual((code, out.strip()), (0, f"https://box.example.ts.net/shepherdr/?artifact={aid}"))
+
+
+class OwnStore(unittest.TestCase):
+    """fork: (Test copies use own artifacts) SHEPHERDR_ARTIFACT_STORE: a test copy's own store, its files and pages
+    with it; another machine only where its core names one of its own. Unset: the very same store as ever."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="shepherdr-artifact-own-")
+        self.own = os.path.join(self.dir, "copy", "artifacts")
+        self.bin = os.path.join(self.dir, "bin")
+        os.makedirs(self.bin)
+        self.env = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_ARTIFACT_STORE"}
+        self.env.update(HOME=self.dir, SHEPHERDR_ARTIFACT_CHROME="", PATH=self.bin + os.pathsep + os.environ.get("PATH", ""))
+        self.real = os.path.join(self.dir, ".herdr", "artifacts")
+        self.page = os.path.join(self.dir, "page")
+        os.makedirs(self.page)
+        with open(os.path.join(self.page, "index.html"), "w") as f:
+            f.write("<!doctype html><title>x</title><h1>Hi</h1>")
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def cli(self, *args, own=False, code=0):
+        env = {**self.env, **({"SHEPHERDR_ARTIFACT_STORE": self.own} if own else {})}
+        p = subprocess.run([sys.executable, "-B", TOOL, *args], cwd=self.dir, env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, code, p.stderr + p.stdout)
+        return p.stdout + p.stderr
+
+    def store(self, own=False, extra=None):
+        code = f"import importlib.machinery as m; A = m.SourceFileLoader('a', {TOOL!r}).load_module(); print(A.STORE); print(A.SHEP('.herdr/artifacts'))"
+        env = {**self.env, **({"SHEPHERDR_ARTIFACT_STORE": self.own} if own else {}), **(extra or {})}
+        return subprocess.run([sys.executable, "-B", "-c", code], env=env, capture_output=True, text=True, check=True).stdout.split()
+
+    def titles(self, own=False):
+        return [a["title"] for a in json.loads(self.cli("list", "--all", "--json", own=own))["artifacts"]]
+
+    def test_unset_the_store_is_as_ever(self):
+        self.assertEqual(self.store(), [self.real, self.real])
+        data = os.path.join(self.dir, ".local", "share", "shepherdr")
+        os.makedirs(data)
+        with open(os.path.join(data, "LAYOUT"), "w") as f:
+            f.write("2\n")
+        self.assertEqual(self.store(), [os.path.join(data, "artifacts")] * 2)
+        self.assertEqual(self.store(own=True), [self.own, os.path.join(data, "artifacts")])
+
+    def test_a_copy_keeps_to_its_own_store(self):
+        real = json.loads(self.cli("publish", self.page, "--title", "Real", "--json"))["id"]
+        mine = json.loads(self.cli("publish", self.page, "--title", "Mine", "--json", own=True))["id"]
+        self.assertTrue(os.path.isfile(os.path.join(self.own, "files", mine, "v1", "index.html")))
+        self.assertFalse(os.path.exists(os.path.join(self.real, "files", mine)))
+        self.assertEqual((self.titles(), self.titles(own=True)), (["Real"], ["Mine"]))
+        # the copy can't see, rename or delete the real one
+        self.cli("rename", "--json", "--", real, "Changed", own=True, code=1)
+        self.cli("rm", "--json", "--", real, own=True, code=1)
+        self.assertEqual(self.titles(), ["Real"])
+
+    def fake_hc(self, check):
+        log = os.path.join(self.dir, "hc.log")
+        with open(os.path.join(self.bin, "hc"), "w") as f:
+            f.write(f"#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in *SHEPHERDR_ARTIFACT_STORE*) exit {check};; esac\n"
+                    "cat >/dev/null 2>&1 </dev/null; echo '{\"artifacts\": []}'\n")
+        os.chmod(os.path.join(self.bin, "hc"), 0o755)
+        def calls():
+            if not os.path.exists(log):
+                return []
+            with open(log) as f:
+                return f.read().splitlines()
+        return calls
+
+    def test_a_copy_leaves_another_machines_real_artifacts_alone(self):
+        calls = self.fake_hc(1)
+        out = self.cli("--on", "far", "rm", "--json", "--", "x-1a2b", own=True, code=1)
+        self.assertIn("leaves far's real ones alone", out)
+        self.assertEqual(len(calls()), 1)   # only the check: nothing installed, nothing run there
+
+    def test_a_copy_acts_on_another_copys_store_there(self):
+        calls = self.fake_hc(0)
+        self.cli("--on", "far", "list", "--json", own=True)
+        self.assertIn("SHEPHERDR_ARTIFACT_STORE", calls()[0])
+        self.assertTrue(any("shepherdr-artifact" in c and "list" in c for c in calls()[1:]))
+
+    def test_unset_another_machine_is_asked_as_ever(self):
+        calls = self.fake_hc(1)
+        self.cli("--on", "far", "list", "--json")
+        self.assertFalse([c for c in calls() if "SHEPHERDR_ARTIFACT_STORE" in c])

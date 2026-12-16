@@ -66,5 +66,34 @@ class CopyStore(unittest.TestCase):
         self.assertFalse(set(COPY) & set(self.agent_env(False)))
 
 
+ARTS = {"SHEPHERDR_ARTIFACT_STORE": "/tmp/copy/artifacts"}
+
+
+class CopyArtifacts(CopyStore):
+    """fork: (Test copies use own artifacts) what shepherdr-task starts for a copy keeps its own artifacts too, and its
+    proof and artifact moves read them; unset, as before."""
+
+    def env(self, copy):
+        keep = {k: v for k, v in os.environ.items() if k not in COPY and k not in ARTS}
+        return mock.patch.dict(os.environ, {**keep, **({**COPY, **ARTS} if copy else {})}, clear=True)
+
+    def test_a_copys_scheduler_watches_the_copys_lists(self):
+        argv = self.scheduler_argv(True)
+        self.assertIn("SHEPHERDR_ARTIFACT_STORE=/tmp/copy/artifacts", argv)
+
+    def test_a_copys_agent_keeps_the_copys_lists(self):
+        self.assertEqual(self.agent_env(True).get("SHEPHERDR_ARTIFACT_STORE"), "/tmp/copy/artifacts")
+
+    def test_proof_and_moves_read_the_copys_artifacts(self):
+        code = "import shepherdr_task.proof as p, shepherdr_task.store as s; print(p.ARTIFACTS); print(s.ARTIFACTS)"
+        bindir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mods", "tasks", "bin")
+        run = lambda env: subprocess.run([sys.executable, "-B", "-c", code], cwd=bindir, env=env, capture_output=True, text=True, check=True).stdout.split()
+        base = {k: v for k, v in os.environ.items() if k not in COPY and k not in ARTS}
+        self.assertEqual(run({**base, **ARTS}), [ARTS["SHEPHERDR_ARTIFACT_STORE"]] * 2)
+        plain = run(base)
+        self.assertEqual(plain[0], os.path.join(os.environ["HOME"], ".herdr", "artifacts"))
+        self.assertEqual(plain, [plain[0]] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

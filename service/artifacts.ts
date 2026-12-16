@@ -9,7 +9,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, watch, realpathSync, statSync } from "node:fs";
 import { join, extname, sep } from "node:path";
-import { HOME, where } from "./paths.ts";
+import { HOME, artifactsDir, artsSh } from "./paths.ts"; // fork: (Test copies use own artifacts)
 import { SH } from "../core/paths.js";
 import type { Hub } from "./hub.ts";
 import { served } from "./media.ts";
@@ -132,7 +132,7 @@ export class Artifacts {
   /** is a page open (service/live.ts anyone): only pages show artifacts, so with none they aren't read (#1325) */
   watched: () => boolean = () => true;
 
-  constructor(store: string = where().artifacts) {
+  constructor(store: string = artifactsDir()) { // fork: (Test copies use own artifacts)
     this.store = store;
     current = this;
   }
@@ -184,7 +184,7 @@ export class Artifacts {
       this.readingThere.add(m);
       try {
         const last = this.there.has(m) ? this.stamps.get(m) ?? null : null;
-        const r = await this.exec(m, ["sh", "-c", READ_ARTS, "sh", STAMP_PY, last ?? "-"]);
+        const r = await this.exec(m, ["sh", "-c", artsSh(READ_ARTS, m), "sh", STAMP_PY, last ?? "-"]); // fork: (Test copies use own artifacts)
         if (r.code !== 0) return;
         const got = artsRead(r.out.toString("utf8"), last);
         if (got.same) return;
@@ -222,8 +222,9 @@ export class Artifacts {
     const head = { "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600", "referrer-policy": "no-referrer", ...headers };
     if (machine) {
       // there: the same path under its own artifacts/files, read only if it is a file inside the version's folder
-      const r = await this.exec(machine, ["sh", "-c", SH + 'd="$SHEP_ARTIFACTS/files/$1/v$2"; f="$d/$3"; [ -f "$f" ] || exit 1; '
-        + 'case "$(cd "$(dirname "$f")" && pwd -P)/" in "$(cd "$d" && pwd -P)/"*) exec cat -- "$f";; esac; exit 1', "file", id, String(v), parts.join("/")]).catch(() => null);
+      // fork: (Test copies use own artifacts) artsSh
+      const r = await this.exec(machine, ["sh", "-c", artsSh(SH + 'd="$SHEP_ARTIFACTS/files/$1/v$2"; f="$d/$3"; [ -f "$f" ] || exit 1; '
+        + 'case "$(cd "$(dirname "$f")" && pwd -P)/" in "$(cd "$d" && pwd -P)/"*) exec cat -- "$f";; esac; exit 1', machine, 1), "file", id, String(v), parts.join("/")]).catch(() => null);
       if (!r || r.code !== 0) return none("no such file");
       return served(new Blob([r.out]), type, range, head);
     }

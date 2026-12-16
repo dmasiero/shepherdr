@@ -11,14 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 
 from . import analytics
-from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, run, STORE
+from .base import beside_store, own_artifacts, Fail, git, hc_json, HOME, LEGACY, now, run, STORE
 from .settings import settings_for
 from .agents import agent_running, live_agents, live_helpers
 from .sessions import session_of
 from .launch import retag_tabs
 from .layout import PY
 
-ARTIFACTS = beside_store("artifacts", "artifacts")
+ARTIFACTS = own_artifacts() or beside_store("artifacts", "artifacts")  # fork: (Test copies use own artifacts)
 
 
 # ---- where a folder's tasks live ------------------------------------------------------------

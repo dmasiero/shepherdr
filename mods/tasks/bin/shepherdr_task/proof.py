@@ -6,12 +6,12 @@ import json
 import os
 import re
 
-from .base import Fail, git, WHERE
+from .base import Fail, git, own_artifacts, WHERE
 from .store import folder_store_path, read_list
 from .github import BAD, CANT_READ_CHECKS, PENDING, pr_view
 from .gitea import word as forge_word  # fork: GitHub's or Gitea's (gitea.py)
 
-ARTIFACTS = WHERE.path("artifacts")
+ARTIFACTS = own_artifacts() or WHERE.path("artifacts")  # fork: (Test copies use own artifacts)
 # Files named on the card, and commits.
 FEW = 3
 # Its Markdown documents shown in full on the card (SHEP-273, #1150): at most this many, each cut at this many characters.

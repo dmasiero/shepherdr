@@ -28,8 +28,9 @@ REAL_DIRS = [os.path.join(REAL, p) for p in (
     ".herdr", ".config/herdr-app", ".config/herdr-core", ".config/shepherdr", ".local/share/herdr", ".local/share/shepherdr-tools",
     ".local/share/shepherdr", ".local/state/herdr-core", ".local/state/shepherdr", ".cache/shepherdr", ".claude", ".codex")]
 # What the person's environment points at its own terminal, chat and agent with.
+# fork: (Test copies use own artifacts) SHEPHERDR_ARTIFACT_STORE too, as SHEPHERDR_TASK_STORE.
 DROP = ("HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "HC_SCOPE", "HC_SOCKET", "HC_SESSION", "SHEPHERDR_BROWSER_TASK",
-        "SHEPHERDR_ASK_CHAINED", "HERDR_APP_HOME", "HERDR_BROWSER_TASK", "HERDR_BROWSER_SPACE", "HERDR_ASK_CHAINED", "SHEPHERDR_HOME", "SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE",
+        "SHEPHERDR_ASK_CHAINED", "HERDR_APP_HOME", "HERDR_BROWSER_TASK", "HERDR_BROWSER_SPACE", "HERDR_ASK_CHAINED", "SHEPHERDR_HOME", "SHEPHERDR_DATA", "SHEPHERDR_TASK_STORE", "SHEPHERDR_ARTIFACT_STORE",
         "SHEPHERDR_TASK_SETTINGS", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME",
         "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN")
 
