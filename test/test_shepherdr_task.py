@@ -2049,7 +2049,7 @@ class NoFalseNeedsYou(unittest.TestCase):
     def test_a_question_on_the_card_needs_you_while_it_reads_working(self):
         """#995: a worker sat on its AskUserQuestion card, the task Working (needs None) and then stalled. The card's
         request (ask-hook.sh's file) makes it Needs you, with the question as its reason; one a killed hook left
-        behind, older than the hook's 30 minutes, doesn't."""
+        behind doesn't (its hook's pid is gone), nor one older than the hook's week (fork: SHEP-40's hold)."""
         req = os.path.join(self.agents.HOME, ".config", "herdr-app", "data", "chat-asks", "req")
         os.makedirs(req, exist_ok=True)
         self.addCleanup(lambda: [os.remove(os.path.join(req, n)) for n in os.listdir(req)])
@@ -2061,7 +2061,10 @@ class NoFalseNeedsYou(unittest.TestCase):
         self.assertEqual(self.status(working)[:2], ("needs", "asks"))
         self.assertTrue(self.agents.asking(working[0]))
         self.assertEqual(self.agents.ask_reason(self.task, "t1", self.agents.held_ask("t1")), "Scope or green?")
+        # fork: the hook waits up to a week (SHEP-40): its live card at 32 minutes still asks
         os.utime(p, (self.clock / 1000 - 32 * 60, self.clock / 1000 - 32 * 60))
+        self.assertEqual(self.status(working)[:2], ("needs", "asks"))
+        os.utime(p, (self.clock / 1000 - 8 * 86400, self.clock / 1000 - 8 * 86400))
         self.assertEqual(self.status(working), ("working", None, None))
 
     def held(self, req, hook_pid=None, ago_s=60):
@@ -10188,6 +10191,94 @@ class AcceptCommandNews(unittest.TestCase):
                 resumed = [line for _, line in self.sent if 'event="working-again"' in line]
                 self.assertEqual(len(resumed), 1)
                 self.assertIn("its earlier question or wait has cleared", resumed[0])
+
+
+class NoFalseWorkingAgain(unittest.TestCase):
+    """A worker sat 52 minutes on a Claude Code permission its chat's card held (ask-hook.sh, which waits up to a week
+    since SHEP-40), its own status reading working the whole time. At 31 minutes the card's request counted as one a
+    killed hook left behind (HELD_MAX_MS, from upstream's 30-minute hook), so news told its Assistant it "is working
+    again: its earlier question or wait has cleared" while it was still on the same permission. Replays that day's
+    sequence through the real news_pass and task_status; a throwaway news file and app home, hc is never run."""
+
+    setUp_news = AcceptCommandNews.setUp
+
+    def setUp(self):
+        self.setUp_news()
+        import shepherdr_task.agents as agents
+        self.agents = agents
+        self.clock = 1_797_401_678_000  # Dec 16 06:14:38 UTC, when the permission was asked
+        for name, mod in list(sys.modules.items()):
+            if name.startswith("shepherdr_task") and callable(getattr(mod, "now", None)) and mod.__name__ != "shepherdr_task.base":
+                p = self.mock.patch.object(mod, "now", lambda: self.clock)
+                p.start()
+                self.addCleanup(p.stop)
+        self.log = os.path.join(self.tmp, "s.jsonl")
+        self.task.clear()
+        self.task.update({"id": 166, "title": "Test copies use own artifacts", "state": "running", "space": "sp1",
+                          "started": self.clock - 3_600_000, "agents": [{"address": "t1", "at": self.clock - 3_600_000, "log": self.log}]})
+        self.write_log([{"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "night-lab run -- bash -c probe"}}])
+        # Claude Code's own status while its PermissionRequest hook waits: working, as hc got it that day
+        self.worker = {"address": "t1", "state": "live", "status": {"state": "working"}, "foreground": {"name": "claude"},
+                       "labels": {"shepherdr.role": "worker", "shepherdr.agent": "claude"}}
+        for mod, name, value in ((self.news, "live_agents", lambda key: [self.worker]), (self.news, "detail", lambda k: k),
+                                 (agents, "hc_json", lambda *a: {})):  # no helpers of its own
+            p = self.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.req = os.path.join(self.agents.HOME, ".config", "herdr-app", "data", "chat-asks", "req")
+        os.makedirs(self.req, exist_ok=True)
+        self.addCleanup(lambda: [os.remove(os.path.join(self.req, n)) for n in os.listdir(self.req)])
+
+    def write_log(self, content, role="assistant"):
+        with open(self.log, "a") as f:
+            f.write(json.dumps({"type": role, "isSidechain": False, "timestamp": "2026-12-16T06:14:38Z",
+                                "message": {"id": "m1", "role": role, "content": content}}) + "\n")
+        os.utime(self.log, (self.clock / 1000, self.clock / 1000))
+
+    def ask(self, pid=None):
+        """ask-hook.sh's request for the card: a file named for its terminal, its time and its own (live) pid."""
+        p = os.path.join(self.req, f"t1.{self.clock // 1000}.{pid or os.getpid()}.json")
+        with open(p, "w") as f:
+            json.dump({"tool_name": "Bash", "tool_input": {"command": "night-lab run -- bash -c probe"}}, f)
+        os.utime(p, (self.clock / 1000, self.clock / 1000))
+        return p
+
+    def at(self, minutes):
+        self.clock = 1_797_401_678_000 + int(minutes * 60_000)
+        self.news.news_pass({})
+
+    def told(self):
+        return [line for _, line in self.sent]
+
+    def test_a_permission_held_past_31_minutes_is_still_needs_you(self):
+        self.at(-1)                          # a first look: working, old news isn't news
+        p = self.ask()                       # 06:14:38 the permission goes to the card
+        self.at(0.25)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('event="needs-you"', self.sent[0][1])
+        self.assertIn("Run: night-lab run -- bash -c probe", self.sent[0][1])
+        self.at(31.25)                       # 06:45:53: the hook still waits, nobody answered
+        self.at(45.5)                        # 07:00:08
+        self.assertEqual(self.told()[1:], [], "nothing new: still on the same permission")
+        # 07:14: answered in the terminal: the hook goes with its request, the call has its result
+        os.remove(p)
+        self.write_log([{"type": "tool_result", "tool_use_id": "u1", "content": "ok"}], role="user")
+        self.at(59.5)
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn('event="working-again"', self.sent[1][1])
+        self.assertIn("its earlier question or wait has cleared", self.sent[1][1])
+
+    def test_the_held_limit_follows_the_hooks_wait(self):
+        import shepherdr_task.launch as launch
+        self.assertGreater(self.agents.HELD_MAX_MS, launch.ASK_TIMEOUT * 1000, "a card counts as long as its hook may wait")
+
+    def test_a_request_its_killed_hook_left_holds_nothing(self):
+        self.at(-1)
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        self.ask(pid=dead.pid)
+        self.at(0.25)
+        self.assertEqual(self.told(), [], "no live hook: nothing asks")
 
 
 class TildeNewsGoesToEverything(AcceptCommandNews):
