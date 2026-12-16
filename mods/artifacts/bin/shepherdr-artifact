@@ -66,7 +66,9 @@ THERE_PATH = 'PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin${PATH:+:$P
 
 # Shepherdr's own folders (~/.local/share/shepherdr/artifacts) once this machine's data moved there,
 # else the old ~/.herdr/artifacts (which then links to the new place).
-STORE = SHEP(".herdr/artifacts")
+# fork: (Test copies use own artifacts) SHEPHERDR_ARTIFACT_STORE: a test copy's own store (its files and pages follow);
+# unset, the very same path as ever.
+STORE = os.path.abspath(os.environ["SHEPHERDR_ARTIFACT_STORE"]) if os.environ.get("SHEPHERDR_ARTIFACT_STORE") else SHEP(".herdr/artifacts")
 FILES = os.path.join(STORE, "files")
 GUIDE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "ARTIFACTS.md")
 PAGE = "index.html"
@@ -1866,6 +1868,14 @@ def portable_script(data):
 
 def remote(machine, argv):
     """Runs shepherdr-artifact on the machine that holds the folder, installing it there first."""
+    # fork: (Test copies use own artifacts) a test copy's store means nothing there: it acts only where that machine's
+    # core names a store of its own (another copy), never on its real artifacts, and installs nothing there.
+    if os.environ.get("SHEPHERDR_ARTIFACT_STORE"):
+        r = run(["hc", "exec", "--on", machine, "--", "sh", "-c", '[ -n "${SHEPHERDR_ARTIFACT_STORE:-}" ]'])
+        if r.returncode == 1 and not r.stderr.strip():
+            raise Fail(f"This is a test copy with its own artifacts (SHEPHERDR_ARTIFACT_STORE): it leaves {machine}'s real ones alone.")
+        if r.returncode != 0:
+            raise Fail(f"Couldn't reach {machine}: {(r.stderr or r.stdout).strip()}")
     me_ = os.path.realpath(__file__)
     with open(me_, "rb") as f:
         body = portable_script(f.read())  # fork: as the sync sends it, so its mark agrees

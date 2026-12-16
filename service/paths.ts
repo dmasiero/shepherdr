@@ -67,12 +67,31 @@ export function storeSh(on: string | null): string {
   const s = copyStore();
   return !s ? "" : on ? '[ -n "${SHEPHERDR_TASK_STORE:-}" ] || exit 0\n' : `SHEPHERDR_TASK_STORE=${shq(s)}\n`;
 }
-/** Put first in the command of an agent started here: its own shepherdr-task then writes the copy's lists. */
+/** Put first in the command of an agent started here: its own shepherdr-task then writes the copy's lists (and its
+ *  shepherdr-artifact the copy's artifacts: SHEPHERDR_ARTIFACT_STORE, Test copies use own artifacts). */
 export function copyExports(): string {
-  const s = copyStore(), file = process.env.SHEPHERDR_TASK_SETTINGS;
-  if (!s) return "";
-  const vars = { SHEPHERDR_TASK_STORE: s, SHEPHERDR_TASK_SETTINGS: file && resolve(file), SHEPHERDR_SESSION: process.env.SHEPHERDR_SESSION, SHEPHERDR_NO_MIGRATE: process.env.SHEPHERDR_NO_MIGRATE };
+  const s = copyStore(), a = copyArts(), file = process.env.SHEPHERDR_TASK_SETTINGS;
+  if (!s && !a) return "";
+  const vars = { SHEPHERDR_TASK_STORE: s, SHEPHERDR_TASK_SETTINGS: file && resolve(file), SHEPHERDR_ARTIFACT_STORE: a, SHEPHERDR_SESSION: process.env.SHEPHERDR_SESSION, SHEPHERDR_NO_MIGRATE: process.env.SHEPHERDR_NO_MIGRATE };
   return Object.entries(vars).filter(([, v]) => v).map(([k, v]) => `export ${k}=${shq(v!)}; `).join("");
+}
+
+// fork: (Test copies use own artifacts) a test copy's own artifacts (SHEPHERDR_ARTIFACT_STORE), read by
+// shepherdr-artifact too, which the service runs itself (so it gets the variable). What herdr-core runs gets the core's
+// environment, so the store goes along in the command. Not set (the live service): every path and command as ever.
+const copyArts = () => (process.env.SHEPHERDR_ARTIFACT_STORE ? resolve(process.env.SHEPHERDR_ARTIFACT_STORE) : null);
+/** This machine's artifacts folder, as this service reads it. */
+export const artifactsDir = () => copyArts() ?? where().artifacts;
+/** A `sh -c` script that starts with core/paths.js's SH and reads $SHEP_ARTIFACTS on a machine (null: here), for this
+ *  service: as it is, unless this is a test copy with its own artifacts. Then here it reads the copy's folder; on
+ *  another machine, where the copy's path means nothing, only a store that machine's core names itself (another copy),
+ *  else it exits with `none` and reads nothing: never that machine's real artifacts. */
+export function artsSh(script: string, on: string | null, none = 0): string {
+  const a = copyArts();
+  if (!a) return script;
+  if (!script.startsWith(P.SH)) throw new Error("artsSh: a script that starts with SH");
+  const own = on ? `[ -n "\${SHEPHERDR_ARTIFACT_STORE:-}" ] || exit ${none}\nSHEP_ARTIFACTS="$SHEPHERDR_ARTIFACT_STORE"\n` : `SHEP_ARTIFACTS=${shq(a)}\n`;
+  return P.SH + own + script.slice(P.SH.length);
 }
 
 /** Running under bun test (test/preload.ts sets SHEPHERDR_TEST; bun sets NODE_ENV=test). */

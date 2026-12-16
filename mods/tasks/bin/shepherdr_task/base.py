@@ -35,11 +35,19 @@ def copy_env():
     """fork: (Test copies show real tasks) `env K=V ...` for a program herdr-core starts here for a test copy (its own
     SHEPHERDR_TASK_STORE): a terminal gets the core's environment, not ours, and without these its shepherdr-task would
     read and write the real lists. [] for the real one: its commands stay as they are."""
-    if not os.environ.get("SHEPHERDR_TASK_STORE"):
+    # fork: (Test copies use own artifacts) its own artifacts (SHEPHERDR_ARTIFACT_STORE) go along too
+    if not (os.environ.get("SHEPHERDR_TASK_STORE") or os.environ.get("SHEPHERDR_ARTIFACT_STORE")):
         return []
     return ["env", *(f"{k}={os.path.abspath(os.environ[k]) if path else os.environ[k]}" for k, path in (
-        ("SHEPHERDR_TASK_STORE", True), ("SHEPHERDR_TASK_SETTINGS", True), ("SHEPHERDR_SESSION", False),
+        ("SHEPHERDR_TASK_STORE", True), ("SHEPHERDR_TASK_SETTINGS", True), ("SHEPHERDR_ARTIFACT_STORE", True), ("SHEPHERDR_SESSION", False),
         ("SHEPHERDR_NO_MIGRATE", False)) if os.environ.get(k))]
+
+
+def own_artifacts():
+    """fork: (Test copies use own artifacts) a test copy's own artifacts folder (SHEPHERDR_ARTIFACT_STORE, as
+    shepherdr-artifact reads it), else None: the usual place."""
+    a = os.environ.get("SHEPHERDR_ARTIFACT_STORE")
+    return os.path.abspath(a) if a else None
 
 
 def beside_store(kind, name):
