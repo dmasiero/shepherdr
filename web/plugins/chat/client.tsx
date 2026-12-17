@@ -546,12 +546,20 @@ const FromScreen = ({ cut }: { cut?: boolean }) => (
   <div className="ref" data-from-screen=""><I n="prompt" c="s16" /><span>{cut ? 'From its terminal, whose screen cut off the start' : 'From its terminal while it waits'}</span></div>
 )
 
-function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean }) {
+export function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean }) {
   const f = msg.file! as NonNullable<Message['file']> & { id?: string }
   const mine = msg.who === 'you'
-  const { small, full, box } = sourcesOf(chat.key, f)
-  // a picture or video shows itself (this screen's own copy while it still goes up); a tap opens the preview
-  if (full && (isImage(f.name) || isVideo(f.name)))
+  const { small, full, box, poster } = sourcesOf(chat.key, f)
+  // fork: (Videos spin instead of playing) a video plays where it is, with its still and its own controls (full screen
+  // among them): no link around it, whose tap left the app for a tab of its own
+  if (full && isVideo(f.name))
+    return (
+      <div className={cx('pic', mine && 'mine', gap && 'gap')} data-msg={msg.id}>
+        <video src={full} poster={poster} controls playsInline preload="metadata" aria-label={f.alt || f.name} />
+      </div>
+    )
+  // a picture shows itself (this screen's own copy while it still goes up); a tap opens the preview
+  if (full && isImage(f.name))
     return (
       <a
         className={cx('pic', mine && 'mine', gap && 'gap')}
@@ -561,12 +569,12 @@ function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean })
         aria-label={f.alt || f.name}
         data-msg={msg.id}
         onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || isVideo(f.name)) return
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
           e.preventDefault()
           openPreview(chat.key, f)
         }}
       >
-        {isVideo(f.name) ? <video src={full} controls playsInline preload="metadata" /> : <img src={small} alt={f.alt || f.name} loading="lazy" style={box} />}
+        <img src={small} alt={f.alt || f.name} loading="lazy" style={box} />
       </a>
     )
   const tile = (

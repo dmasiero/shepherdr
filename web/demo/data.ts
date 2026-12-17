@@ -369,6 +369,9 @@ export const chats: Record<string, Chat> = Object.fromEntries(
       a("Here's the sign as it will print, one Letter page:", { at: NOW - 2 * min - 3, fromScreen: {} }),
       a('', { at: NOW - 2 * min - 2, file: { name: 'pickup-sign.svg', path: '/demo/pickup-sign.svg', alt: 'The sign' } }),
       a('', { at: NOW - 2 * min - 1, file: { name: 'pickup-sign.pdf', path: '/demo/pickup-sign.pdf', alt: 'The PDF' } }),
+      // fork: (Videos spin instead of playing) a video it showed, and one you sent it
+      a('', { at: NOW - 2 * min - 1, file: { name: 'sign-printing.mp4', path: '/demo/sign-printing.mp4', alt: 'The sign printing' } }),
+      me('', { at: NOW - 2 * min - 1, file: { name: 'door.mp4', path: '/demo/door.mp4' } }),
       { ...ask('q-sign', 'Print one copy on the office printer?', undefined, ['Print it', 'Change the sign'], { other: true }), at: NOW - 2 * min }], opus),
     chat('vm:GARDEN-4/worker', permQ().map((x, i) => (i ? x : { ...x, suggests: ['Allow it once'] })), opus),
     chat('SHOP-17/worker', [a("I'm downloading October's invoices. The billing portal sent a sign-in code to your phone, so I need you for this one step.")], opus),

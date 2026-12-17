@@ -16,6 +16,8 @@ export function sourcesOf(chat: string, f: { name: string; path?: string; id?: s
   return {
     small: l?.url || (f.path ? fileUrl(chat, f.path, true) : ''),
     full: l?.url || (f.path ? fileUrl(chat, f.path) : ''),
+    // fork: (Videos spin instead of playing) a video's still, made by Shepherdr (a phone shows no frame before it plays)
+    poster: !l?.url && f.path ? `${fileUrl(chat, f.path)}&poster=1` : undefined,
     size: l?.file.size,
     box: l?.w && l.h ? picBox(l.w, l.h) : undefined,
   }
@@ -31,7 +33,7 @@ export function picBox(w: number, h: number) {
 /** the preview of one attachment */
 export function openPreview(chat: string, f: { name: string; path?: string; id?: string; alt?: string }) {
   const { kind, label } = tileOf(f.name)
-  const { full, size } = sourcesOf(chat, f)
+  const { full, size, poster } = sourcesOf(chat, f)
   const inline = fileType(f.name).inline
   // a file Shepherdr has: one it can show opens in a new tab, anything else downloads
   const href = full && f.path && !localOf(f.id, f.path)?.url ? (inline ? full : `${full}&download=1`) : full
@@ -51,7 +53,7 @@ export function openPreview(chat: string, f: { name: string; path?: string; id?:
           {kind === 'image' && full ? (
             <img src={full} alt={f.alt || f.name} />
           ) : kind === 'video' && full ? (
-            <video src={full} controls playsInline preload="metadata" />
+            <video src={full} poster={poster} controls playsInline preload="metadata" />
           ) : (
             <div className="lfile">
               <span className="ftl big" aria-hidden="true">
