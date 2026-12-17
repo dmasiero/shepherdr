@@ -32,7 +32,7 @@ from .launch import (
     own_path, parent_for, resume_argv, set_branch, setup_for, space_for_folder, tab_title, task_tabs,
 )
 from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, queue_progress, quoted, read_list, Store, store_files
-from .queues import after_refs, parse_after, queue_reason, set_after
+from .queues import after_refs, not_started_words, parse_after, queue_reason, set_after  # fork: not_started_words
 from .archive import unarchive
 from .output import line, minutes, say, view
 from .scheduler import ensure_scheduler
@@ -132,6 +132,11 @@ def cmd_add(args):
             # Started later by the scheduler, with no caller to ask: its space is kept now.
             schedule(s, t, at, {"space": space or default_space()})
         v = view(s, t)
+        # fork (Waiting tasks start themselves): whether anything starts it, and, --after with none, how to have it start
+        v["starts_by_itself"] = t["state"] == "scheduled"
+        idle = not_started_words(s, t)
+        if idle:
+            v["not_started"] = idle
         warn = shared_branch_warning(s, t)
         if warn:
             v["warning"] = warn
@@ -141,7 +146,8 @@ def cmd_add(args):
         ensure_scheduler_quietly()
     said = "; ".join(f"{x['label']} {x['text'].split(':')[0]} ({SET_BY[x['by']]})" for x in got)
     say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
-        + (f"\nIts settings: {said}." if said else "") + (f"\nHeads-up: {v['warning']}" if v.get("warning") else ""))
+        + (f"\nIts settings: {said}." if said else "") + (f"\n{v['not_started']}" if v.get("not_started") else "")  # fork
+        + (f"\nHeads-up: {v['warning']}" if v.get("warning") else ""))
 
 
 def detached_refusal(s, t):
@@ -1551,12 +1557,17 @@ def cmd_edit(args):
         s.dirty = True
         tabs = task_tabs(s, t) if t["title"] != old else []
         v = view(s, t)
+        # fork (Waiting tasks start themselves): --after on a task nobody started says it still needs a start
+        idle = not_started_words(s, t) if args.after is not None else None
+        if idle:
+            v["not_started"] = idle
     left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
     if at:
         ensure_scheduler_quietly()
     say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
-        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked))
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + moved_words(s, t, restacked)
+        + (f"\n{v['not_started']}" if v.get("not_started") else ""))  # fork
 
 
 def cmd_config(args):
