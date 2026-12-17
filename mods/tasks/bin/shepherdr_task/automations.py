@@ -367,6 +367,12 @@ def auto_view(s, a):
              next_at=f"{datetime.datetime.fromtimestamp(a['next_run'] / 1000):%Y-%m-%d %H:%M}" if a.get("next_run") else None, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
     if a.get("from"):
         v.update(heard_words(a))
+    if is_away(a):
+        # fork: (Away trigger for schedules) where this absence stands, from this machine's own record
+        last, fired = analytics.last_own(now()), a.get("away_fired")
+        back = fired and not (isinstance(last, (int, float)) and last > fired)
+        v.update(away_fired=fired, away_state=(f"ran {datetime.datetime.fromtimestamp(fired / 1000):%a %H:%M} for this absence; "
+                                               "runs again once you are back and away again") if back else "waits for you to be away")
     return v
 
 
@@ -410,7 +416,7 @@ def next_words(ms):
 
 def auto_line(v):
     state = "paused" if v["paused"] else "stopped with its space (archived or removed; resume runs it again)" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
-                                          (f"next {next_words(v['next_run'])}" if v.get("next_run") else "on events"))
+                                          (f"next {next_words(v['next_run'])}" if v.get("next_run") else v.get("away_state") or "on events"))
     err = (f"  ! {v['last_error']['message']}" if v.get("last_error") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
     heard = f"; {v['heard_words']}" if v.get("heard_words") else ""

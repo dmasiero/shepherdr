@@ -206,7 +206,8 @@ function watchPage() {
   if (typeof window === 'undefined') return
   // fork: (Away trigger for schedules) the page in use, at most every 5 minutes and only while visible (seen.ts)
   const inUse = seenPing(() => event('app.seen'))
-  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'scroll']) window.addEventListener(type, inUse, { capture: true, passive: true })
+  // never 'scroll': the chat scrolls itself as messages come, with nobody there
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, inUse, { capture: true, passive: true })
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches
   let opened = false
   let lostAt: number | null = null
