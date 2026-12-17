@@ -4,7 +4,7 @@ import json
 
 from .base import now
 from .agents import (
-    agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, status_word, STATUSES,
+    _held, agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, status_word, STATUSES,
     stopped_facts, task_status,
 )
 from .queues import waiting_ext, waiting_for
@@ -23,7 +23,9 @@ def view(s, task, live=None):
         # Why it waits, at most LINE_MAX characters: a standard reason or its own question.
         k = next((k for k in running if status_word(k) == "blocked"), None) or next((k for k in running if asking(k)), None)
         st = k.get("status") if k and isinstance(k.get("status"), dict) else {}
-        v["why"] = own_line(task, k and k["address"]) or (ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg")) if k else v["why"])
+        # fork: Codex news stop flapping: a permission asked after its status line was set is its reason
+        v["why"] = (k and held_permission(task, k["address"])) or own_line(task, k and k["address"]) \
+            or (ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg")) if k else v["why"])
     # Stopped (3.2): who or what stopped it, and why in one line; never a stale one from the stored task.
     for k in ("stopped_by", "stopped_why", "stopped_at", "stopped_turns"):
         v.pop(k, None)
@@ -49,6 +51,19 @@ def view(s, task, live=None):
     v["waiting_for"] = waiting_for(s, task)
     v["waiting_ext"] = waiting_ext(task)
     return v
+
+
+def held_permission(task, address):
+    """fork: Codex news stop flapping: a permission its card holds, asked after the agent last set its status line,
+    in a few words ("Run: git fetch"): that line is about other work (a Codex worker asks from a cell while it works
+    on), so "needs you: Building the window views" told its Assistant nothing was asked. None otherwise."""
+    req, at = _held(address)
+    if not isinstance(req, dict) or req.get("tool_name") in ("AskUserQuestion", "request_user_input", "ExitPlanMode"):
+        return None
+    p = task.get("progress") or {}
+    if (p.get("set") or p.get("at") or 0) > (at or 0):
+        return None
+    return ask_reason(task, address, req)
 
 
 def subagent(k):
