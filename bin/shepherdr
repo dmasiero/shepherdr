@@ -97,6 +97,17 @@ def layout_mod():
     return layout
 
 
+def shipped_template(rel, data):
+    """fork: whether a live role template is a Shepherdr default, unedited: a text Shepherdr itself shipped or wrote
+    (shepherdr_task/shipped.py), which Shepherdr's own rename and migrations rewrote without telling the record."""
+    layout_mod()
+    try:
+        from shepherdr_task import shipped
+    except ImportError:   # an older tree beside this script: today's behaviour
+        return False
+    return shipped.ours(os.path.basename(rel)[:-len(".md")], data or b"")
+
+
 def where_for(root):
     """The layout paths for an install root: the real home honours SHEPHERDR_HOME and XDG_*, a scratch
     root (--root) never does (it would reach the real folders)."""
@@ -1154,6 +1165,8 @@ def plan_files(r, rec, items, adopt):
             how = "same"
         elif rel in files and files[rel] == have:
             how = "update"
+        elif group == "template" and shipped_template(rel, cur):
+            how = "update"   # fork: an earlier default of ours (Shepherdr rewrote it, not the person): updated, said
         elif rel in files or group == "template":
             how = "keep"
         elif adopt:
@@ -2098,9 +2111,13 @@ def finish_install(a, r, rec, old, src, home, root, actions, old_files, gone, bu
         elif how == "adopt":
             rec.setdefault("replaced", {}).setdefault(rel, r.backup(rel, move=True))
         elif how == "update" and g == "template":
-            r.backup(rel)
+            dest = r.backup(rel)
+            if old_files.get(rel) != fsha(rel, read(r.p(rel))):   # fork: not as recorded, an earlier default of ours
+                r.notes.append(f"updated {rel}: it was an earlier Shepherdr default, not your edit; the old copy is kept as {dest}")
         if how != "same":
             atomic_write(r.p(rel), data, mode)
+        if g == "template" and how in ("update", "same") and os.path.isfile(r.p(rel) + ".new"):
+            os.remove(r.p(rel) + ".new")   # fork: Shepherdr's newer copy from an earlier update, now in place
         files[rel] = fsha(rel, data)
     for rel in gone if not a.dry_run else []:
         cur = read(r.p(rel))

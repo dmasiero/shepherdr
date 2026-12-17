@@ -30,6 +30,7 @@ from .news import NO_AGENT, is_assistant, news_send, send_or_hold, typing
 from .agents import front, status_word
 from .revive import restart_assistant
 from .settings import TEMPLATES
+from . import shipped
 
 
 # ---- sync: the same task tools on every machine ---------------------------------------------
@@ -111,14 +112,15 @@ def manifest():
     stamp = _local_stamp()
     files = []
 
-    def add(rel, data, mode, sources, protect=False, test=None):
+    def add(rel, data, mode, sources, protect=False, test=None, shipped=None):
         data = portable_script(data)  # fork: a Nix install's scripts name interpreters only it has
         sha = hashlib.sha256(data).hexdigest()
         rec = stamp.get(rel) or {}
         # Installed here by a sync (this machine is someone's remote): its source's time is the
         # stamp's, not when it landed here.
         at = rec["at"] if rec.get("sha") == sha and rec.get("at") else max(int(os.path.getmtime(s) * 1000) for s in sources)
-        files.append({"path": rel, "data": data, "sha": sha, "mode": mode, "at": at, "protect": protect, "test": test})
+        files.append({"path": rel, "data": data, "sha": sha, "mode": mode, "at": at, "protect": protect, "test": test,
+                      **({"shipped": shipped} if shipped else {})})   # fork: a template's earlier defaults (shipped.py)
 
     sources = [ENTRY] + ([os.path.join(PACKAGE, n) for n in os.listdir(PACKAGE) if n.endswith(".py")] if os.path.isdir(PACKAGE) else [])
     add(".local/bin/shepherdr-task", bundle(), 0o755, sources, test=["--version"])
@@ -178,7 +180,9 @@ def manifest():
         rel = f".config/herdr-core/templates/{role}.md"   # its place there: INSTALL's P follows XDG_CONFIG_HOME (#1182)
         p = os.path.join(TEMPLATES, f"{role}.md")
         if os.path.isfile(p):
-            add(rel, _read(p), 0o644, [p], protect=True)
+            # fork: one still an earlier default of ours there is no one's edit: it gets this one (shipped.py)
+            add(rel, _read(p), 0o644, [p], protect=True,
+                shipped={"heads": sorted(shipped.HEADS[role]), "bodies": sorted(shipped.BODIES[role])})
     h = hashlib.sha256()
     for f in sorted(files, key=lambda f: f["path"]):
         h.update(f"{f['path']} {f['sha']} {f['mode']}\n".encode())
@@ -205,7 +209,17 @@ def P(r):
     if r.startswith(".config/herdr-core/") and X.startswith("/"):
         return os.path.join(X, r[len(".config/"):])
     return os.path.join(H, r)
-''' + layout.PY + r'''
+''' + layout.PY + shipped.CODE + r'''
+def ours_there(f, p):
+    # fork: a role template still one of Shepherdr's earlier defaults there (shipped.py) is no one's edit
+    k = f.get("shipped")
+    if not k:
+        return False
+    try:
+        with open(p, "rb") as h:
+            return shipped_text(h.read(), set(k["heads"]), set(k["bodies"]))
+    except OSError:
+        return False
 # Shepherdr's own files (the stamp, the secrets' marks) where they are on that machine: its own
 # folders once its data moved there, else ~/.herdr (SHEP: shepherdr_task/layout.py).
 def sha(p):
@@ -238,7 +252,7 @@ for f in x["files"]:
             rec[f["path"]] = {"sha": cur, "at": f["at"]}
     elif cur is None:
         st = "missing"
-    elif f.get("protect") and cur != r.get("sha") and not x.get("force"):
+    elif f.get("protect") and cur != r.get("sha") and not x.get("force") and not ours_there(f, p):   # fork: ours_there
         st = "changed there"
     elif r.get("sha") == cur and (r.get("at") or 0) > f["at"] and not x.get("force"):
         st = "newer there"
