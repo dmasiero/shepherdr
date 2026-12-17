@@ -9,6 +9,8 @@
 export const EVENTS = {
   "app.opened": "the app opened on a device (device: phone, tablet or desktop)",
   "app.link_lost": "the app lost its link to the service",
+  // fork: (Away trigger for schedules) the page in use, for a schedule's "when I've been away 6 hours"
+  "app.seen": "the app was in use: visible and touched, scrolled or typed in (at most every 5 minutes; a time only)",
   "message.sent": "a message sent to a chat (how: typed, dictated, bubble or talk)",
   "message.failed": "a message that didn't go through",
   "question.answered": "an agent's question answered (how: pick, typed or talk)",

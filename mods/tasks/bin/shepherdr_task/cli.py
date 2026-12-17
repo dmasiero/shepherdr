@@ -601,8 +601,9 @@ def main():
     c.add_argument("path")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.queues", fromlist=["cmd_disk_top"]).cmd_disk_top(a), json=False)
     c = sub.add_parser("analytics", help="personal analytics, kept only on your own machines: how you use Shepherdr, as numbers "
-                       "(show: a summary; raw: every event; export: all of it as one JSON; delete: everything, on every machine; on/off)")
-    c.add_argument("what", nargs="?", choices=["show", "raw", "export", "delete", "on", "off"], default="show")
+                       "(show: a summary; raw: every event; export: all of it as one JSON; delete: everything, on every machine; on/off; "
+                       "last: when you last used the app yourself)")
+    c.add_argument("what", nargs="?", choices=["show", "raw", "export", "delete", "on", "off", "last"], default="show")  # fork: (Away trigger for schedules) last
     c.add_argument("--period", choices=["day", "week", "month"], help="the last day, week or month (default: week)")
     c.add_argument("--days", type=int, help="the last N days instead")
     c.add_argument("--here", action="store_true", help="this machine only, not your other machines too")

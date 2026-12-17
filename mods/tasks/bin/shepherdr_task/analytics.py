@@ -28,6 +28,7 @@ DAY_MAX = 4 * 1024 * 1024
 EVENTS = {
     "app.opened": "the app opened on a device (device: phone, tablet or desktop)",
     "app.link_lost": "the app lost its link to the service",
+    "app.seen": "the app was in use: visible and touched, scrolled or typed in (at most every 5 minutes; a time only)",  # fork: (Away trigger for schedules)
     "message.sent": "a message sent to a chat (how: typed, dictated, bubble or talk)",
     "message.failed": "a message that didn't go through",
     "question.answered": "an agent's question answered (how: pick, typed or talk)",
@@ -62,6 +63,9 @@ CHOICES = {
     "device": {"phone", "tablet", "desktop"},
     "by": {"you", "error", "limit"},
 }
+# fork: (Away trigger for schedules) the person's own events: what they did in the app themselves. Agents' events
+# (tasks started, ready, stopped...) never count. away.py reads the newest of these to tell how long they've been away.
+OWN = {"app.opened", "app.seen", "message.sent", "message.failed", "question.answered", "settings.changed", "analytics.on"}
 WORD = re.compile(r"^[A-Za-z0-9_.:@/\[\]-]{1,80}$")
 DAY = re.compile(r"^(\d{4}-\d{2}-\d{2})\.jsonl$")
 ROLLUP = re.compile(r"^rollup-(\d{4}-\d{2})\.json$")
@@ -213,6 +217,22 @@ def events(days, now_ms=None):
         if m and m.group(1) >= first:
             out += [e for e in read_file(os.path.join(d, name)) if e["t"] >= since]
     return sorted(out, key=lambda e: e["t"])
+
+
+def last_own(now_ms=None, days=31):
+    """fork: (Away trigger for schedules) the newest of the person's own events (OWN) on this machine, in ms, or None.
+    Reads day files from the newest back and stops at the first day that has one."""
+    now_ms = now_ms or time.time() * 1000
+    first = day_of(now_ms - days * 86400_000)
+    try:
+        names = sorted((n for n in os.listdir(folder()) if DAY.match(n) and DAY.match(n).group(1) >= first), reverse=True)
+    except OSError:
+        return None
+    for name in names:
+        own = [e["t"] for e in read_file(os.path.join(folder(), name)) if e["e"] in OWN and e["t"] <= now_ms]
+        if own:
+            return int(max(own))
+    return None
 
 
 def files():
@@ -484,6 +504,13 @@ def cmd_analytics(args):
         print(json.dumps(out) if args.json else f"Personal analytics: {what}.")
         return 0
     others = [] if args.here else _others()
+    if what == "last":
+        # fork: (Away trigger for schedules) when the person last did something themselves, here and on their machines
+        from .away import newest_own
+        t, unreached = newest_own(not args.here)
+        out = {"t": t, "unreached": unreached}
+        print(json.dumps(out) if args.json else (time.strftime("%Y-%m-%d %H:%M", time.localtime(t / 1000)) if t else "Nothing recorded."))
+        return 0
     if what == "delete":
         out = {"deleted": {here: delete() or not os.path.exists(folder())}}
         for m in others:

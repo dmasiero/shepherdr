@@ -15,7 +15,8 @@ const DOING: Record<string, string> = { run: 'Starting a run…', pause: 'Pausin
 const act = (x: Schedule, op: string, more: Record<string, unknown> = {}) => tryAct({ type: 'automation', op, id: x.id, place: x.place, name: x.name, ...more }, undefined, DOING[op])
 
 // fork: (SHEP-133) the words When takes, monthly among them, and what a day a month lacks does
-const WHEN_HINT = 'Like “weekdays 9:00”, “every 30 minutes”, “monthly on the 4th 10:00”, “last friday of the month 17:00” or “quarterly on the 20th 9:00”. A day a month doesn’t have (29–31) runs on its last day.'
+// fork: (Away trigger for schedules) “when I’ve been away 6 hours” among the words
+const WHEN_HINT = 'Like “weekdays 9:00”, “every 30 minutes”, “monthly on the 4th 10:00”, “last friday of the month 17:00”, “quarterly on the 20th 9:00” or “when I’ve been away 6 hours” (once per absence). A day a month doesn’t have (29–31) runs on its last day.'
 
 /** Edit: when it runs and what it does (two plain text fields), the space (and so the machine) and the agent. Save
  *  sends the new words to that space's agent, which sets the trigger, exactly as when it is asked in a chat. */
