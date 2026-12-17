@@ -15,6 +15,7 @@ import time
 from . import analytics, rename
 from .base import ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
 from .when import parse_at, parse_monthly, monthly_next, monthly_words, MONTH_HOW  # fork: (SHEP-133) monthly
+from .away import due as away_due, last_seen, parse_away, span, away_trigger  # fork: (Away trigger for schedules)
 from .settings import bare, check_automatic_agent, check_effort, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
 from .sessions import session_of
@@ -93,6 +94,9 @@ def parse_every(text):
     t = re.sub(r"\s+", " ", text.strip().lower())
     if t in ("hourly", "every hour"):
         t = "every 1 hours"
+    away = away_rule(text)  # fork: (Away trigger for schedules)
+    if away:
+        return away
     # fork: (SHEP-133) a day of the month ("monthly on the 4th 10:00", "quarterly on the 20th 9:00"): when.py
     monthly = parse_monthly(text, now())
     if monthly:
@@ -128,6 +132,8 @@ def next_run(rule, after):
         return None
     if rule["kind"] == "monthly":  # fork: (SHEP-133)
         return monthly_next(rule, after)
+    if rule["kind"] == "away":  # fork: (Away trigger for schedules) no clock time: the scheduler's away check fires it
+        return None
     if rule["kind"] == "once":
         d, hhmm = rule["at"].split(" ")
         at = at_local(datetime.date.fromisoformat(d), hhmm)
@@ -167,6 +173,8 @@ def trigger_words(a):
         parts.append(f"Once, {d.strftime('%b')} {d.day} at {d.strftime('%H:%M').lstrip('0') or '0'}".replace(" at :", " at 0:"))
     elif r and r["kind"] == "monthly":  # fork: (SHEP-133) "Monthly on the 4th at 10:00"
         parts.append(monthly_words(r))
+    elif r and r["kind"] == "away":  # fork: (Away trigger for schedules) "After 6 hours away"
+        parts.append(away_trigger(r))
     elif r and r["kind"] == "at":
         times = [x.lstrip("0") if not x.startswith("00") else x[1:] for x in r["times"]]
         parts.append(f"{days_words(r['days'])} at {', '.join(times[:-1]) + ' and ' + times[-1] if len(times) > 1 else times[0]}")
@@ -204,7 +212,7 @@ EVENT_SAID = [(r"checks? (?:fail\w*|(?:are |is |go(?:es)? |turn(?:s)? )?red)|ci 
               (r"fail\w*|\bstops?\b|stopped|crash\w*", "failed")]
 # fork: (SHEP-133) monthly among the examples
 WHEN_HOW = ('Say when in plain words: a time ("Mondays 9:00", "weekdays 9:00", "every 30 minutes", "monthly on the 4th 10:00", '
-            '"once fri 9:00"), an event '
+            '"once fri 9:00"), an absence ("when I\'ve been away 6 hours"), an event '
             '("when a task is merged", "when a task is done", "when checks fail", "when a task is ready", "when a task needs me", '
             '"when a task fails", "when a task stalls", "when a task is added"), or both ("weekdays 9:00, when checks fail").')
 
@@ -215,6 +223,9 @@ def parse_when(text):
     t = " ".join(str(text or "").split())
     if not t:
         raise Fail(WHEN_HOW)
+    away = away_rule(t)  # fork: (Away trigger for schedules) "when I've been away 6 hours", on its own
+    if away:
+        return away, None
     m = re.search(r"(?:^|[,;]\s*|\s+(?:and|or)\s+|\s+)(?:when(?:ever)?|each time|every time|after|as soon as)\s+(.+)$", t, re.I)
     times, said = (t[:m.start()].strip(" ,;"), m.group(1)) if m else (t, "")
     events = []
@@ -233,6 +244,36 @@ def parse_when(text):
     except Fail as e:
         raise Fail(f"{e} {WHEN_HOW}" if not events else str(e))
     return rule, (sorted(set(events), key=EVENTS.index) or None)
+
+
+# ---- fork: (Away trigger for schedules) "when I've been away 6 hours" (away.py) ------------------------------------
+
+def away_rule(text):
+    """The away rule these words say, or None; an away of a length it won't take is refused."""
+    r = parse_away(text)
+    if r and r.get("bad"):
+        raise Fail("Away for at least 1 minute and at most 30 days, like \"when I've been away 6 hours\".")
+    return r
+
+
+def is_away(a):
+    return (a.get("every") or {}).get("kind") == "away"
+
+
+def away_set(a):
+    """A rule just set: an away one counts from now (a new absence), anything else drops the away record."""
+    a.pop("away_fired", None)
+    if is_away(a):
+        a["away_since"] = now()
+    else:
+        a.pop("away_since", None)
+
+
+def away_brief(a, last):
+    at = last if isinstance(last, (int, float)) else (a.get("away_since") or a.get("created"))
+    since = f", nothing from them since {datetime.datetime.fromtimestamp(at / 1000):%a %H:%M}" if at else ""
+    return (f"Set off by: the person has been away {span(a['every']['minutes'])} (no use of Shepherdr by them on any "
+            f"of their machines{since}). It runs once per absence.")
 
 
 def when_words(a):
@@ -326,6 +367,12 @@ def auto_view(s, a):
              next_at=f"{datetime.datetime.fromtimestamp(a['next_run'] / 1000):%Y-%m-%d %H:%M}" if a.get("next_run") else None, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
     if a.get("from"):
         v.update(heard_words(a))
+    if is_away(a):
+        # fork: (Away trigger for schedules) where this absence stands, from this machine's own record
+        last, fired = analytics.last_own(now()), a.get("away_fired")
+        back = fired and not (isinstance(last, (int, float)) and last > fired)
+        v.update(away_fired=fired, away_state=(f"ran {datetime.datetime.fromtimestamp(fired / 1000):%a %H:%M} for this absence; "
+                                               "runs again once you are back and away again") if back else "waits for you to be away")
     return v
 
 
@@ -369,7 +416,7 @@ def next_words(ms):
 
 def auto_line(v):
     state = "paused" if v["paused"] else "stopped with its space (archived or removed; resume runs it again)" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
-                                          (f"next {next_words(v['next_run'])}" if v.get("next_run") else "on events"))
+                                          (f"next {next_words(v['next_run'])}" if v.get("next_run") else v.get("away_state") or "on events"))
     err = (f"  ! {v['last_error']['message']}" if v.get("last_error") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
     heard = f"; {v['heard_words']}" if v.get("heard_words") else ""
@@ -403,9 +450,11 @@ def set_auto_fields(s, a, args, adding=False):
         # one line of plain words: a time, an event or both (parse_when); replaces both
         a["every"], a["on"] = parse_when(args.when)
         a["next_run"] = next_run(a["every"], now())
+        away_set(a)  # fork: (Away trigger for schedules)
     if args.every is not None:
         a["every"] = parse_every(args.every) if args.every.strip() and args.every.strip().lower() not in ("off", "none", "never") else None
         a["next_run"] = next_run(a["every"], now())
+        away_set(a)  # fork: (Away trigger for schedules)
     if args.on is not None:
         a["on"] = parse_on(args.on) or None
     if args.match is not None:
@@ -458,6 +507,8 @@ def set_auto_fields(s, a, args, adding=False):
         a["set"] = sets
         if not sets:
             a.pop("set")
+    if (a.get("every") or {}).get("kind") == "away" and a.get("on"):  # fork: (Away trigger for schedules)
+        raise Fail("An away trigger stands on its own: \"when I've been away 6 hours\", without events.")
     if not a.get("every") and not a.get("on"):
         raise Fail("Say when it runs: --when \"weekdays 9:00\" or \"when a task is merged\" (or --every and/or --on ready,merged). " + HOW)
     if a.get("from") and not a.get("on"):
@@ -880,12 +931,15 @@ def from_events(s, a, feeds):
     return out
 
 
-def automations_pass(s, seen, report, feeds=None):
+def automations_pass(s, seen, report, feeds=None, last_own=None):
     """Fires this folder's automations that are due: their time came (once), or an event they hear
-    (once per event). feeds: the --from folders' tasks now (feeds_for)."""
+    (once per event). feeds: the --from folders' tasks now (feeds_for). last_own (fork: Away trigger for schedules):
+    the person's newest own event across their machines (away.last_seen); None reads this machine's record."""
     autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and not a.get("space_paused")]
     if not autos:
         return
+    if last_own is None and any(is_away(a) for a in autos):
+        last_own = analytics.last_own(now())
     gone = []
     # Settings › Plugins: Schedules off, no schedule starts a run (its record still moves on, as when it is off in Settings).
     plugin = not plugin_off("schedules")
@@ -898,6 +952,11 @@ def automations_pass(s, seen, report, feeds=None):
             a["next_run"] = next_run(a["every"], now())
             s.dirty = True
             whys.append(("time", None))
+        if is_away(a) and away_due(a, last_own, now()):
+            # fork: (Away trigger for schedules) once per absence: kept with the list, so a restart never fires it again
+            a["away_fired"] = now()
+            s.dirty = True
+            whys.append(("away", away_brief(a, last_own)))
         if a.get("from"):
             # Another folder's: its record moves on also while it's off (Settings), as its own folder's does.
             for ev, f in from_events(s, a, feeds) if a.get("on") else []:
@@ -955,6 +1014,13 @@ def one_pass(report):
         seen_all = read_list(SEEN) or {}
         lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]
         feeds = feeds_for(lists)
+        # fork: (Away trigger for schedules) the person's newest own event, only when a schedule waits on an absence
+        try:
+            last_own = last_seen(seen_all, now(), any(is_away(a) and not a.get("paused") and not a.get("space_paused")
+                                                      for d in lists for a in d.get("automations") or []))
+        except Exception as e:  # never stops the scheduler
+            last_own = None
+            print(f"{time.strftime('%H:%M:%S')} away: {e}", flush=True)
         heard = seen_all.setdefault("_heard", {})
         for k, d in feeds.items():
             if not isinstance(d, Exception):
@@ -969,7 +1035,7 @@ def one_pass(report):
                 with Store(locate(d["folder"])) as s:
                     slug, kept = s.slug, json.dumps(seen_all.get(s.slug) or {})
                     seen = seen_all.setdefault(s.slug, {})
-                    automations_pass(s, seen, report, feeds)
+                    automations_pass(s, seen, report, feeds, last_own)
                     tick_store(s, report)
             except Exception as e:  # SHEP-423: one folder's error never stops the rest's schedules. Nothing of it is
                 # saved, and its record goes back as it was: its events stay news for the next round.

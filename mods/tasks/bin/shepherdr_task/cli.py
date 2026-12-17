@@ -424,7 +424,8 @@ def main():
             # fork: (SHEP-133) monthly among the examples
             c.add_argument("--when", help="when it runs, in one line of plain words: a time (\"Mondays 9:00\", \"every 30 minutes\", "
                                           "\"monthly on the 4th 10:00\", \"once fri 9:00\"), an event (\"when a task is merged\", \"when checks fail\") or both; "
-                                          "replaces --every and --on")
+                                          # fork: (Away trigger for schedules)
+                                          "or an absence (\"when I've been away 6 hours\": once per absence); replaces --every and --on")
             c.add_argument("--every", help=HOW)
             c.add_argument("--on", help="events, comma-separated: " + ", ".join(EVENTS))
             c.add_argument("--match", help="only tasks whose title has these words, or branch:<glob>")
@@ -601,8 +602,9 @@ def main():
     c.add_argument("path")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.queues", fromlist=["cmd_disk_top"]).cmd_disk_top(a), json=False)
     c = sub.add_parser("analytics", help="personal analytics, kept only on your own machines: how you use Shepherdr, as numbers "
-                       "(show: a summary; raw: every event; export: all of it as one JSON; delete: everything, on every machine; on/off)")
-    c.add_argument("what", nargs="?", choices=["show", "raw", "export", "delete", "on", "off"], default="show")
+                       "(show: a summary; raw: every event; export: all of it as one JSON; delete: everything, on every machine; on/off; "
+                       "last: when you last used the app yourself)")
+    c.add_argument("what", nargs="?", choices=["show", "raw", "export", "delete", "on", "off", "last"], default="show")  # fork: (Away trigger for schedules) last
     c.add_argument("--period", choices=["day", "week", "month"], help="the last day, week or month (default: week)")
     c.add_argument("--days", type=int, help="the last N days instead")
     c.add_argument("--here", action="store_true", help="this machine only, not your other machines too")

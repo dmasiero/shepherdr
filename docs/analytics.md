@@ -13,6 +13,9 @@ message text, prompts, titles, secrets or file contents. Each field is a number,
 from a fixed list (`core/analytics.js`), so text can't fit.
 
 - The app opened, and on which kind of device (phone, tablet, desktop). A lost connection, and for how long.
+- That the app is in use ("seen"): while its page is visible and you touch, scroll or type in it, it says so at most
+  every 5 minutes. A timestamp only, nothing about what you looked at; a hidden tab or a locked phone sends nothing.
+  It stays on your machines like the rest. A schedule's "when I've been away 6 hours" reads it (below).
 - Messages sent, per chat, and how: typed, dictated, a suggested reply's bubble, or Talk. Sends that failed.
 - Agents' questions answered, and how: a choice picked, typed, or by voice.
 - Tasks added, started, ready, sent back with feedback, done (merged or not), reopened, stopped (by you, an error or
@@ -39,6 +42,17 @@ and summed timings), and those go after 24 months.
   `week` or `month` (or `--days N`), `--json` for every number, `raw --json` for the events themselves, `--here` for this
   machine only. Ask your Assistant "how do I use Shepherdr, and what should I change?": it reads this and answers.
   In a voice call it reads the same summary.
+
+## "When I've been away" schedules
+
+<!-- fork: (Away trigger for schedules) this part, and the "seen" line above -->
+
+A schedule can run `--when "when I've been away 6 hours"` (also "after 6 hours away"; any number of minutes or hours,
+up to 30 days). The scheduler reads the newest of **your own** events here, on every machine of yours (over the same
+links as above, at most every 2 minutes): the app opened, a message sent, a question answered, a setting changed, the
+"seen" above. Agents' events (tasks started, ready, stopped, a schedule's run) never count. Once you have been away
+that long it runs once, and not again until you are back (any own event) and away that long again. With personal
+analytics off nothing is recorded, so such a schedule counts from when it was set and runs once.
 
 ## Export, switch off, delete
 

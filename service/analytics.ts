@@ -55,7 +55,8 @@ export function noteVersion(version: string) {
 /** What a message's send says about how it was written (the page's `how`). */
 export const howOf = (v: unknown) => (v === "dictated" || v === "bubble" || v === "talk" ? v : "typed");
 
-const PAGE_EVENTS = new Set(["app.opened", "app.link_lost", "message.failed"]);
+// fork: (Away trigger for schedules) app.seen: the page in use (web/plugins/analytics/client.tsx), a timestamp only
+const PAGE_EVENTS = new Set(["app.opened", "app.link_lost", "message.failed", "app.seen"]);
 
 async function shepherdrTask(args: string[]): Promise<any> {
   const p = spawn(["shepherdr-task", "analytics", ...args, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });

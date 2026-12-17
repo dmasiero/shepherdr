@@ -12621,6 +12621,133 @@ class Schedules32(unittest.TestCase):
             self.ready(id="2", told="  ")
 
 
+class AwaySchedules(unittest.TestCase):
+    """fork: (Away trigger for schedules) a schedule "when I've been away 6 hours": it fires once the person has been away
+    that long (no own event in personal analytics: the app opened, a message, an answer, the page's seen ping), then
+    not again until they've been back and away again. Agents' events never count. A real list on disk, read fresh each
+    round (as after a scheduler restart); only the clock, starting an agent and the analytics folder are faked."""
+    setUp_, auto, round, run_cmd, tick_at, task = (Schedules32.setUp, Schedules32.auto, Schedules32.round, Scheduled.run_cmd,
+                                                   Scheduled.tick_at, Scheduled.task)
+    H = 3600 * 1000
+
+    def setUp(self):
+        self.setUp_()
+        from shepherdr_task import analytics
+        self.A = analytics
+        p = self.mock.patch.dict(os.environ, {"SHEPHERDR_ANALYTICS_DIR": os.path.join(self.tmp, "analytics"),
+                                              "SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json")})
+        p.start()
+        self.addCleanup(p.stop)
+        self.t0 = int(__import__("datetime").datetime(2026, 12, 16, 9, 0).timestamp() * 1000)
+
+    def test_the_words(self):
+        w = self.au.parse_when
+        for words in ("when I've been away 6 hours", "When I\N{RIGHT SINGLE QUOTATION MARK}ve been away 6 hours", "after 6 hours away",
+                      "when I have been away for 6 hours", "away 6h", "after being away 6 hours", "When I've been away 6 hours."):
+            self.assertEqual(w(words), ({"kind": "away", "text": "when I've been away 6 hours", "minutes": 360}, None), words)
+        self.assertEqual(w("when I've been away 1 minute")[0]["minutes"], 1)
+        self.assertEqual(w("after 90 minutes away")[0]["text"], "when I've been away 90 minutes")
+        self.assertEqual(self.au.trigger_words({"every": w("after 1 hour away")[0]}), "After 1 hour away")
+        for words in ("when I've been away 0 hours", "away 800 hours"):
+            with self.assertRaisesRegex(self.Fail, "at least 1 minute"):
+                w(words)
+        # the words that were there before still mean what they meant
+        self.assertEqual(w("after a task is merged"), (None, ["merged"]))
+        self.assertEqual(w("every 2 hours")[0]["kind"], "interval")
+        self.assertIsNone(self.au.next_run(w("away 6h")[0], self.t0))
+
+    def test_add_and_its_words_come_back(self):
+        self.clock = self.t0
+        a = self.auto("add", title="While I'm out", prompt="Tidy up.", when="when I've been away 6 hours")
+        self.assertEqual((a["when"], a["trigger"], a["next_run"], a["once"]), ("when I've been away 6 hours", "After 6 hours away", None, False))
+        self.assertEqual(self.au.parse_when(a["when"])[0]["minutes"], 360)
+        with self.assertRaisesRegex(self.Fail, "stands on its own"):
+            self.auto("edit", id="While I'm out", on="merged")
+
+    def test_fires_once_per_absence(self):
+        H, t0 = self.H, self.t0
+        self.clock = t0
+        self.auto("add", title="While I'm out", prompt="Tidy up.", when="when I've been away 6 hours")
+        self.A.record("message.sent", at=t0 + 60000, chat="c1", how="typed")
+        last = t0 + 60000
+        self.assertEqual(self.round(last + 6 * H - 60000), [])  # away 5h59: no
+        fired = self.round(last + 6 * H)  # 6h: yes
+        self.assertEqual([f["why"] for f in fired], ["away"])
+        self.assertEqual(len(self.started), 1)
+        self.assertIn("the person has been away 6 hours", self.task(fired[0]["task"])["prompt"])
+        # still away, a fresh read of the list each round: never again for this absence
+        self.assertEqual(self.round(last + 7 * H), [])
+        # agents' own events (its run starting, a task ready, stopped, a schedule ran) are not the person coming back
+        for e in ("task.started", "task.ready", "task.stopped", "schedule.ran", "task.added", "task.done"):
+            self.A.record(e, at=last + 7 * H + 1000, task="APP-1")
+        self.assertEqual(self.round(last + 20 * H), [])
+        # back (the page's seen ping), then away 6 hours again: once more
+        back = last + 21 * H
+        self.A.record("app.seen", at=back)
+        self.assertEqual(self.round(back + 6 * H - 1), [])
+        self.assertEqual([f["why"] for f in self.round(back + 6 * H)], ["away"])
+        self.assertEqual(self.round(back + 9 * H), [])
+        self.assertEqual(len(self.started), 2)
+
+    def test_counts_from_when_it_was_set_and_pauses(self):
+        H, t0 = self.H, self.t0
+        self.A.record("app.opened", at=t0 - 30 * H, device="phone")  # long ago: the schedule's own start counts instead
+        self.clock = t0
+        self.auto("add", title="While I'm out", prompt="x", when="away 6h")
+        self.assertEqual(self.round(t0 + 5 * H), [])
+        self.auto("pause", id="While I'm out")
+        self.assertEqual(self.round(t0 + 7 * H), [])
+        self.clock = t0 + 7 * H
+        self.auto("resume", id="While I'm out")
+        self.assertEqual(len(self.round(t0 + 7 * H)), 1)
+        # a new rule is a new absence
+        self.clock = t0 + 8 * H
+        self.auto("edit", id="While I'm out", when="when I've been away 2 hours")
+        self.assertEqual(self.round(t0 + 10 * H - 1), [])
+        self.assertEqual(len(self.round(t0 + 10 * H)), 1)
+
+    def test_own_events_only(self):
+        H, t0 = self.H, self.t0
+        self.A.record("question.answered", at=t0, chat="c1", how="pick")
+        self.A.record("task.ready", at=t0 + H, task="APP-2")
+        self.A.record("app.link_lost", at=t0 + 2 * H, ms=5)
+        self.assertEqual(self.A.last_own(now_ms=t0 + 3 * H), t0)
+        self.A.record("app.seen", at=t0 + 2 * H)
+        self.assertEqual(self.A.last_own(now_ms=t0 + 3 * H), t0 + 2 * H)
+        self.assertEqual(self.A.OWN, {"app.opened", "app.seen", "message.sent", "message.failed", "question.answered",
+                                      "settings.changed", "analytics.on"})
+
+    def test_other_machines_asked_at_most_every_two_minutes(self):
+        from shepherdr_task import away
+        asked = []
+
+        def ask(others):
+            asked.append(others)
+            return self.t0 + 5000, ["vm-off"]
+        cache = {}
+        self.assertIsNone(away.last_seen(cache, self.t0, False, ask))  # no away schedule: nobody is asked
+        self.assertEqual(away.last_seen(cache, self.t0 + 10000, True, ask), self.t0 + 5000)
+        self.assertEqual(cache["_away"]["unreached"], ["vm-off"])
+        away.last_seen(cache, self.t0 + 60000, True, ask)
+        self.assertEqual(len(asked), 1)
+        # this machine's own record is read every round, newer than the other machines' answer
+        self.A.record("app.seen", at=self.t0 + 50000)
+        self.assertEqual(away.last_seen(cache, self.t0 + 90000, True, ask), self.t0 + 50000)
+        away.last_seen(cache, self.t0 + 10000 + away.LOOK_MS, True, ask)
+        self.assertEqual(len(asked), 2)
+
+    def test_last_answers_for_another_machine(self):
+        self.A.record("message.sent", at=self.t0, chat="c1", how="typed")
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.A.cmd_analytics(self.argparse.Namespace(what="last", period=None, days=None, here=True, json=True))
+        self.assertEqual(json.loads(out.getvalue()), {"t": self.t0, "unreached": []})
+
+    def test_the_assistant_knows_the_away_words(self):
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            self.assertIn('an absence: "when I\'ve been away 6 hours"', f.read())
+
+
 class MonthlySchedules(unittest.TestCase):
     """fork: (SHEP-133) a schedule on a day of the month: "monthly on the 4th 10:00" (and its other wordings), the last
     day, the first Monday, every 3 months, "until"; a day the month lacks is its last; the next run right across month
