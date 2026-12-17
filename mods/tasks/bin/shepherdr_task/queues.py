@@ -147,6 +147,7 @@ def set_after(s, task, ids, ext=()):
     s.dirty = True
 
 
+# fork: Waiting tasks start themselves (FORK.md): add and edit say a task --after others still needs a start
 def not_started_words(s, task):
     """fork (FORK.md, "Waiting tasks start themselves"): a task still To do that comes --after others never starts by
     itself: only `start` queues it, and then it starts once they are done. add and edit say so, with the command,
