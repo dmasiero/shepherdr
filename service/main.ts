@@ -1108,6 +1108,9 @@ const server = Bun.serve<{ who: string }>({
       if (!at || !(at.startsWith("/") || (on && at.startsWith("~/"))) || at.includes("/../") || (!on && !existsSync(at))) return json({ error: "not found" }, 404);
       const named: Record<string, string> = url.searchParams.get("download") ? { "content-disposition": `attachment; filename="${at.split("/").pop()!.replace(/"/g, "")}"` } : {};
       const range = req.headers.get("range"), type = Bun.file(at).type || "application/octet-stream";
+      // fork: (Videos spin instead of playing) a video's still is made only on this machine: none from another (the
+      // whole video would come back as its picture)
+      if (on && url.searchParams.get("poster")) return json({ error: "no still" }, 404);
       if (on) {
         // a chat on another machine (one this machine serves the web app for): the file there, through herdr-core; kept
         // a little while, as a player asks for it part by part (service/media.ts)

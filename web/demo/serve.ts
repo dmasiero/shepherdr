@@ -11,6 +11,8 @@ import { commandList } from '../../core/slash.js'
 import { sandboxPage } from '../../service/mcp-apps.ts'
 import { cspOf } from '../../service/mcp/records.ts'
 import { loopbackLink, notRunning } from '../../service/local-pages.ts'
+// fork: (Videos spin instead of playing) the day's videos with the service's own headers (sandbox, Range)
+import { served } from '../../service/media.ts'
 import { VIEW_ID } from './data.ts'
 import { artifacts, catalog, chats as seed, config, EV, heavyChat, snapshot } from './data.ts'
 
@@ -401,6 +403,11 @@ Bun.serve<Sock['data'], never>({
     // fork: (Typing in the chat box burns CPU) ?case=heavy's pictures and clips
     if (path === '/api/file' && /^\/demo\/heavy-\d+\.jpg$/.test(url.searchParams.get('path') ?? '')) return new Response(Bun.file(shotFile(url.searchParams.get('path')!.length % 2 ? 'SHOP-17' : '')), { headers: { 'content-type': 'image/jpeg' } })
     if (path === '/api/file' && /^\/demo\/heavy-\d+\.mp4$/.test(url.searchParams.get('path') ?? '')) return new Response(Bun.file(join(fileURLToPath(new URL('./shots/', import.meta.url)), 'clip.mp4')), { headers: { 'content-type': 'video/mp4' } })
+    // fork: (Videos spin instead of playing) NOTES-7's videos as the service sends them: a part at a time, its still
+    if (path === '/api/file' && /^\/demo\/[\w.-]+\.mp4$/.test(url.searchParams.get('path') ?? '')) {
+      const shots = fileURLToPath(new URL('./shots/', import.meta.url))
+      return url.searchParams.get('poster') ? served(Bun.file(join(shots, 'clip-still.jpg')), 'image/jpeg', null) : served(Bun.file(join(shots, 'clip.mp4')), 'video/mp4', req.headers.get('range'))
+    }
     if (path === '/api/file' && url.searchParams.get('path') === '/demo/pickup-sign.svg') return new Response(SIGN_SVG, { headers: { 'content-type': 'image/svg+xml' } })
     const m = /^\/api\/artifacts\/([^/]+)\/(page|thumb)/.exec(path)
     // a picture beside a page's index.html

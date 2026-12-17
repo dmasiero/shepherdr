@@ -28,6 +28,25 @@ test("a part of a file, or all of it, never runnable as a page", async () => {
   expect(served(body, "video/mp4", "bytes=200-").status).toBe(416);
 });
 
+// fork: (Videos spin instead of playing) Chrome's player for a video opened on its own loads the file itself, which a
+// sandbox without an origin refused: a video or sound keeps its origin, still with no scripts; anything else as before
+test("a video or sound opened on its own can load in its player; a page or picture stays fully sandboxed", () => {
+  const body = new Blob([new Uint8Array(10)]);
+  for (const type of ["video/mp4", "video/webm", "video/quicktime", "audio/mpeg"]) {
+    const csp = served(body, type, null).headers.get("content-security-policy")!;
+    expect(csp).toStartWith("sandbox allow-same-origin;");
+    expect(csp).not.toContain("allow-scripts");
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("media-src 'self'");
+    expect(served(body, type, "bytes=0-1").headers.get("content-security-policy")).toBe(csp);
+  }
+  for (const type of ["text/html", "image/svg+xml", "image/png", "application/pdf", ""]) {
+    const csp = served(body, type, null).headers.get("content-security-policy")!;
+    expect(csp).toStartWith("sandbox;");
+    expect(csp).not.toContain("allow-same-origin");
+  }
+});
+
 test("another machine's file is kept a while for its next part", () => {
   expect(keep("m\0/a")).toBe(null);
   keep("m\0/a", new Uint8Array([1, 2]));

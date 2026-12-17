@@ -11,6 +11,10 @@ import { spawn } from "./spawn.ts";
 
 /** no file served here runs as this app's page (an SVG or HTML opened in a tab of its own), nor is sniffed as one */
 export const SAFE = { "content-security-policy": "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff" };
+/** fork: (Videos spin instead of playing) a video or sound opened on its own (a tab of its own, the phone's player):
+ *  Chrome's player page for it loads the file itself, which a sandbox with no origin of its own refuses (the player
+ *  spun forever). Scripts and forms stay off, so it still never runs as a page */
+export const MEDIA_SAFE = { ...SAFE, "content-security-policy": "sandbox allow-same-origin; default-src 'none'; media-src 'self'" };
 
 /** a Range header's one span of a file `size` bytes long: [start, end] (end included), "bad" when it can't be met, or
  *  null for none (the whole file) */
@@ -26,7 +30,7 @@ export function span(range: string | null, size: number): [number, number] | "ba
 /** a file's bytes (a Blob) as a response: a part when asked for one, its type, cached a while, sandboxed */
 export function served(body: Blob, type: string, range: string | null, extra: Record<string, string> = {}): Response {
   const size = body.size;
-  const head = { "content-type": type || "application/octet-stream", "accept-ranges": "bytes", "cache-control": "private, max-age=3600", ...SAFE, ...extra };
+  const head = { "content-type": type || "application/octet-stream", "accept-ranges": "bytes", "cache-control": "private, max-age=3600", ...(/^(video|audio)\//.test(type) ? MEDIA_SAFE : SAFE), ...extra };
   const s = span(range, size);
   if (s === "bad") return new Response(null, { status: 416, headers: { ...head, "content-range": `bytes */${size}` } });
   if (!s) return new Response(body, { headers: { ...head, "content-length": String(size) } });
