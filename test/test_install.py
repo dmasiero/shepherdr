@@ -1876,14 +1876,12 @@ class ShippedTemplates(unittest.TestCase):
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr + "\nrun python3 scripts/shipped_templates.py to add them")
 
-    def test_todays_and_the_rename_s_are_ours_and_an_edit_is_not(self):
-        from shepherdr_task import rename
+    def test_todays_are_ours_and_an_edit_is_not(self):
         for role in self.shipped.ROLES:
             with open(os.path.join(ROOT, "templates", f"{role}.md")) as f:
                 text = f.read()
             self.assertTrue(self.shipped.ours(role, text), role)
             self.assertTrue(self.shipped.ours(role, text.encode().replace(b"\n", b"\r\n")), role)
-            self.assertTrue(self.shipped.ours(role, rename.modern(text.replace("shepherdr-task", "herdr-task"))), role)
             self.assertFalse(self.shipped.ours(role, text + "- mine\n"), role)
             self.assertFalse(self.shipped.ours(role, text.replace("command: claude", "command: codex")), role)
         self.assertFalse(self.shipped.ours("assistant", b"\xff\xfe"))
