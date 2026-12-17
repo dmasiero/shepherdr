@@ -147,6 +147,22 @@ def set_after(s, task, ids, ext=()):
     s.dirty = True
 
 
+# fork: Waiting tasks start themselves (FORK.md): add and edit say a task --after others still needs a start
+def not_started_words(s, task):
+    """fork (FORK.md, "Waiting tasks start themselves"): a task still To do that comes --after others never starts by
+    itself: only `start` queues it, and then it starts once they are done. add and edit say so, with the command,
+    so nobody tells the person it will run by itself when nothing will start it. None for any other task."""
+    if task.get("state") != "todo" or not (task.get("after") or task.get("after_ext")):
+        return None
+    known = {t["id"]: t for t in s.data["tasks"]}
+    names = [s.name(known[i]) for i in task.get("after") or [] if i in known] + [
+        quoted(x["title"]) if x.get("title") else x["ref"] for x in task.get("after_ext") or []]
+    names = ", ".join(names) or "the tasks it comes after"
+    are = "are" if "," in names else "is"
+    return (f"It stays in To do and won't start by itself, even once {names} {are} done. For it to start by itself "
+            f"then, start it now (shepherdr-task start {s.ref(task)}): it is queued and starts once {names} {are} done.")
+
+
 def waiting_for(s, task):
     """The tasks it comes after that aren't done yet (removed ones don't hold it up)."""
     known = {t["id"]: t for t in s.data["tasks"]}

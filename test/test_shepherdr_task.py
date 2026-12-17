@@ -4562,6 +4562,71 @@ class Scheduled(unittest.TestCase):
             self.add("Typo", at="fry 9:00")
 
 
+class WaitingTasksStartThemselves(unittest.TestCase):
+    """fork (FORK.md, "Waiting tasks start themselves"): a task added --after another is To do, and nothing starts it
+    once that one is done; add and edit say so, and how (start queues it). Scheduled's real list on disk and fakes."""
+    setUp, run_cmd, add, tick_at, task = Scheduled.setUp, Scheduled.run_cmd, Scheduled.add, Scheduled.tick_at, Scheduled.task
+
+    def done(self, n):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(n)["state"] = "done"
+            s.dirty = True
+
+    def test_added_after_another_says_it_needs_a_start(self):
+        self.add("Fix the video")
+        v = self.add("File the upstream issue", after="1")
+        self.assertIs(v["starts_by_itself"], False)
+        self.assertIn('won\'t start by itself, even once "Fix the video" is done', v["not_started"])
+        self.assertIn("shepherdr-task start APP-2", v["not_started"])
+        self.done(1)
+        self.assertEqual(self.tick_at(int(__import__("time").time() * 1000)), [])  # only added: nothing starts it
+        self.assertEqual(self.task(2)["state"], "todo")
+
+    def test_started_as_it_says_it_starts_by_itself_once_the_other_is_done(self):
+        self.add("Fix the video")
+        self.add("File the upstream issue", after="1")
+        out = self.run_cmd(self.commands.cmd_start, id="2", space="sp2", parent="t8")
+        self.assertTrue(out["queued"])
+        self.assertEqual(self.started, [])
+        self.done(1)
+        self.assertEqual(self.tick_at(int(__import__("time").time() * 1000)), ["APP-2"])
+        self.assertEqual(self.started, [("APP-2", ["claude"], "sp2", "t8")])
+
+    def test_plain_and_scheduled_adds(self):
+        v = self.add("Plain")
+        self.assertIs(v["starts_by_itself"], False)
+        self.assertNotIn("not_started", v)
+        v = self.add("Later", in_="1h", after="1")
+        self.assertIs(v["starts_by_itself"], True)  # its time queues it
+        self.assertNotIn("not_started", v)
+
+    def test_text_output_says_it(self):
+        self.add("Fix the video")
+        args = dict(folder=self.folder, json=False, id=None, title="Release", prompt=None, prompt_file=None, here=False,
+                    worktree=False, after="Fix the video", space=None, at=None, in_=None, agent=None, model=None,
+                    effort=None, argv=None, parent=None, now=False, base=None, start_notes=None, finish_notes=None, set=None)
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.commands.cmd_add(self.argparse.Namespace(**args))
+        self.assertIn("It stays in To do and won't start by itself", out.getvalue())
+
+    def test_the_assistant_is_told_to_start_it(self):
+        # pinned here: a template that goes into briefs can't carry a fork: comment (AGENTS.md)
+        with open(os.path.join(ROOT, "templates", "assistant.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("`add` alone never starts anything, `--after` or not", text)
+        self.assertIn("Say it will start by itself only once `start` answered that it is queued.", text)
+
+    def test_edit_after_on_a_task_not_started_says_it_too(self):
+        self.add("Fix the video")
+        self.add("Release")
+        v = self.run_cmd(self.commands.cmd_edit, id="2", after="1")
+        self.assertIn("shepherdr-task start APP-2", v["not_started"])
+        self.run_cmd(self.commands.cmd_start, id="2")
+        v = self.run_cmd(self.commands.cmd_edit, id="2", after="1")  # queued: it starts by itself already
+        self.assertNotIn("not_started", v)
+
+
 class FastOffIsSaid(unittest.TestCase):
     """SHEP-41: a worker with Fast off runs standard even when config.toml sets service_tier."""
 
