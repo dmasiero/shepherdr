@@ -1223,6 +1223,43 @@ class LocalEdits(unittest.TestCase):
         res["files"]["x"] = "behind"
         self.assertEqual(machines._verdict(res)[0], "drift")   # anything else still says so
 
+    def test_an_earlier_shepherdr_default_there_gets_this_one(self):
+        # fork: (Role instructions stay current) one Shepherdr itself shipped or wrote (shipped.py) is no one's edit
+        from shepherdr_task import shipped, templates
+        home = scratch(self)
+        rel = ".config/herdr-core/templates/worker.md"
+        os.makedirs(os.path.join(home, os.path.dirname(rel)))
+        old = templates.TEMPLATE_HEADS["worker"] + templates.WORKER_MD_BEFORE_NAME.strip() + "\n"
+        kinds = {"worker": old, "edited": old + "- my own rule\n"}
+        for kind, text in kinds.items():
+            with open(os.path.join(home, rel), "w") as f:
+                f.write(text)
+            payload = install_payload(rel, b"shepherdr's worker\n")
+            payload["files"][0].update(protect=True, shipped={"heads": sorted(shipped.HEADS["worker"]), "bodies": sorted(shipped.BODIES["worker"])})
+            r = subprocess.run([sys.executable, "-c", machines.INSTALL], input=json.dumps(payload),
+                               env={"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin")}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            res = json.loads(r.stdout.splitlines()[-1])
+            with open(os.path.join(home, rel)) as f:
+                now = f.read()
+            if kind == "worker":
+                self.assertEqual((res["files"][rel], now), ("installed", "shepherdr's worker\n"))
+                with open(os.path.join(home, rel + ".bak")) as f:
+                    self.assertEqual(f.read(), old)   # the old copy kept beside it
+            else:
+                self.assertEqual((res["files"][rel], now), ("changed there", text))
+
+    def test_the_sync_sends_a_template_s_earlier_defaults(self):
+        from unittest import mock
+        from shepherdr_task import shipped
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "worker.md"), "w") as f:
+                f.write("x\n")
+            with mock.patch.object(machines, "TEMPLATES", d):
+                f = next(x for x in machines.manifest()["files"] if x["path"].endswith("templates/worker.md"))
+        self.assertTrue(f["protect"])
+        self.assertEqual(set(f["shipped"]["bodies"]), set(shipped.BODIES["worker"]))
+
     def test_sync_says_up_to_date_with_the_edits_kept(self):
         import io
         from contextlib import redirect_stdout

@@ -1818,3 +1818,81 @@ class DoctorSyncedMachines(unittest.TestCase):
         got = mod.machines_needing_fix(root)
         self.assertEqual(got, ["vm-demo needs a fix (its last sync): its link leads to 'default'. "
                                "`shepherdr-task machines sync vm-demo` checks again"])
+
+
+def _read_text(p):
+    with open(p) as f:
+        return f.read()
+
+
+class EarlierDefaults(unittest.TestCase):
+    """fork (Role instructions stay current): a role template whose text Shepherdr itself shipped or wrote (its rename
+    and migrations rewrote unedited defaults without telling the install record) is updated like an unedited one, the
+    old copy backed up and said, and an earlier update's .new goes; a real edit is still kept with the .new beside it."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="shepherdr-defaults-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        run("install", "--root", self.root, "--yes")
+        self.tpl = os.path.join(self.root, ".config/herdr-core/templates/worker.md")
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import templates
+        # an earlier worker default, as instructions() writes it over an older one (head + body), in the rename's words
+        self.old = templates.TEMPLATE_HEADS["worker"] + templates.WORKER_MD_BEFORE_NAME.strip() + "\n"
+        with open(self.tpl, "w") as f:
+            f.write(self.old)
+        with open(self.tpl + ".new", "w") as f:
+            f.write("an earlier update's copy\n")
+
+    def test_an_earlier_default_is_updated_backed_up_and_said(self):
+        out = run("install", "--root", self.root, "--yes").stdout
+        self.assertEqual(_read_text(self.tpl), _read_text(os.path.join(ROOT, "templates", "worker.md")))
+        self.assertFalse(os.path.exists(self.tpl + ".new"), "the earlier update's .new goes")
+        m = re.search(r"updated \.config/herdr-core/templates/worker\.md: it was an earlier Shepherdr default, not your edit; "
+                      r"the old copy is kept as (\S+)", out)
+        self.assertTrue(m, out)
+        self.assertEqual(_read_text(m.group(1)), self.old)
+        self.assertNotIn("changed since install", run("doctor", "--root", self.root).stdout)
+
+    def test_a_real_edit_is_still_kept(self):
+        with open(self.tpl, "a") as f:
+            f.write("- My own rule.\n")
+        out = run("install", "--root", self.root, "--yes").stdout
+        self.assertIn("kept your .config/herdr-core/templates/worker.md; Shepherdr's is beside it as worker.md.new", out)
+        self.assertTrue(_read_text(self.tpl).endswith("- My own rule.\n"))
+        self.assertEqual(_read_text(self.tpl + ".new"), _read_text(os.path.join(ROOT, "templates", "worker.md")))
+
+
+class ShippedTemplates(unittest.TestCase):
+    """fork: shepherdr_task/shipped.py lists every template text Shepherdr shipped or wrote (scripts/shipped_templates.py)."""
+
+    def setUp(self):
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import shipped
+        self.shipped = shipped
+
+    def test_the_lists_hold_every_text_shepherdr_shipped_or_wrote(self):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "shipped_templates.py"), "--check"],
+                           capture_output=True, text=True, timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr + "\nrun python3 scripts/shipped_templates.py to add them")
+
+    def test_todays_are_ours_and_an_edit_is_not(self):
+        for role in self.shipped.ROLES:
+            with open(os.path.join(ROOT, "templates", f"{role}.md")) as f:
+                text = f.read()
+            self.assertTrue(self.shipped.ours(role, text), role)
+            self.assertTrue(self.shipped.ours(role, text.encode().replace(b"\n", b"\r\n")), role)
+            self.assertFalse(self.shipped.ours(role, text + "- mine\n"), role)
+            self.assertFalse(self.shipped.ours(role, text.replace("command: claude", "command: codex")), role)
+        self.assertFalse(self.shipped.ours("assistant", b"\xff\xfe"))
+        self.assertFalse(self.shipped.ours("other", "anything"))
+
+    @unittest.skipUnless(subprocess.run(["git", "-C", ROOT, "cat-file", "-e", "13491b8b"], capture_output=True).returncode == 0,
+                         "needs the repo's history")
+    def test_the_dec_2_rewrite_of_the_nov_27_defaults_is_ours(self):
+        """What the rename's step_templates left on Doug's machines: 13491b8b's templates in today's names."""
+        from shepherdr_task import rename
+        for role in self.shipped.ROLES:
+            text = subprocess.run(["git", "-C", ROOT, "show", f"13491b8b:templates/{role}.md"], capture_output=True, text=True).stdout
+            self.assertTrue(rename.old_in(text), role)
+            self.assertTrue(self.shipped.ours(role, rename.modern(text)), role)
