@@ -1224,7 +1224,7 @@ class LocalEdits(unittest.TestCase):
         self.assertEqual(machines._verdict(res)[0], "drift")   # anything else still says so
 
     def test_an_earlier_shepherdr_default_there_gets_this_one(self):
-        # fork (Role instructions stay current): one Shepherdr itself shipped or wrote (shipped.py) is no one's edit
+        # fork: (Role instructions stay current) one Shepherdr itself shipped or wrote (shipped.py) is no one's edit
         from shepherdr_task import shipped, templates
         home = scratch(self)
         rel = ".config/herdr-core/templates/worker.md"
