@@ -2116,6 +2116,39 @@ class NoFalseNeedsYou(unittest.TestCase):
         self.held({"tool_name": "Bash", "tool_input": {"command": "x"}, "turn_id": "u1", "transcript_path": log})
         self.assertIsNone(self.agents.held_ask("t1"))
 
+    def test_a_codex_permission_from_a_running_cell_holds_while_its_model_works_on(self):
+        """Codex news stop flapping: a Codex worker in code mode asks a permission from a cell ("npm run proof:server"),
+        the cell yields ("Script running with cell ID 16") with the ask still on the card, and its model works on in
+        other cells. Its new answers are no sign it went past the ask: held until the cell ends or its turn does.
+        Dec 17's Hotel room view read Working again a minute later while the card still waited, each time."""
+        working = [dict(self.idle[0], status={"state": "working"})]
+        at = self.clock - 120_000
+        out = lambda t, call, text: (t, "response_item", {"type": "custom_tool_call_output", "call_id": call,
+                                                          "output": [{"type": "input_text", "text": text}]})
+        asked = [(at - 300, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": "c16", "input": "status; proof server"}),
+                 out(at + 31_000, "c16", "Script running with cell ID 16\nWall time 31.0 seconds\nOutput:\n"),
+                 (at + 31_001, "event_msg", {"type": "token_count"}),
+                 (at + 84_000, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": "c17", "input": "write a file"}),
+                 out(at + 84_100, "c17", "Script completed\nWall time 0.0 seconds\nOutput:\n"),
+                 (at + 84_101, "event_msg", {"type": "token_count"}),
+                 (at + 90_000, "response_item", {"type": "function_call", "name": "wait", "call_id": "w1", "arguments": '{"cell_id":"16","yield_time_ms":1}'}),
+                 (at + 90_001, "response_item", {"type": "function_call_output", "call_id": "w1", "output": "Script running with cell ID 16\nWall time 0.0 seconds"}),
+                 (at + 90_002, "event_msg", {"type": "token_count"}),
+                 (at + 95_000, "response_item", {"type": "message", "role": "assistant", "content": []})]
+        ask = {"tool_name": "Bash", "tool_input": {"command": "npm run proof:server -- --stage hotel"}, "turn_id": "u1"}
+        self.held(dict(ask, transcript_path=self.codex_log(asked)), ago_s=120)
+        self.assertEqual(self.status(working)[:2], ("needs", "asks"))
+        # the cell ended (a wait on it no longer says running) and its model answered again: it went on
+        ended = asked + [(at + 100_000, "response_item", {"type": "function_call", "name": "wait", "call_id": "w2", "arguments": '{"cell_id":"16"}'}),
+                         (at + 100_001, "response_item", {"type": "function_call_output", "call_id": "w2", "output": "Script failed\nrejected"}),
+                         (at + 100_002, "event_msg", {"type": "token_count"}),
+                         (at + 104_000, "response_item", {"type": "message", "role": "assistant", "content": []})]
+        self.held(dict(ask, transcript_path=self.codex_log(ended)), ago_s=120)
+        self.assertEqual(self.status(working), ("working", None, None))
+        # its turn ended with the cell still running: it went on too
+        self.held(dict(ask, transcript_path=self.codex_log(asked + [(at + 110_000, "event_msg", {"type": "task_complete", "turn_id": "u1"})])), ago_s=120)
+        self.assertIsNone(self.agents.held_ask("t1"))
+
     def test_an_ask_from_before_ready_never_holds_a_ready_task(self):
         """#1539: a Codex approval cancelled, its hook still waiting and its log never saying so; then its agent said
         ready: the task stayed Needs you (asks). An ask from before ready is stale (its agent went on to say ready);
@@ -10162,6 +10195,9 @@ class AcceptCommandNews(unittest.TestCase):
             p = mock.patch.object(mod, name, value)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(news, "WORKING_SETTLE_MS", -1, create=True)  # fork: Codex news stop flapping
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_told_once(self):
         self.news.news_pass({})                     # a first look: old news isn't news
@@ -10279,6 +10315,85 @@ class NoFalseWorkingAgain(unittest.TestCase):
         self.ask(pid=dead.pid)
         self.at(0.25)
         self.assertEqual(self.told(), [], "no live hook: nothing asks")
+
+
+class CodexNewsStopFlapping(unittest.TestCase):
+    """Dec 17: two Codex workers (code mode) asked ~36 permissions on their chat's card in 50 minutes, each answered on
+    the web, while their models worked on in other cells. Their space's Assistant got "needs you: Building the window
+    views" (the status line, not what was asked) and 17 "working again" lines, most about a wait it never heard of.
+    Now: told it needs you once, with the permission; working again once the work has lasted, only after a wait it was
+    told of. Through the real news_pass and task_status; a throwaway news file and app home, hc is never run."""
+
+    setUp_news = AcceptCommandNews.setUp
+    setUp_base = NoFalseWorkingAgain.setUp
+    write_log = NoFalseWorkingAgain.write_log
+    told = NoFalseWorkingAgain.told
+    at = NoFalseWorkingAgain.at
+
+    def setUp(self):
+        self.setUp_base()
+        import shepherdr_task.news as news
+        for name, value in (("NEWS_SETTLE_MS", 5000), ("WORKING_SETTLE_MS", 45000)):  # as they are: this is about timing
+            p = self.mock.patch.object(news, name, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        self.worker.update(foreground={"name": "codex"}, labels={"shepherdr.role": "worker", "shepherdr.agent": "codex"})
+        self.task["progress"] = {"text": "Building the window views", "at": self.clock - 120_000, "set": self.clock - 120_000}
+
+    def ask(self, minutes, command="git fetch"):
+        """A Codex permission on the card, asked at this many minutes (its hook alive: this test's pid)."""
+        at = 1_797_401_678_000 + int(minutes * 60_000)
+        p = os.path.join(self.req, f"t1.{at // 1000}.{os.getpid()}.json")
+        with open(p, "w") as f:
+            json.dump({"tool_name": "Bash", "tool_input": {"command": command}, "turn_id": "u1"}, f)
+        os.utime(p, (at / 1000, at / 1000))
+        return p
+
+    def test_back_to_back_permissions_are_told_once(self):
+        self.at(-1)                                   # a first look: working
+        first = self.ask(0)
+        self.at(0.1)
+        self.at(0.25)
+        self.assertEqual(len(self.told()), 1)
+        self.assertIn('event="needs-you"', self.told()[0])
+        self.assertIn("needs you: Run: git fetch", self.told()[0], "what it asks, not its status line from before")
+        os.remove(first)                              # allowed on the web; its next one 10 s later
+        self.at(0.5)
+        second = self.ask(0.65, "npm run proof:server")
+        self.at(0.75)
+        self.at(1.0)
+        self.assertEqual(len(self.told()), 1, "still on permissions: nothing new to tell")
+        os.remove(second)
+        self.at(1.25)                                 # working again, not yet for long
+        self.assertEqual(len(self.told()), 1)
+        self.at(1.5)
+        self.at(2.0)
+        self.assertEqual(len(self.told()), 2)
+        self.assertIn('event="working-again"', self.told()[1])
+        # a card answered within seconds: its "needs you" never went, so no "working again" about it either
+        third = self.ask(3.0)
+        self.at(3.02)
+        os.remove(third)
+        self.at(3.1)
+        self.at(4.5)
+        self.assertEqual(len(self.told()), 2)
+        # the next real wait is told again, once
+        self.ask(5.0)
+        self.at(5.1)
+        self.at(5.25)
+        self.at(6.0)
+        self.assertEqual(len(self.told()), 3)
+        self.assertIn('event="needs-you"', self.told()[2])
+
+    def test_a_line_set_after_the_ask_is_its_reason(self):
+        """The agent's own status line still says why when it set it after asking ("Needs your OK to fetch")."""
+        self.at(-1)
+        self.ask(0)
+        said = 1_797_401_678_000 + 5_000  # 5 s after it asked
+        self.task["progress"] = {"text": "Needs your OK to fetch", "at": said, "set": said}
+        self.at(0.1)
+        self.at(0.25)
+        self.assertIn("needs you: Needs your OK to fetch", self.told()[0])
 
 
 class TildeNewsGoesToEverything(AcceptCommandNews):

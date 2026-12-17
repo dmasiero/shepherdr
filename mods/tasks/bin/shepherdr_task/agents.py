@@ -758,6 +758,35 @@ def _hook_alive(name):
     return True
 
 
+# fork: Codex news stop flapping: Codex's code mode runs a command in a cell that can yield ("Script running with
+# cell ID 16") while it still runs, and its model works on meanwhile. A permission asked from such a cell keeps waiting
+# on the person's card while the model answers again, so a new answer is no sign it went on past the ask while a cell
+# is still running: only its turn's end is, or the cell's end (a wait on it that no longer says running).
+CODEX_CELL_RUNNING = re.compile(r"Script running with cell ID (\S+)")
+
+
+def _codex_cells(p, cells, waits):
+    """Keeps cells (the ids of Codex code-mode cells still running) and waits (call id -> the cell it waits on) up to
+    date with one rollout row's payload p."""
+    kind = p.get("type")
+    if kind in ("function_call", "custom_tool_call"):
+        try:
+            args = json.loads(p.get("arguments") or "{}")
+        except (TypeError, ValueError):
+            args = {}
+        if isinstance(args, dict) and args.get("cell_id") is not None:
+            waits[p.get("call_id")] = str(args["cell_id"])
+    elif kind in ("function_call_output", "custom_tool_call_output"):
+        out = p.get("output")
+        if isinstance(out, list):
+            out = " ".join(str(x.get("text") or "") for x in out if isinstance(x, dict))
+        running = CODEX_CELL_RUNNING.search(str(out or "")[:400])
+        if running:
+            cells.add(running.group(1))
+        elif waits.get(p.get("call_id")) is not None:
+            cells.discard(waits[p.get("call_id")])
+
+
 def moved_on(req, at):
     """#1077 #1097 #1139: the agent went on past the ask its hook made at `at` (ms), the hook still waiting
     (its log: the request's transcript_path). Codex: its turn ended (task_complete, turn_aborted), or its
@@ -768,9 +797,11 @@ def moved_on(req, at):
         return False
     rows = log_tail(log, 262144)
     sampled, use, msg, past = False, None, None, False
+    cells, waits = set(), {}  # fork: Codex news stop flapping: its code mode's cells still running, and its waits on them
     for d in rows:
         p = d.get("payload") or {}
         if d.get("type") in ("event_msg", "response_item"):
+            _codex_cells(p, cells, waits)
             when = _ms(d.get("timestamp")) if d.get("timestamp") else None
             if when is None or when < at + HELD_SETTLE_MS:
                 continue
@@ -778,7 +809,8 @@ def moved_on(req, at):
                 return True
             if d["type"] == "event_msg" and p.get("type") == "token_count":
                 sampled = True
-            elif sampled and p.get("type") in ("function_call", "custom_tool_call", "message") and p.get("role", "assistant") == "assistant":
+            elif sampled and p.get("type") in ("function_call", "custom_tool_call", "message") and p.get("role", "assistant") == "assistant" \
+                    and not cells:
                 return True
             continue
         if d.get("isSidechain") or d.get("type") not in ("assistant", "user"):

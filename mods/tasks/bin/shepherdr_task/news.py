@@ -34,6 +34,9 @@ from .output import line, minutes, view
 NEWS = os.path.join(STORE, ".news.json")
 NEWS_SETTLE_MS = 5000          # a line waits this long for others of the same moment
 NEWS_KEEP_MS = 6 * 3600000     # undelivered (no Assistant to tell) this long: dropped
+# fork: Codex news stop flapping: "working again" after a wait its Assistant was told of goes once the work has lasted
+# this long: a Codex worker answered on one permission card often asks the next a few seconds later.
+WORKING_SETTLE_MS = 45000
 QUIET_MS = 20 * 60000          # Working with nothing happening this long: stalled
 
 
@@ -106,6 +109,8 @@ def untold(t):
 
 # Lines that stand apart: neither replaced by a newer word on the same task nor dropped when it moved on.
 APART = {"accept-failed", "told"}
+# fork: Codex news stop flapping: the waits on the person told once (a question or permission, a reply)
+WAITS = ("asks", "reply")
 
 
 def accept_failed(t):
@@ -143,6 +148,12 @@ def news_pass(report, folder=None):
     except (OSError, ValueError):
         state = {}
     seen, outbox, quiet = state.setdefault("seen", {}), state.setdefault("outbox", []), state.setdefault("quiet", {})
+    # fork: Codex news stop flapping: {task: the wait ("asks", "reply") its Assistant was last told it needs you for,
+    # or "on" once told of anything else}. Told it needs you, it isn't told again until it was told the task went on;
+    # "working again" from a wait isn't told after "on" (a wait it never heard of). No record yet (a list news looked
+    # at before this): as before. A Codex worker asked ~36 permissions on its card in 50 minutes, and its Assistant
+    # heard 17 "working again" lines, most about a wait it never heard of.
+    told_wait = state.setdefault("told", {})
     # 3.2.8: news of a task in this computer's own ~ space goes to Everything beside it, which keeps every task's news
     # (once: the overview skips what Everything had itself); the ~ space's Assistant is never told it too.
     here = core_spaces()
@@ -221,6 +232,8 @@ def news_pass(report, folder=None):
                 if told:
                     t["told_sent"] = now()
                     s.dirty = True
+                if first:  # fork: Codex news stop flapping: how it is at a first look counts as known
+                    told_wait[key] = v["needs"] if v["status"] == "needs" and v.get("needs") in WAITS else "on"
                 if (first and not failed and not told) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
@@ -234,7 +247,9 @@ def news_pass(report, folder=None):
                                                  or wait_cleared):
                     event = "working-again"
                 # A schedule's run that ended quietly (ready --nothing / --told) is no "done" news: nothing, or its own words.
-                if event and (prev or {}).get("status") != v["status"] and not t.get("quiet"):
+                if event and (prev or {}).get("status") != v["status"] and not t.get("quiet") \
+                        and not (event == "needs-you" and v.get("needs") in WAITS and told_wait.get(key) in WAITS) \
+                        and not (event == "working-again" and wait_cleared and told_wait.get(key) == "on"):  # fork
                     words = "its earlier question or wait has cleared" if event == "working-again" and wait_cleared else None
                     lines.append((event, news_line(s, t, v, event, words)))
                 if stall and stall[0] != (prev or {}).get("stall"):
@@ -248,11 +263,15 @@ def news_pass(report, folder=None):
                     outbox[:] = [x for x in outbox if not (x["key"] == key and not APART & {ev, x["event"]}
                                                            and (x["event"] == ev or ev != "stalled"))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
-                                   "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), **({"since": tip} if tip and ev == "needs-you" else {})})
+                                   "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), **({"since": tip} if tip and ev == "needs-you" else {}),
+                                   # fork: Codex news stop flapping: what it waits for, and a wait cleared settles longer
+                                   **({"needs": v.get("needs")} if ev == "needs-you" else {}),
+                                   **({"settle": WORKING_SETTLE_MS} if ev == "working-again" and wait_cleared else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}
             for k in [k for k in mine if k not in ids and k != "_init"]:
                 mine.pop(k)
                 state.get("since", {}).pop(f"{s.slug}#{k}", None)  # fork
+                told_wait.pop(f"{s.slug}#{k}", None)  # fork
     report.setdefault("news", [])
     # Still true? A line whose task moved on since (or was removed) goes unsaid.
     def holds(x):
@@ -262,14 +281,20 @@ def news_pass(report, folder=None):
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     outbox[:] = [x for x in outbox if holds(x) and now() - x["at"] < NEWS_KEEP_MS]
     for space in dict.fromkeys(x["space"] for x in outbox):
-        batch = [x for x in outbox if x["space"] == space]
-        if now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
+        # fork: Codex news stop flapping: a line that settles longer (working again) waits for its own time
+        batch = [x for x in outbox if x["space"] == space and now() - x["at"] >= x.get("settle", 0)]
+        if not batch or now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
             continue
         to = coordinator_in(space)
         k = hc_json("get", to) if to else None
         if to and news_send(to, "\n".join(x["text"] for x in batch)):
             outbox[:] = [x for x in outbox if x not in batch]
             state.setdefault("since", {}).update({x["key"]: x["since"] for x in batch if x.get("since")})  # fork: told
+            for x in batch:  # fork: Codex news stop flapping: the wait its Assistant now knows of, or none
+                if x["event"] == "needs-you" and x.get("needs") in WAITS:
+                    told_wait[x["key"]] = x["needs"]
+                elif x["event"] not in APART and x["event"] != "stalled":
+                    told_wait[x["key"]] = "on"
             report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
             # Kept for the main machine's home Assistant, which keeps every machine's overview.
             try:
