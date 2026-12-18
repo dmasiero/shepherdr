@@ -157,6 +157,9 @@ def rows(space, d=None, folder=None):
         reacting = (cfg.get("agents") or {}).get("reactions") is not False
         offering = (cfg.get("agents") or {}).get("feedback") is not False
         suggesting = (cfg.get("agents") or {}).get("suggestions") is not False
+        # fork: (Momentum space) how one is written, in its line: its instructions once lacked it and it made up a mark of
+        # its own. A chat going since before hears it as a changed setting (settings_pass), with no restart.
+        form = ', each on a line of its own, last in the reply: <hc suggest="…"/>' if bare(space) == "momentum" else ""
         from .feedback import feedback_repo
         repo = feedback_repo(d)
         return [
@@ -177,7 +180,7 @@ def rows(space, d=None, folder=None):
              "with why and its agent doesn't start)") if setup else "none", "on" if setup else "off", [("tasks", "setup")]),
             ("reactions", "Reactions", "on (react to some of the person's messages with one emoji)" if reacting
              else "off (never react to the person's messages)", "on" if reacting else "off", [("agents", "reactions")]),
-            ("suggestions", "Suggested replies", "on (end each reply with one to three replies the person would likely send next, or one per option, up to five, when it asks a question with options; each at most 30 characters; shown as bubbles to tap)"
+            ("suggestions", "Suggested replies", "on (end each reply with one to three replies the person would likely send next, or one per option, up to five, when it asks a question with options; each at most 30 characters" + form + "; shown as bubbles to tap)"
              if suggesting else "off (no suggested replies)", "on" if suggesting else "off", [("agents", "suggestions")]),
             ("feedback", "Feedback offers", f"on (offer once to file a Shepherdr problem as an issue on {repo}, only on the person's yes)"
              if offering else "off (never offer feedback for Shepherdr; file nothing)", "on" if offering else "off",
@@ -314,11 +317,14 @@ def settings_pass(report, quiet):
         json.dump({"mtime": mtime, "at": now()}, f)
     os.replace(tmp, STATE)
     from .news import news_send, READ
+    from . import momentum_chat
     d = read_settings()
     for addr in coordinators():
         k = hc_json("get", addr) or {}
         if k.get("state") != "live" or not is_coordinator(k):
             continue
+        if space_of(k) == momentum_chat.SPACE and momentum_chat.news_waits():
+            continue  # fork: (Momentum space) paused: nothing wakes its lead; told once it goes on
         labels = k.get("labels") or {}
         rs = rows(space_of(k), d)
         had = parse(labels.get(LABEL))

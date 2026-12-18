@@ -102,6 +102,21 @@ def keep_log(k):
     return got[1]
 
 
+def own_words(w):
+    """A first message without the instructions it starts with: today's, or the ones an earlier Shepherdr shipped (the
+    chat began before an update)."""
+    from .shipped import BODIES, digest
+    w = re.sub(r"\A[\s\S]*?^(?=<shepherdr-momentum event=\"run-started\")", "", w, flags=re.M)  # a run's start: no words of the person's
+    body = instructions()
+    if body and w.startswith(body):
+        return w[len(body):].strip()
+    if w.startswith("You are Momentum"):
+        for m in re.finditer(r"\n\s*\n|\Z", w):
+            if digest(w[:m.start()].strip()) in BODIES["momentum"]:
+                return w[m.end():].strip()
+    return w
+
+
 def words_since(log):
     """What the person wrote in this conversation, oldest first: Shepherdr's own messages (the run's start, news) and
     the instructions left out."""
@@ -111,10 +126,7 @@ def words_since(log):
         w = from_person(d)
         if not w:
             continue
-        w = w.strip()
-        body = instructions()
-        if body and w.startswith(body):
-            w = w[len(body):].strip()  # he wrote first: his words follow the instructions
+        w = own_words(w.strip())  # he wrote first: his words follow the instructions
         w = re.sub(r"<(shepherdr-[\w-]+)\b[^>]*>[\s\S]*?</\1\s*>|<system-reminder>[\s\S]*?</system-reminder>|<hc\b[^>]*/>", "", w).strip()
         if not w or w.startswith("<") or w == CARRY_ON or (out and out[-1] == w):
             continue

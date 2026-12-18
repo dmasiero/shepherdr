@@ -3,6 +3,7 @@
 // looked at, and compared with the design, without a single agent running.
 import type { Automation, Catalog, Chat, Config, Message, Place, SettingRow, Snapshot, Task } from '../shared/types.ts'
 import type { CallRow, Memory, Run } from '../shared/momentum.ts' // fork: Momentum
+import { Conversation } from '../../core/chat-log.js' // fork: (Momentum space) readWords
 
 const NOW = Date.now()
 const min = 60_000
@@ -342,6 +343,11 @@ const permQ = (by?: typeof byPhoto) => [a('I need an image library to resize the
 
 /** fork: (Momentum space) a run as its chat shows it: its quiet first line, what the lead picked, its report */
 const BRIEF = 'A Momentum run has started. The person is away.\n\nBudget: Normal, up to 4 pieces and 6 agent-hours.\nChoose the pieces from the memory, the spaces and their tasks, start them, and write the report at the end.'
+/** an agent's words as its log has them, read by the chat's own reader: its <hc …/> lines act or are hidden, never shown */
+function readWords(raw: string): Partial<Message> {
+  const c = new Conversation('claude') as any
+  return { text: c.agentText(raw), ...c.takeSuggest() }
+}
 export function runMessages(id: string, at: number, why: 'away' | 'manual', stage: 'start' | 'work' | 'report'): Message[] {
   const x = (k: string, m: Partial<Message>, min2 = 0): Message => ({ id: `${id}-${k}`, who: 'agent', at: at + min2 * min, ...m })
   return [
@@ -351,7 +357,7 @@ export function runMessages(id: string, at: number, why: 'away' | 'manual', stag
       x('n1', { news: { task: 'SHOP-16', ref: 'SHOP-16', mark: 'other', what: 'started', text: 'Updating 3 packages' } }, 5),
     ]),
     ...(stage !== 'report' ? [] : [
-      x('done', { text: 'This run is done. Two pieces are ready for you and one found nothing to do. The report says what changed and what I would do next.' }, 190),
+      x('done', readWords('This run is done. Two pieces are ready for you and one found nothing to do. The report says what changed and what I would do next.\n\n<hc suggest="Show me the checkout button"/>\n<hc suggest="Reviews first next time"/>\n<hc suggest="What did you skip?"/>'), 190),
       x('art', { artifact: { id: 'a-run', v: 1 } }, 190),
     ]),
   ]
