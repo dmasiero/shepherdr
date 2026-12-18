@@ -2,6 +2,7 @@
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
 import type { Automation, Catalog, Chat, Config, Message, Place, SettingRow, Snapshot, Task } from '../shared/types.ts'
+import type { CallRow, Memory, Run } from '../shared/momentum.ts' // fork: Momentum
 
 const NOW = Date.now()
 const min = 60_000
@@ -19,6 +20,44 @@ const P = { shop: 'p:mac-mini:shop', blog: 'p:mac-mini:blog', notes: 'p:mac-mini
 const FOLDER: Record<string, [string, string]> = { [EV]: ['/Users/sam', '~'], [P.shop]: ['/Users/sam/dev/shop', 'shop'], [P.blog]: ['/Users/sam/dev/blog', 'blog'], [P.notes]: ['/Users/sam/notes', 'notes'], [P.garden]: ['/home/sam/dev/garden-app', 'garden-app'], [P.vmShop]: ['/home/sam/clients/acme/shop', 'shop'], [P.vmRoot]: ['/home/sam/clients/acme/shop', 'shop'] }
 const work = (folder: string, name: string): Task['work'] => ({ name, folder, short: folder.replace(/^\/(Users|home)\/[^/]+/, '~'), repo: !['~', 'notes'].includes(name) })
 const task = (id: string, name: string, pl: string, status: Task['status'], x: Partial<Task> = {}): Task => ({ id, name, place: pl, asked: pl, status, state: status, on: pl === P.garden || pl === P.vmShop || pl === P.vmRoot ? 'vm' : 'mac-mini', created: '', age: '', work: FOLDER[pl] && work(...FOLDER[pl]), ...(FOLDER[pl] ? { taskFolder: FOLDER[pl][0] } : {}), agent: { chat: `${id}/worker`, role: 'worker', cli: pl === P.garden ? 'codex' : 'claude', status: status === 'need' ? 'need' : 'work', running: true, age: '', note: '' }, ...x })
+
+// fork: (Momentum) what two calls left, two runs, and the calls themselves (service/momentum/memory.ts's shapes)
+const call2 = { call: 'call-2', at: today(0) - 2 * day + 17 * hour }
+const call1 = { call: 'call-1', at: today(0) - 8 * day + 16 * hour }
+const run2 = today(0) - day + 13 * hour, run1 = today(0) - 2 * day + 13 * hour
+export const momentum: { memory: Memory; runs: Run[]; calls: (CallRow & { transcript: string })[] } = {
+  memory: {
+    version: 1, updated: run2,
+    bigPicture: [
+      { id: 'b-1', space: null, text: 'The shop comes first. The blog is how people find it, so work on it has to bring them to the shop. Anything new has to work on a phone first.', from: call2, before: [call1] },
+      { id: 'b-2', space: 'garden-app', text: 'Keep it small: it is a hobby until spring.', from: call1 },
+    ],
+    focuses: [
+      { id: 'f-checkout', space: 'shop', rank: 1, status: 'open', text: 'A checkout that works on a phone\nMost people buy on their phone, and the last step is where they leave.', from: call2, progress: [] },
+      { id: 'f-search', space: 'shop', rank: 2, status: 'open', text: 'Faster product search\nResults while you type. Today it takes half a second.', from: call2, before: [call1], progress: [] },
+      { id: 'f-read', space: 'blog', rank: 3, status: 'open', text: 'Posts that are easy to read\nDark code blocks and no broken links.', from: { edited: call2.at + day / 2 }, before: [call1], progress: [] },
+      { id: 'f-photos', space: 'garden-app', rank: 4, status: 'open', text: 'Photos of the beds\nOnly once the reminders are out.', from: call2, progress: [] },
+      { id: 'f-cart', space: 'shop', rank: 5, status: 'done', text: 'Right totals in the cart', from: call1, progress: [] },
+    ],
+  },
+  runs: [
+    { id: 'run-2', started: run2, ended: run2 + 4.6 * hour, why: 'away', budget: 'normal', agentHours: 4.6, stoppedBy: 'budget', page: null, pieces: [
+      { task: 'mac-mini/SHOP-15', title: 'Bigger checkout button on phones', space: 'shop', kind: 'focus', focus: 'f-checkout', agent: 'claude', model: 'opus', effort: 'high', status: 'working', hours: 1.4, note: 'Full width on phones. The cart page is next.' },
+      { task: 'mac-mini/SHOP-14', title: 'Switch payment provider', space: 'shop', kind: 'focus', focus: 'f-checkout', agent: 'claude', model: 'opus', effort: 'high', status: 'question', hours: 0.9, note: 'Which provider: Stripe, Adyen or Mollie?' },
+      { task: 'mac-mini/SHOP-12', title: 'Faster product search', space: 'shop', kind: 'focus', focus: 'f-search', agent: 'claude', model: 'opus', effort: 'high', status: 'ready', hours: 1.5, note: 'Results show in 80 ms, down from 400.' },
+      { task: 'mac-mini/BLOG-10', title: 'Fix typo on the About page', space: 'blog', kind: 'housekeeper', focus: null, agent: 'claude', model: 'sonnet', effort: 'low', status: 'ready', hours: 0.3, note: 'Clean-up. Two more typos fixed on the way.' },
+      { task: 'mac-mini/SHOP-3', title: "Last week's changes read again", space: 'shop', kind: 'housekeeper', focus: null, agent: 'claude', model: 'sonnet', effort: 'low', status: 'done', hours: 0.5, note: 'Code review. Two small notes, no bugs.' },
+    ] },
+    { id: 'run-1', started: run1, ended: run1 + 2 * hour, why: 'away', budget: 'light', agentHours: 1.8, stoppedBy: 'back', page: null, pieces: [
+      { task: 'mac-mini/SHOP-11', title: 'Fix cart rounding', space: 'shop', kind: 'focus', focus: 'f-cart', agent: 'claude', model: 'opus', effort: 'high', status: 'done', hours: 1.1, note: 'Totals add up to the cent.' },
+      { task: 'mac-mini/BLOG-6', title: 'Broken link check', space: 'blog', kind: 'focus', focus: 'f-read', agent: 'claude', model: 'opus', effort: 'medium', status: 'done', hours: 0.7, note: 'One link fixed.' },
+    ] },
+  ],
+  calls: [
+    { id: 'call-2', at: call2.at, minutes: 24, recap: 'The checkout on phones moved to first.\nSearch stays second. Photos wait until the reminders are out.', transcript: 'So, the checkout. I tried to buy something on my phone yesterday and the button was half off the screen. That goes first now.\n\nSearch is still worth it, results while you type.\n\nThe garden app can wait, it is a hobby until spring.' },
+    { id: 'call-1', at: call1.at, minutes: 41, recap: 'The first call: the big picture and two focuses.', transcript: 'Let me start with the big picture. The shop pays for everything else.' },
+  ],
+}
 
 export const tasks: Task[] = [
   // SHEP-348's six states on the repo line: own branch, no PR (SHOP-19); PR checks passed (SHOP-12), failed (SHOP-15),

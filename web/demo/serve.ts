@@ -14,7 +14,25 @@ import { loopbackLink, notRunning } from '../../service/local-pages.ts'
 // fork: (Videos spin instead of playing) the day's videos with the service's own headers (sandbox, Range)
 import { served } from '../../service/media.ts'
 import { VIEW_ID } from './data.ts'
-import { artifacts, catalog, chats as seed, config, EV, heavyChat, snapshot } from './data.ts'
+import { artifacts, catalog, chats as seed, config, EV, heavyChat, momentum as momentumDay, snapshot } from './data.ts'
+// fork: (Momentum) the memory changes by the service's own rules, in the demo's hands only
+import { addRuns, applyPatch, empty } from '../../service/momentum/memory.ts'
+const freshMomentum = () => { const d = structuredClone(momentumDay); addRuns(d.memory, d.runs); return d }
+let momentum = freshMomentum()
+async function momentumDemo(req: Request, path: string): Promise<Response> {
+  const none = /(?:^|;\s*)demo-case=empty/.test(req.headers.get('cookie') ?? '')
+  const id = path.split('/').pop()
+  const is = (kind: string) => path.includes(kind)
+  if (none) return Response.json(is('/runs') ? { runs: [] } : { memory: empty(), calls: [] })
+  if (path === '/api/momentum/runs') return Response.json({ runs: momentum.runs })
+  const one = is('/runs/') ? momentum.runs.find((r) => r.id === id) : is('/calls/') ? momentum.calls.find((c) => c.id === id) : null
+  if (one) return Response.json(is('/runs/') ? { run: one } : { call: one })
+  if (path !== '/api/momentum/memory') return Response.json({ error: 'not found' }, { status: 404 })
+  if (req.method === 'PATCH') {
+    try { momentum.memory = applyPatch(momentum.memory, await req.json()) } catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }) }
+  }
+  return Response.json({ memory: momentum.memory, calls: momentum.calls })
+}
 
 // fork: what "@~/" lists in the demo's message box (SHEP-50): each folder under a fictional home
 const DEMO_HOME: Record<string, string[]> = {
@@ -39,6 +57,7 @@ function resetDemo() {
   for (const mode of ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'heavy'] as const) state[mode] = structuredClone(snapshot(mode))
   for (const key of Object.keys(chats)) delete chats[key]
   Object.assign(chats, structuredClone(seed))
+  momentum = freshMomentum()
   n = 1000
 }
 
@@ -334,6 +353,7 @@ Bun.serve<Sock['data'], never>({
       const app = `${req.headers.get('origin') ?? url.origin}${url.pathname.slice(0, -'api/ws'.length)}`
       return server.upgrade(req, { data: { mode: c === 'empty' || c === 'down' || c === 'more' || c === 'long' || c === 'one' || c === 'five' || c === 'heavy' ? c : 'normal', watch: [], app } }) ? undefined : new Response('no', { status: 400 })
     }
+    if (/^\/api\/momentum\/(memory|runs)(\/|$)/.test(path)) return momentumDemo(req, path)
     if (path === '/api/screen/shot') return new Response(Bun.file(shotFile(url.searchParams.get('key') ?? '')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } })
     // a background shell's last lines (chat/jobs.tsx)
     if (path === '/api/activity' && url.searchParams.get('what') === 'job') return Response.json({ output: `  VITE v6.0.0  ready in 412 ms\n\n  ➜  Local:   http://127.0.0.1:5173/\n  page reload src/checkout.css (${new Date().toLocaleTimeString()})` })

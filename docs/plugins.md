@@ -22,6 +22,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | onebox | yes | One box for the tiles (an experiment): with two or more task chats side by side, one message box under the space's chat writes to whichever you choose ([below](#one-box-for-the-tiles)) | Every tile has its own box |
+| momentum-memory | yes | Momentum's memory and its runs' reports ([below](#momentums-memory)) | No memory page, no run report; runs and calls go on |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
 | diff | yes, off until switched on | Diff viewer: the Changes pane beside Tasks and Artifacts. What a task changed against its base, or what isn't committed in a space's folder, file by file; read only. A Ready card's files open there | No Changes button, pane or menu row |
@@ -85,6 +86,17 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - An empty box goes with you to the tile you open or focus. If its tile closes, it is the space's again once the cursor
   leaves it.
 - The rules are `web/src/one-box.ts`. In a real page: `bun web/demo/onebox-check.ts <demo URL>`.
+
+## Momentum's memory
+
+- One window with two pages: **Memory** (the big picture, the ranked focuses, your calls) and **Last run** (a run's pieces
+  by focus, then the Housekeeper's, its budget and why it stopped). The palette has both; Momentum's panel opens them.
+- Every line says where it came from: which call, when, or edited by you. The arrows change the order, the pen the words;
+  a focus can be marked as done or taken off, and put back.
+- A call updates the memory, it never replaces it. The same focus said again is moved or reworded, not doubled, and what
+  you changed after a call is never undone by that call.
+- The files are `momentum/` in Shepherdr's data (`memory.json`, `calls/`, `runs/`); `service/momentum/memory.ts` is the only
+  writer of `memory.json`. Other plugins open the pages by command: `momentum.memory.open`, `momentum.run.open` with a run's id.
 
 ## Screens
 
