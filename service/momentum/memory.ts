@@ -169,12 +169,14 @@ export function changeItem(m: Memory, id: string, p: { text?: string; space?: st
 export function addRuns(m: Memory, runs: Run[]): Memory {
   for (const run of runs) for (const p of run.pieces) {
     const f = p.kind === "focus" && p.focus ? m.focuses.find((x) => x.id === p.focus) : undefined;
-    if (!f) continue;
+    // fork: (Shepherdr review) one only starting has no task yet, only a stand-in name for it
+    if (!f || p.status === "starting") continue;
     const note = textIn(p.note) || textIn(p.title), at = run.ended ?? run.started;
     const had = f.progress.find((x) => x.run === run.id && x.task === p.task);
     if (had) { had.note = note; had.at = at; } else f.progress.push({ run: run.id, task: p.task, note, at });
   }
-  for (const f of m.focuses) f.progress = f.progress.sort((a, b) => a.at - b.at).slice(-KEPT_PROGRESS);
+  // (a stand-in name written down before that was seen to: no task is named so)
+  for (const f of m.focuses) f.progress = f.progress.filter((x) => !/^[0-9a-f]{8}$/.test(x.task)).sort((a, b) => a.at - b.at).slice(-KEPT_PROGRESS);
   return m;
 }
 

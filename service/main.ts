@@ -41,7 +41,7 @@ import { act, findMachines, hc as hcRun, shepherdrTask } from "./actions.ts"; //
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
-import { keep, served as fileResponse, smaller } from "./media.ts";
+import { keep, served as fileResponse, smaller, uploadName } from "./media.ts"; // fork: uploadName (Shepherdr review)
 import { Asks } from "./asks.ts";
 import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
@@ -1175,7 +1175,7 @@ const server = Bun.serve<{ who: string }>({
       if (!(f instanceof File) || f.size > 25 * 1024 * 1024) return json({ error: "A file of at most 25 MB." }, 400);
       const dir = ATTACH;
       mkdirSync(dir, { recursive: true });
-      const name = `web-${Date.now().toString(36)}-${(f.name || "file").replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "").slice(-80) || "file"}`;
+      const name = uploadName(f.name || "file"); // fork: (Shepherdr review)
       await Bun.write(join(dir, name), f);
       return json({ path: join(dir, name), name: f.name });
     }

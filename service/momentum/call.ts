@@ -26,7 +26,9 @@ export type Draft = { id: string; at: number; secs: number; notes: { s: number; 
   /** the wrap-up has words Claude hasn't taken into the lists yet (a spoken one, or a reply that failed) */
   owed: boolean;
   /** ended: only the saving is left */
-  ending?: boolean };
+  ending?: boolean;
+  /** fork: (Shepherdr review) the memory its lists were made from, and when: what the person changed on the memory page since stands */
+  knew?: { at: number; bigPicture: Record<string, string>; focuses: Record<string, string> } };
 /** what the page gets: the draft, what is going on now, and what went wrong last */
 export type CallView = Draft & { busy: Busy | null; error: string | null; saved?: boolean };
 export type Saved = { id: string; at: number; minutes: number; transcript: string; recap: string; wrapup: Line[]; applied: boolean };
@@ -139,8 +141,10 @@ export class AlignmentCalls {
   }
   recap(id: string) {
     return this.run(id, "recap", async () => {
-      const r = await this.deps.distil(this.ask(this.need(id)));
-      this.change(id, (d) => Object.assign(d, r, { focuses: named(r.focuses, []), wrapup: r.say ? [{ who: "momentum", text: r.say }] : [] }));
+      const asked = this.ask(this.need(id)), texts = (l: { id: string; text: string }[]) => Object.fromEntries(l.map((x) => [x.id, x.text]));
+      const knew: Draft["knew"] = { at: Date.now(), bigPicture: texts(asked.memory.bigPicture), focuses: texts(asked.memory.focuses) };
+      const r = await this.deps.distil(asked);
+      this.change(id, (d) => Object.assign(d, r, { knew, focuses: named(r.focuses, []), wrapup: r.say ? [{ who: "momentum", text: r.say }] : [] }));
     });
   }
   /** the wrap-up so far into the lists; say: Claude answers in it (a typed one) */
@@ -245,6 +249,19 @@ export class AlignmentCalls {
       const d = this.need(id), now = Date.now(), was = this.memory().read();
       const spaces = this.deps.spaces();
       const spaceOf = (s: string) => spaces.find((x) => x.toLowerCase() === s.replace(/^#/, "").toLowerCase()) ?? null;
+      // fork: (Shepherdr review) the memory page was used while this call was open: an entry the call only repeats stands as the
+      // person left it there, done or taken out included; its words change only if the call changed them
+      const k = d.knew;
+      const left = <T extends { id: string; space: string; text: string }>(said: T[], now: (Memory["bigPicture"][number] & { status?: string })[], then: Record<string, string> = {}): T[] =>
+        !k ? said : said.flatMap((x) => {
+          const m = now.find((y) => y.id === x.id), same = then[x.id] !== undefined && norm(titleOf(then[x.id]!)) === norm(titleOf(x.text));
+          if (!m) return same ? [] : [x];
+          if (!((m.touched ?? 0) > k.at)) return [x];
+          if (m.status && m.status !== "open") return [];
+          return same ? [{ ...x, text: m.text, space: m.space ?? "" }] : [x];
+        });
+      d.bigPicture = left(d.bigPicture, was.bigPicture, k?.bigPicture);
+      d.focuses = left(d.focuses, was.focuses, k?.focuses);
       // new entries get their ids in the draft first: End call again after a failed save finds them, never doubles them
       const known = new Set([...was.bigPicture, ...was.focuses].map((x) => x.id));
       for (const x of [...d.bigPicture, ...d.focuses]) if (!known.has(x.id)) x.id = fresh();
@@ -254,7 +271,7 @@ export class AlignmentCalls {
       // what a call leaves out stays in the memory, so what it took off is said: an open focus is dropped (with what it
       // got done), and a line of the big picture that no longer holds goes
       const named = new Set(focuses.map((f) => f.id));
-      const off = was.focuses.filter((f) => f.status === "open" && !named.has(f.id)).map((f) => ({ id: f.id, space: f.space, text: f.text, status: "dropped" as const }));
+      const off = was.focuses.filter((f) => f.status === "open" && !named.has(f.id) && (!k || f.id in k.focuses)).map((f) => ({ id: f.id, space: f.space, text: f.text, status: "dropped" as const }));
       const over = was.bigPicture.filter((b) => d.over?.includes(b.id) && !bigPicture.some((x) => x.id === b.id));
       const call: Saved = { id, at: d.at, minutes: Math.max(1, Math.round(d.secs / 60)), transcript: [d.transcript, ...d.notes.map((n) => `(typed) ${n.text}`)].filter(Boolean).join("\n"),
         recap: d.recap.join("\n\n"), wrapup: d.wrapup, applied: false };

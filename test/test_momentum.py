@@ -275,6 +275,126 @@ class Momentum(unittest.TestCase):
     def fail_(self):
         raise self.Fail("no room")
 
+    # ---- fork: (Shepherdr review) a start that goes wrong half way
+    def slow_(self, verb):
+        """That command does its work, but its answer comes too late (call()'s time limit)."""
+        was = self.call
+
+        def late(m, a):
+            v = was(m, a)
+            if a[0] == verb:
+                raise self.M.NoAnswer("shepherdr-task didn't answer.")
+            return v
+        return self.mock.patch.object(self.M, "call", late)
+
+    def test_a_start_that_answered_too_late_still_counts(self):
+        self.do("budget", "light")
+        self.running()
+        with self.slow_("start"), self.assertRaisesRegex(self.Fail, "still counts"):
+            self.piece()
+        self.assertEqual([p["task"] for p in self.run_["pieces"]], ["mini/W-1"])  # its agent is at work
+        self.round(self.clock + 10 * MIN)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual((self.run_["pieces"][0]["status"], self.run_["pieces"][0]["hours"] > 0), ("working", True))
+        self.piece()
+        with self.assertRaisesRegex(self.Fail, "budget is 2 pieces"):
+            self.piece()
+        self.do("pause")
+        self.assertEqual({x[1] for x in self.spoken("stop")}, {"W-1", "W-2"})
+
+    def test_a_start_that_answered_too_late_and_never_began_gives_its_place_back(self):
+        self.running()
+        was = self.call
+
+        def late(m, a):
+            if a[0] == "start":
+                raise self.M.NoAnswer("shepherdr-task didn't answer.")
+            return was(m, a)
+        with self.mock.patch.object(self.M, "call", late), self.assertRaises(self.Fail):
+            self.piece()
+        self.round(self.clock + 10 * MIN)  # still To do on its list
+        self.assertEqual(self.run_["pieces"], [])
+
+    def test_a_piece_whose_command_was_cut_off_never_holds_the_run_open(self):
+        self.running()
+        was = self.call
+        for verb in ("add", "start"):
+            def cut(m, a):
+                if a[0] == verb:
+                    raise KeyboardInterrupt  # its agent's CLI gave up on the command and ended it
+                return was(m, a)
+            with self.mock.patch.object(self.M, "call", cut), self.assertRaises(KeyboardInterrupt):
+                self.piece()
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["starting", "starting"])
+        self.report()
+        for i in range(1, 12):
+            self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.run_["pieces"]), ("waiting", []))
+
+    def test_switched_off_or_paused_while_a_piece_was_starting_stops_it_too(self):
+        for tap, late in (("pause", False), ("off", False), ("pause", True), ("off", True)):
+            with self.subTest(tap=tap, late=late):
+                if self.st != "off":
+                    self.do("off")
+                self.do("run-now")
+                rid, was, self.said = self.run_["id"], self.call, []
+
+                def starts(m, a):
+                    v = was(m, a)
+                    if a[0] == "start":
+                        self.as_lead = False  # the person's tap
+                        self.do(tap)
+                        self.as_lead = True
+                        if late:
+                            raise self.M.NoAnswer("shepherdr-task didn't answer.")
+                    return v
+                with self.mock.patch.object(self.M, "call", starts), self.redirect(self.io.StringIO()):
+                    try:
+                        self.piece()
+                    except self.Fail:
+                        self.assertTrue(late)
+                ref = f"W-{len(self.tasks)}"
+                self.assertEqual([x[1] for x in self.spoken("stop")], [ref])
+                self.assertNotEqual(self.M.run_of(rid)["pieces"][0]["status"], "starting")
+
+    def test_one_still_queued_when_the_hours_are_used_doesnt_start_any_more(self):
+        self.do("budget", "light")
+        self.running()
+        self.piece()
+        b = self.piece()["task"].split("/")[1]
+        self.tasks[b].update(state="queued", status="queued")
+        at = self.clock
+        for i in range(1, 125):
+            self.round(at + i * MIN)
+        self.assertEqual(self.run_["stoppedBy"], "budget")
+        self.assertEqual([x[1] for x in self.spoken("reopen")], [b])
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["working", "paused"])
+
+    def test_a_bigger_budget_picked_meanwhile_wraps_up_at_its_own_end(self):
+        self.do("budget", "light")
+        self.running()
+        self.piece(), self.piece()
+        at = self.clock
+        for i in range(1, 62):
+            self.round(at + i * MIN)
+        self.assertEqual((self.run_["stoppedBy"], len(self.spoken("reply"))), ("budget", 2))
+        self.do("budget", "normal")
+        self.assertIsNone(self.run_["stoppedBy"])  # it isn't used up any more
+        self.piece()
+        for i in range(62, 200):
+            self.round(at + i * MIN)
+        self.assertEqual((self.run_["stoppedBy"], len(self.spoken("reply"))), ("budget", 5))
+
+    def test_a_machine_that_doesnt_answer_is_asked_once_a_minute_not_every_round(self):
+        self.running()
+        self.piece(on="vm")
+        self.down.add("W-1")
+        self.round(self.clock + 2 * MIN)
+        self.said.clear()
+        for _ in range(8):  # two minutes of rounds
+            self.round(self.clock + 15000)
+        self.assertEqual(len(self.spoken("show")), 2)
+
     # ---- pause and resume
     def test_pause_stops_each_at_once_and_resume_carries_on_those(self):
         self.running()
@@ -772,6 +892,18 @@ class Momentum(unittest.TestCase):
         self.assertEqual((self.st, self.M.run_of("old-1")["page"], self.M.run_of("old-1")["lead"]["status"]), ("waiting", "page-9", "ready"))
         self.do("run-now")  # and the next one is the space's
         self.assertEqual((self.run_["lead"]["task"], len(self.opened)), ("chat:momentum", 1))
+
+    def test_nor_does_another_spaces_assistant_or_a_tasks_reviewer(self):
+        """fork: (Shepherdr review) herdr-core starts them with no SHEPHERDR_BROWSER_TASK: told by their terminal's labels."""
+        from shepherdr_task import launch
+        for labels in ({"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, {"shepherdr.role": "reviewer", "shepherdr.task": "app#1"},
+                       {"shepherdr.task": "app#1", "shepherdr.agent": "codex"}):
+            with self.mock.patch.object(launch, "caller_labels", lambda: labels):
+                for what in sorted(self.M.PERSON):
+                    with self.assertRaisesRegex(self.Fail, "Only the person", msg=f"{what} by {labels}"):
+                        self.do(what)
+        with self.mock.patch.object(launch, "caller_labels", lambda: {"shepherdr.space": "sp1"}):  # the person's own terminal in a space
+            self.assertEqual(self.do("on")["state"]["status"], "waiting")
 
     def test_an_agent_never_starts_one_either_way(self):
         self.do("on")

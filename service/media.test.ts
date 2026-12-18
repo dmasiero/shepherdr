@@ -3,7 +3,16 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keep, served, smaller, span, THUMB_FROM } from "./media.ts";
+import { answerFiles } from "./compat.ts";
+import { keep, served, smaller, span, THUMB_FROM, uploadName } from "./media.ts";
+
+// fork: (Shepherdr review)
+test("photos with one name in one moment are kept apart, and a name with no Latin letter keeps its ending", () => {
+  const names = ["image.jpg", "image.jpg", "image.jpg", "фото.png", "写真.HEIC", "../../.ssh/id", "a b.mov", ""].map((n) => uploadName(n, 1_700_000_000_000));
+  expect(new Set(names).size).toBe(8);
+  expect(names.map((n) => n.replace(/^web-[0-9a-z]+-/, ""))).toEqual(["image.jpg", "image.jpg", "image.jpg", "file.png", "file.HEIC", "ssh-id", "a-b.mov", "file"]);
+  expect(answerFiles(names.map((n) => `/x/${n}`).join("\n")).paths.length).toBe(8);
+});
 
 test("a Range header's span", () => {
   expect(span(null, 100)).toBe(null);

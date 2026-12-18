@@ -16,6 +16,18 @@ export const SAFE = { "content-security-policy": "sandbox; default-src 'none'; i
  *  spun forever). Scripts and forms stay off, so it still never runs as a page */
 export const MEDIA_SAFE = { ...SAFE, "content-security-policy": "sandbox allow-same-origin; default-src 'none'; media-src 'self'" };
 
+// fork: (Shepherdr review) several photos go up at once, and a phone calls many of them the same ("image.jpg"): each gets a
+// time of its own, or two in one millisecond were one file. A name with no Latin letter keeps its ending ("фото.png").
+let lastUpload = 0;
+/** the name a file from the message box is kept by: web-<time>-<name> (compat.ts answerFiles reads it back) */
+export function uploadName(name: string, now = Date.now()): string {
+  lastUpload = Math.max(now, lastUpload + 1);
+  const clean = (s: string) => s.replace(/[^\w.-]+/g, "-").replace(/^[-.]+/, "");
+  const end = /\.(\w{1,8})$/.exec(name)?.[1];
+  const kept = end && !clean(name.slice(0, -end.length - 1)) ? `file.${end}` : clean(name);
+  return `web-${lastUpload.toString(36)}-${kept.slice(-80) || "file"}`;
+}
+
 /** a Range header's one span of a file `size` bytes long: [start, end] (end included), "bad" when it can't be met, or
  *  null for none (the whole file) */
 export function span(range: string | null, size: number): [number, number] | "bad" | null {
