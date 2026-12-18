@@ -2,6 +2,8 @@
 // run, changed by the same taps. Every state can be looked at with /demo/momentum?status=running (away=0: started by
 // hand, no banner; on=0: with the switch off).
 import { argsOf, BUDGETS } from '../../service/momentum/state.ts'
+import type { Message } from '../shared/types.ts'
+import { runMessages } from './data.ts'
 import type { MomentumPiece, MomentumRun, MomentumShown, MomentumState, MomentumStatus } from '../shared/momentum-switch.ts'
 
 const min = 60_000
@@ -27,9 +29,19 @@ function show(status: MomentumStatus, away = true, on = status !== 'off') {
 
 const shown = (): MomentumShown => ({ state, run, last: last(), budgets: BUDGETS })
 
+/** fork: (Momentum space) what the app shows of it: whether one works, its pieces, and its chat's part of the run
+ *  (?status=running&stage=start: still choosing; ?status=waiting&stage=report: just over, its report in) */
+export function momentumNow(stage: string | null) {
+  const reported = !run && stage === 'report'
+  const why = run?.why ?? 'away', at = run?.started ?? Date.now() - 200 * min
+  const messages: Message[] = run || reported ? runMessages('run-3', at, why, reported ? 'report' : stage === 'start' || !run?.pieces.length ? 'start' : 'work') : []
+  return { atWork: state.status === 'running', pieces: run || reported ? (run && !run.pieces.length) || stage === 'start' ? [] : pieces().map((p) => p.task.split('/').pop()!) : [], messages, reported }
+}
+
 export async function momentumDemo(req: Request, url: URL): Promise<Response> {
   const want = url.searchParams.get('status')
   if (want) show(want as MomentumStatus, url.searchParams.get('away') !== '0', want !== 'off' && url.searchParams.get('on') !== '0')
+  if (want && run && url.searchParams.get('stage') === 'start') run.pieces = []
   if (req.method === 'POST') {
     const body = (await req.json().catch(() => ({}))) as any
     if (!argsOf(body)) return Response.json({ error: "Momentum doesn't know that." }, { status: 400 })

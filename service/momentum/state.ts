@@ -1,7 +1,7 @@
 // fork: (Momentum switch and runs) GET and POST /api/momentum: the switch as the page shows it, and the person's taps on it.
 // shepherdr-task's momentum.py owns the rules and writes state.json and runs/<id>.json; this only reads them (the page
 // asks every few seconds) and hands each tap on.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { momentumDir } from "../paths.ts";
 import type { MomentumRun, MomentumShown, MomentumState } from "../../web/shared/momentum-switch.ts";
@@ -16,6 +16,43 @@ export function shown(): MomentumShown {
   const state: MomentumState = { on: false, budget: "normal", status: "off", run: null, since: 0, awayMinutes: 30, ...read<MomentumState>("state.json") };
   return { state, run: run(state.run), last: run(state.lastRun), budgets: BUDGETS };
 }
+
+/* ---------- fork: (Momentum space) the space its runs are led from ---------- */
+
+/** Its own folder, made when it isn't there (shepherdr_task/momentum_chat.py folder()): never the home folder. */
+export function spaceFolder(): string {
+  const f = join(momentumDir(), "space");
+  mkdirSync(f, { recursive: true, mode: 0o700 });
+  return f;
+}
+
+/** The conversations its chat had, one a run, oldest first (momentum_chat.py keep_log): each shows above the next. */
+export function conversations(): { kind: string; path: string; terminal?: string }[] {
+  const l = read<{ logs?: any[] }>("chat.json")?.logs;
+  return (Array.isArray(l) ? l : []).filter((x) => typeof x?.path === "string" && x.path.startsWith("/") && ["claude", "codex"].includes(x.kind));
+}
+
+/** a piece's task as the model's rows name it: its machine (none: this one), its folder and its ref */
+export const pieceKey = (machine: string | null | undefined, folder: string | null | undefined, ref: string | null | undefined) => `${machine ?? ""}|${folder ?? ""}|${ref ?? ""}`;
+const RUNS_LISTED = 20;
+let seen: { at: number; from: string; pieces: Map<string, string> } | null = null;
+/** Each piece of its last runs, by pieceKey, with its run's id (a later one sorts after): what its Tasks list. */
+export function pieces(): Map<string, string> {
+  const from = momentumDir();
+  if (seen && seen.from === from && Date.now() - seen.at < 3000) return seen.pieces;
+  const out = new Map<string, string>();
+  let names: string[] = [];
+  try { names = readdirSync(join(from, "runs")).filter((n) => n.endsWith(".json")).sort().slice(-RUNS_LISTED); } catch {}
+  for (const n of names) {
+    const r = run(n.slice(0, -5));
+    for (const p of Array.isArray(r?.pieces) ? r.pieces : []) if (p?.task?.includes("/")) out.set(pieceKey((p as any).machine, (p as any).folder, p.task.slice(p.task.lastIndexOf("/") + 1)), r!.id);
+  }
+  seen = { at: Date.now(), from, pieces: out };
+  return out;
+}
+
+/** Whether a run is at work now (its row says so) */
+export const atWork = () => { const s = shown(); return s.state.status === "running" && !!s.run && !s.run.ended; };
 
 const ACTIONS = new Set(["on", "off", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"]);
 

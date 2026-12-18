@@ -143,6 +143,8 @@ clean='for v in $(env | sed -nE '"'"'s/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za
 # The role templates' folder herdr-core reads (#1182; core/paths.js TEMPLATES_SH).
 case "${XDG_CONFIG_HOME:-}" in /*) tdir="${XDG_CONFIG_HOME%/}/herdr-core/templates" ;; *) tdir="$HOME/.config/herdr-core/templates" ;; esac
 tpl=$tdir/assistant.md
+# fork: (Momentum space) its own instructions
+[ "$(get '.labels["shepherdr.coordinator.space"]')" = momentum ] && [ -f "$tdir/momentum.md" ] && tpl=$tdir/momentum.md
 # MCP Apps: the agent's stdio MCP servers behind shepherdr-mcp, the folder's own too (core/clean-env.js MCP_WRAP, the same
 # line; test_repo keeps them equal). shepherdr-mcp decides whether MCP Apps is on here; without it, the command as it was.
 mcpwrap='w=$(shepherdr-mcp --wrap -- "$@" 2>/dev/null) && [ -n "$w" ] && eval "set -- $w";'
@@ -165,7 +167,7 @@ if [ -n "${SHEPHERDR_RESTART_RESUME:-}" ] && [ -n "$argv" ]; then
   key=$(basename "${cmd[0]}") cmd[0]=$(where "${cmd[0]}")
   new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" --label "shepherdr.agent=$key" -- sh -c "$clean $widen $mcpwrap"' exec "$@"' shepherdr-clean "${cmd[@]}" | jq -r '.address // empty')
 elif [ -z "$argv" ] && [ "$role" = coordinator ] && [ -z "$own" ]; then
-  new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" assistant ${handoff:+"$handoff"} | jq -r .address)
+  new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" "$(basename "$tpl" .md)" ${handoff:+"$handoff"} | jq -r .address)
 else
   if [ -n "$own" ]; then
     own=${own#exec }

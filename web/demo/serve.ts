@@ -16,7 +16,7 @@ import { served } from '../../service/media.ts'
 // fork: (Alignment Call) its recap and wrap-up, with stand-ins for whisper, Claude and the voice
 import { demoCalls } from './call.ts'
 import { VIEW_ID } from './data.ts'
-import { artifacts, catalog, chats as seed, config, EV, heavyChat, momentum as momentumDay, snapshot } from './data.ts'
+import { artifacts, catalog, chats as seed, config, EV, heavyChat, MO_CHAT, momentum as momentumDay, snapshot } from './data.ts'
 // fork: (Momentum) the memory changes by the service's own rules, in the demo's hands only
 import { addRuns, applyPatch, changeItem, empty, mergeCall } from '../../service/momentum/memory.ts'
 const freshMomentum = () => { const d = structuredClone(momentumDay); addRuns(d.memory, d.runs); return d }
@@ -44,7 +44,25 @@ async function momentumDemo(req: Request, path: string): Promise<Response> {
   return Response.json({ memory: momentum.memory, calls: momentum.calls })
 }
 // fork: (Momentum switch and runs) its switch in the demo's hands: momentum.ts; /demo/momentum?status=<one> shows a state
-import { momentumDemo as switchDemo } from './momentum.ts'
+import { momentumDemo as switchDemo, momentumNow } from './momentum.ts'
+// fork: (Momentum space) and what the space shows of it: its row, its chat, its Tasks
+let spaceWas = '', stageWas: string | null = null
+function momentumSpace(stage: string | null) {
+  stageWas = stage
+  const now = momentumNow(stage), key = JSON.stringify({ ...now, messages: now.messages.map((m) => m.id) })
+  if (key === spaceWas) return
+  spaceWas = key
+  const seeded = (seed[MO_CHAT]?.messages ?? []).map((m) => m.id)
+  const c = chats[MO_CHAT]!
+  c.messages = [...c.messages.filter((m) => !m.id.startsWith('run-3-') || seeded.includes(m.id)), ...structuredClone(now.messages)]
+  each((snap) => {
+    snap.momentumAtWork = now.atWork
+    snap.tasks = snap.tasks.map((t) => (now.pieces.includes(t.id) ? { ...t, momentumRun: 'run-3', also: [...new Set([...(t.also ?? []), 'momentum'])] } : t.momentumRun === 'run-3' ? { ...t, momentumRun: undefined, also: t.also?.filter((x) => x !== 'momentum') } : t))
+    snap.last = { ...snap.last, [MO_CHAT]: now.reported ? 2 : 1 }
+    snap.read = { ...snap.read, [MO_CHAT]: 1 }
+  })
+  pushChat(MO_CHAT)
+}
 
 // fork: what "@~/" lists in the demo's message box (SHEP-50): each folder under a fictional home
 const DEMO_HOME: Record<string, string[]> = {
@@ -69,6 +87,7 @@ function resetDemo() {
   for (const mode of ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'heavy'] as const) state[mode] = structuredClone(snapshot(mode))
   for (const key of Object.keys(chats)) delete chats[key]
   Object.assign(chats, structuredClone(seed))
+  if (spaceWas) { spaceWas = ''; momentumSpace(stageWas) } // the switch keeps its state over a reload: the space too
   momentum = freshMomentum()
   n = 1000
 }
@@ -329,6 +348,7 @@ function action(a: Record<string, any>): unknown {
 }
 
 const PAGES: Record<string, string> = {
+  'a-run': '<h2>What got done</h2><p>Three pieces, 3.2 of 6 agent-hours.</p><h2>Ready for you</h2><p><b>Bigger checkout button on phones.</b> Full width under 600 px, in the cart too.</p><p><b>Product page reviews.</b> Stars and the three newest reviews under the price.</p><h2>Nothing to do</h2><p><b>Dependency check.</b> Everything is up to date.</p><h2>What I would do next</h2><p>Gift cards at checkout, your next focus.</p>', // fork: (Momentum space)
   'a-mock': `<h2>Your basket</h2><div class="r"><span>Garden gloves</span><span class="qty"><button id="m" aria-label="Fewer">−</button><b id="q">1</b><button id="p" aria-label="More">+</button></span></div><div class="r"><span>Total</span><b id="t">€12</b></div><button class="pay" id="pay">Pay now</button><p>A real page the agent made. You can use it here.</p><script>let q=1,paid=false;const u=()=>{document.getElementById('q').textContent=q;document.getElementById('t').textContent='€'+12*q;document.getElementById('pay').textContent=paid?'Paid':'Pay now'};m.onclick=()=>{q=Math.max(1,q-1);paid=false;u()};p.onclick=()=>{q++;paid=false;u()};pay.onclick=()=>{paid=!paid;u()}</script>`,
   // a long page with pictures beside its index.html: the panel shows all of it and scrolls to its end (SHEP-340)
   'a-picks': `<h2>Garden chair picks</h2><p>Five chairs under €200 that fit a small balcony, best first.</p><h2>The best matches</h2>${['Oak folding chair', 'Rattan lounger', 'Steel bistro chair', 'Teak deck chair', 'Rope swing seat'].map((t, i) => `<section class="pick"><h3>${i + 1}. ${t}</h3><img src="pic${(i % 4) + 1}.jpg" alt="${t}" width="640" height="400"><p>Folds flat, weatherproof, about €${120 + i * 15}. Delivery in a week.</p></section>`).join('')}<p>More: <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">a video review</a> · <a href="#end">to the end</a> · <a href="../../../../?artifact=a-mock">the basket</a></p><p id="end">That's the whole list.</p>`,
@@ -366,7 +386,11 @@ Bun.serve<Sock['data'], never>({
       return server.upgrade(req, { data: { mode: c === 'empty' || c === 'down' || c === 'more' || c === 'long' || c === 'one' || c === 'five' || c === 'heavy' ? c : 'normal', watch: [], app } }) ? undefined : new Response('no', { status: 400 })
     }
     if (/^\/api\/momentum\/(memory|runs)(\/|$)/.test(path)) return momentumDemo(req, path)
-    if (path === '/api/momentum' || path === '/demo/momentum') return switchDemo(req, url)
+    if (path === '/api/momentum' || path === '/demo/momentum') {
+      const r = await switchDemo(req, url)
+      if (req.method === 'POST' || path === '/demo/momentum') momentumSpace(url.searchParams.get('stage'))
+      return r
+    }
     if (path === '/api/screen/shot') return new Response(Bun.file(shotFile(url.searchParams.get('key') ?? '')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } })
     // a background shell's last lines (chat/jobs.tsx)
     if (path === '/api/activity' && url.searchParams.get('what') === 'job') return Response.json({ output: `  VITE v6.0.0  ready in 412 ms\n\n  ➜  Local:   http://127.0.0.1:5173/\n  page reload src/checkout.css (${new Date().toLocaleTimeString()})` })

@@ -14,7 +14,7 @@ import { SH, TEMPLATES_SH } from "../core/paths.js";
 
 const { relocateSettings, merge3 } = HC as any;
 const REL = ".herdr/shepherdr.json";   // the settings file: its old place, as a name (read and written through SH)
-const TEMPLATES = ["assistant.md", "worker.md", "reviewer.md"];
+const TEMPLATES = ["assistant.md", "worker.md", "reviewer.md", "momentum.md"];
 const TPL_REL = ".config/herdr-core/templates";   // a template's name here; on each machine it is where herdr-core reads it (#1182)
 const TPL_SH = TEMPLATES_SH + 'f="$SHEP_TEMPLATES/$(basename "$1")"; ';
 const BASE = join(DATA, "host-base.json");

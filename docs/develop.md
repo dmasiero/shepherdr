@@ -14,7 +14,7 @@ bin/shepherdr            the installer (install, update, uninstall, doctor); ./i
 bin/                     shepherdr-secret, shepherdr-browser, shepherdr-desktop, sync-shared
 herdr/open-shepherdr/    the one Herdr mod: an "Open Shepherdr" button
 hooks/                   the agents' question and permission hooks
-templates/               assistant.md, worker.md, reviewer.md: the agents' instructions (herdr-core templates)
+templates/               assistant.md, worker.md, reviewer.md, momentum.md: the agents' instructions (herdr-core templates)
 lib/addons.json          a marker 3.1's `shepherdr update` looks for; nothing reads it
 test/                    python tests: repo rules, the installer in throwaway roots, shepherdr-task
 ```

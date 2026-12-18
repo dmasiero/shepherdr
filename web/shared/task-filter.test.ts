@@ -108,3 +108,15 @@ test('no blank choices: a task with no space, machine or repo adds no empty row'
   // a blank pick kept from before is no row either
   expect(choices(s, 'space', { ...NO_FILTER, space: [''] }).some((c) => !c.id)).toBe(false)
 })
+
+// fork: (Momentum space) its Tasks are its runs' pieces, wherever they work, the latest run's first
+test("Momentum's space lists its runs' pieces only, the latest run first, with no chip to take that off", () => {
+  const led = { ...snap, momentum: 'momentum', places: [place('momentum', 'Momentum', 'mini'), ...snap.places],
+    tasks: snap.tasks.map((t) => ({ A: { ...t, also: ['momentum'], momentumRun: '2026-12-17-1' }, B: { ...t, also: ['momentum'], momentumRun: '2026-12-17-1' }, D: { ...t, also: ['momentum'], momentumRun: '2026-12-18-1' } } as Record<string, Task>)[t.id] ?? t) } as Snapshot
+  const at = (f: Partial<TaskFilter>) => filterTasks(led, { ...NO_FILTER, ...f }, 'momentum').map((t) => t.id).join('')
+  expect(at({})).toBe('DAB')
+  expect(at({ machine: ['mini'] })).toBe('AB')
+  expect(chipsOf(led, NO_FILTER, 'momentum')).toEqual([])
+  expect(filterOn(led, NO_FILTER, 'momentum')).toBe(false)
+  expect(filterTasks(led, NO_FILTER, 'shop').length).toBe(8)
+})

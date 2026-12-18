@@ -286,7 +286,7 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   }
   const labels = ["--label", "shepherdr.role=coordinator", "--label", `shepherdr.coordinator.space=${bare}`, "--label", `shepherdr.space=${bare}`];
   await trustFolder(hub, sp.machine ?? null, sp.folder); // fork: never the trust screen (SHEP-28)
-  const tpl = await execTemplate(hub, "assistant", sp.machine ?? null, compat.assistantPick?.(sp.id) ?? null);
+  const tpl = await execTemplate(hub, sp.id === SP.MOMENTUM ? "momentum" : "assistant", sp.machine ?? null, compat.assistantPick?.(sp.id) ?? null); // fork: (Momentum space) its own instructions
   // when it began to go in, by this clock: the page knows its message again in the chat by it, as any send's
   const at = Date.now();
   const r = await hc(["run", "--bg", "--json", "--no-parent", "--keep", ...(sp.machine ? ["--on", sp.machine] : []), ...(sp.folder ? ["--cwd", sp.folder] : []), ...labels, ...tpl.labels, tpl.name, task]);
@@ -453,6 +453,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   }
   const bar = () => sh!.value("spaces-chat") ?? {};
   const sec = (id: unknown) => (typeof id === "string" && id.startsWith("s:") ? id.slice(2) : null);
+  // fork: (Momentum space) it stays as it is, where it is
+  if (["move", "rename", "space-remove"].includes(b?.type) && (b.id ?? b.place) === SP.MOMENTUM) throw new Error(SP.MOMENTUM_STAYS);
   if (b?.type === "move" && typeof b.id === "string" && typeof b.to === "string" && sh) {
     const to = sec(b.to);
     await sh.set("spaces-chat", withMove(bar(), b.id, to, typeof b.before === "string" ? b.before : null));
@@ -632,6 +634,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "assistant-reset" && typeof b.place === "string" && compat.agents?.revive) {
     // Reset in a space's menu: its Assistant, running, stuck or ended, starts again fresh (Agents.reset): a new
     // conversation with its starting instructions, on the same agent and model. Its tasks keep running.
+    if (b.place === SP.MOMENTUM) throw new Error("Each Momentum run starts fresh by itself: Run now starts one."); // fork: (Momentum space)
     const key = `p:${b.place.replace("/", ":")}`, a = compat.addrOf(key);
     if (!a || !hub.terminals.get(a)) throw new Error("This space has no Assistant yet: your next message starts one.");
     return { ok: true, terminal: await (compat.agents as any).reset(a, compat.reader?.(a) ?? null) };
@@ -673,10 +676,10 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // the chat scrolled to its top ("Loading earlier…"): the log's page before what it shows
     const current = compat.addrOf(b.chat);
     const reader = current && compat.reader?.(current);
-    const history = compat.historyOf(b.chat);
-    const prior = history && compat.reader?.(history);
+    // the nearest log above with an earlier page (fork: Momentum space: it may have several)
+    const history = compat.historiesOf(b.chat).reverse().find((h) => compat.reader?.(h)?.start);
     if (current && reader?.start) await (compat as any).earlier?.(current);
-    else if (history && prior?.start) await (compat as any).earlier?.(history);
+    else if (history) await (compat as any).earlier?.(history);
     return { ok: true };
   }
   if (b?.type === "recap" && typeof b.chat === "string") {

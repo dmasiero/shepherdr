@@ -1,10 +1,11 @@
 """fork: (Momentum switch and runs) Momentum: one switch. While it is on, a run starts once the person has been away
 (away.py; 30 minutes unless they picked another), off means never.
 
-A run is a lead task, started by a schedule the switch owns (its record has "momentum": true: kept out of the Scheduled
-list, changed only by the switch), and the pieces of work the lead starts with "shepherdr-task momentum piece". That
-one command is where the rules hold, so the lead can't step over them: the budget, the effort of each kind, and nothing
-new while paused, off or stopped at a plan's limit.
+A run is led from the Momentum space by that chat's agent (momentum_chat.py: no task is made for it), set off by a
+schedule the switch owns (its record has "momentum": true: kept out of the Scheduled list, changed only by the switch) or
+by the person's Run now, and the pieces of work the lead starts with "shepherdr-task momentum piece". That one command is
+where the rules hold, so the lead can't step over them: the budget, the effort of each kind, and nothing new while
+paused, off or stopped at a plan's limit. A run an older Shepherdr began is led by a task, and goes on so to its end.
 
 Files, under momentum_dir(): state.json (the switch) and runs/<id>.json (each run), both written here only; memory.json
 is the Momentum memory page's (service/momentum/memory.ts), which takes each focus's progress from the runs' pieces
@@ -30,6 +31,7 @@ import sys
 import threading
 import time
 
+from . import momentum_chat as chat
 from .base import ENTRY, Fail, now, WHERE
 
 BUDGETS = {"light": {"pieces": 2, "hours": 2}, "normal": {"pieces": 4, "hours": 6}, "heavy": {"pieces": 6, "hours": 8}}
@@ -150,6 +152,8 @@ def where(x):
 
 
 def tell_task(x, verb, *more):
+    if chat.is_chat(x):
+        return chat.speak(x, verb, *more)
     m, ref = where(x)
     return call(m, [verb, ref, *more, "--folder", x["folder"]])
 
@@ -199,54 +203,46 @@ def same(a, b):
 # ---- the schedule the switch owns --------------------------------------------------------------------
 
 def all_spaces():
-    """Every space as the app lists them now, other machines' too: [{id, name, folder, machine or None}]. The app's own
+    """Every space a run looks for work in, other machines' too: [{id, name, folder, machine or None}], Momentum's own left
+    out. The app's own
     list (the shared "shepherdr" document, service/spaces.ts), read as a file; launch.core_spaces reads the older
     "herdr-app" one, which misses the spaces made since."""
     from .base import SESSION
     from .launch import core_spaces
     path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "herdr-core", SESSION, "docs.json")
     own = (((_read(path) or {}).get("shepherdr") or {}).get("value") or {}).get("spaces") or core_spaces()
-    return [x for x in own if isinstance(x, dict) and x.get("id") and x.get("folder")]
+    return [x for x in own if isinstance(x, dict) and x.get("id") and x.get("folder") and x["id"] != chat.SPACE]
 
 
-def home_space(st):
-    """(space id, folder) its lead works in: the one it had, else the space on Shepherdr's own checkout (the lead's tools
-    and journal are Shepherdr's), else the first space on a git repository. Never the home folder: Claude Code asks
-    about trust there at every start, and nobody is there to answer."""
-    from .launch import _at_home
-    spaces = [x for x in all_spaces() if not x.get("machine") and not _at_home(x["folder"]) and os.path.isdir(os.path.expanduser(x["folder"]))]
-    full = lambda x, *p: os.path.join(os.path.expanduser(x["folder"]), *p)  # noqa: E731
-    kept = [x for x in spaces if x["id"] == st.get("space")]
-    own = [x for x in spaces if os.path.isdir(full(x, "mods", "tasks", "bin", "shepherdr_task"))]
-    repos = [x for x in spaces if os.path.exists(full(x, ".git"))]
-    for x in kept + own + repos:
-        return x["id"], os.path.expanduser(x["folder"])
-    raise Fail("Momentum needs a space on a git repository to work from. Make one, then try again.")
-
-
-def set_schedule(st, live, make=False):
-    """Its schedule as the switch says: there and counting from now, or not firing. live False with none there: nothing,
-    or with `make` (Run now, the switch off) one that never fires by itself."""
+def set_schedule(st, live):
+    """Its schedule as the switch says: there and counting from now, or not firing. Kept with the Momentum space's own
+    folder; one an older Shepherdr kept with a repository's moves here."""
     from .automations import away_set, next_run, parse_when
     from .scheduler import ensure_scheduler
     from .store import locate, Store
-    make = make or live
-    if not make and not st.get("folder"):
+    if not live and not st.get("folder"):
         return
-    if make:
-        st["space"], st["folder"] = home_space(st)
-    with Store(locate(st["folder"])) as s:
+    home = locate(chat.folder())["folder"] if live else st["folder"]
+    if st.get("folder") and st["folder"] != home and os.path.isdir(st["folder"]):
+        with Store(locate(st["folder"])) as s:
+            autos = s.data.get("automations") or []
+            if any(a.get("momentum") for a in autos):
+                s.data["automations"] = [a for a in autos if not a.get("momentum")]
+                s.dirty = True
+    if not os.path.isdir(home):
+        return
+    st["space"], st["folder"] = chat.SPACE if live else st.get("space"), home
+    with Store(locate(home)) as s:
         autos = s.data.setdefault("automations", [])
         a = next((a for a in autos if a.get("momentum")), None)
         if a is None:
-            if not make:
+            if not live:
                 return
-            a = {"id": s.data.get("auto_next", 1), "title": NAME, "prompt": "", "created": now(), "momentum": True,
-                 "mode": "worktree" if s.loc["kind"] == "repo" else "here", "runs": []}
+            a = {"id": s.data.get("auto_next", 1), "title": NAME, "prompt": "", "created": now(), "momentum": True, "mode": "here", "runs": []}
             s.data["auto_next"] = a["id"] + 1
             autos.append(a)
         a["paused"] = not live
-        if make:
+        if live:
             a["space"] = st["space"]
             a.pop("space_paused", None)
             a.pop("last_error", None)
@@ -254,7 +250,7 @@ def set_schedule(st, live, make=False):
             a["next_run"] = next_run(a["every"], now())
             away_set(a)
         s.dirty = True
-    if make:
+    if live:
         ensure_scheduler(quiet=True)
 
 
@@ -268,12 +264,19 @@ def cant_run(st):
     return None
 
 
-def before_fire(why):
+def not_an_agent(words):
+    """The person's own: refused to a task's agent and to Momentum's own lead."""
+    if os.environ.get("SHEPHERDR_BROWSER_TASK") or chat.caller_is_lead():
+        raise Fail(words)
+
+
+def before_fire(why, set_off=None):
     """The schedule wants a run (automations.automations_pass, its folder's list open), or the person does (RUN_NOW): the
     new run's id, or None when none starts now. Paused: this absence carries the paused ones on instead (momentum_pass,
-    with no list open). The one place a run begins, under the lock: two taps at once start one."""
-    if why == RUN_NOW and os.environ.get("SHEPHERDR_BROWSER_TASK"):
-        raise Fail("Only the person starts a Momentum run, never an agent.")
+    with no list open). The one place a run begins, under the lock: two taps at once start one. Its lead is started right
+    after (chat.start: run_now, or the same round's momentum_pass). set_off: what set it off, in words for the lead."""
+    if why == RUN_NOW:
+        not_an_agent("Only the person starts a Momentum run, never an agent.")
     with changing() as (st, run):
         if why == RUN_NOW:
             no = cant_run(st)
@@ -300,69 +303,37 @@ def before_fire(why):
         else:
             st.pop("awayAt", None)
         _write(run_path(rid), {"id": rid, "started": now(), "ended": None, "why": "away" if away else "manual", "budget": st["budget"],
+                               "lead": chat.new_lead(), "setOff": BY_HAND if why == RUN_NOW else set_off,
                                "pieces": [], "agentHours": 0, "stoppedBy": None, "page": None})
         return rid
 
 
-def fired(rid, ref, folder, error=None):
-    """The run's lead, or why it couldn't start (the run is over then)."""
-    from .machines import core_name
-    here = core_name()
-    with changing() as (st, run):
-        if not run or run["id"] != rid:
-            return
-        run["lead"] = {"task": f"{here}/{ref}", "folder": folder, "title": NAME, "status": "stopped" if error else "working"}
-        if error:
-            run["error"] = str(error)
-            end_run(st, run)
-
-
 def fire_run(s, a, why, brief=None):
-    """The switch's schedule fires (its folder's list open in s): a new run's lead task, or None when none starts now."""
-    from .automations import fire
-    from .momentum_brief import lead_brief
-    rid = before_fire(why)
-    if not rid:
-        return None
-    try:
-        a["prompt"] = lead_brief(rid, run_of(rid)["budget"])
-        t = fire(s, a, why, BY_HAND if why == RUN_NOW else brief)
-    except Exception as e:  # never a run that says it is running with nobody in it
-        with changing() as (st, run):
-            if run and run["id"] == rid:
-                run["error"] = str(e)
-                end_run(st, run)
-        raise
-    fired(rid, s.ref(t), s.loc["folder"], (a.get("last_error") or {}).get("message"))
-    return t
+    """The switch's schedule fires (its folder's list open in s): the new run's id, or None when none starts now. No task
+    is added: the run is led from the Momentum space."""
+    rid = before_fire(why, brief)
+    if rid:
+        a["last_run"] = now()
+        a["runs"] = (a.get("runs") or [])[-19:] + [{"at": now(), "why": why, "run": rid}]
+        s.dirty = True
+    return rid
 
 
 # ---- what the person taps ---------------------------------------------------------------------------
 
 def run_now():
-    """The person's Run now: one run at once, as an absence starts it (fire_run). The switch stays as it is."""
-    from .machines import core_name
-    from .store import locate, Store
-    st = state()
-    no = cant_run(st)
-    if no:
-        raise Fail(no)
-    if st["status"] == "running":
-        return []
-    set_schedule_kept(st["on"], make=True)
-    with Store(locate(state()["folder"])) as s:
-        a = next(a for a in s.data["automations"] if a.get("momentum"))
-        t = fire_run(s, a, RUN_NOW)
-        if t is None:
-            return []  # another tap was first
-        lead = {"task": f"{core_name()}/{s.ref(t)}", "folder": s.loc["folder"], "title": NAME}
-        error = (a.get("last_error") or {}).get("message")
-    if error:
-        raise Fail(f"Momentum couldn't start: {error}")
-    st = state()
-    if st["status"] in ("paused", "off") or ((run_of(st["run"]) or {}).get("lead") or {}).get("task") != lead["task"]:
-        return failed_words(halt([lead]))  # paused or switched off while it was starting: it stops too
+    """The person's Run now: one run at once, as an absence starts it. The switch stays as it is."""
+    from .scheduler import ensure_scheduler
+    rid = before_fire(RUN_NOW)
+    if not rid:
+        return []  # one is on, or another tap was first
+    ensure_scheduler(quiet=True)  # it looks after the run, also with the switch off
+    try:
+        chat.start(rid)
+    except Fail as e:
+        raise Fail(f"Momentum couldn't start: {e}")
     return []
+
 
 def failed_words(failed):
     return [{"title": x.get("title") or x["task"], "why": str(e)} for x, e in failed]
@@ -408,7 +379,7 @@ def carry_on(away=False, again=False):
         xs = [x for x in everyone(run) if x.get("held") or (again and x.get("status") == "limit")] if run else []
         if not xs:  # nothing was cut short: the next absence, or Run now, starts a new run
             st.pop("limit", None)
-            if run and any(x.get("status") in ("working", "needs") for x in everyone(run)) and not run.get("ended"):
+            if run and any(x.get("status") in ("working", "needs", "starting") for x in everyone(run)) and not run.get("ended"):
                 put(st, "running")
                 run["stoppedBy"] = None
             else:
@@ -436,14 +407,14 @@ def carry_on(away=False, again=False):
     else:
         bad = []
     if again:
-        set_schedule_kept(state()["on"], make=True)
+        set_schedule_kept(state()["on"])
     return failed_words(bad)
 
 
-def set_schedule_kept(live=True, make=False):
+def set_schedule_kept(live=True):
     """The schedule set from the switch's state, and where it is kept on it."""
     st = state()
-    set_schedule(st, live, make)
+    set_schedule(st, live)
     with changing() as (cur, _):
         for k in ("space", "folder"):
             if st.get(k):
@@ -465,6 +436,8 @@ def switch(on):
         st.pop("carryOn", None)
         xs = [x for x in everyone(run) if x["status"] != "starting"] if run and not run.get("ended") else []
         put(st, "off")
+        if run and chat.is_chat(run.get("lead")) and run["lead"]["status"] == "starting":
+            run["lead"]["status"] = "stopped"  # none was started yet: none will be (chat.start)
     set_schedule_kept(False)
     bad = halt(xs) if xs else []
     with changing() as (st, run):
@@ -519,6 +492,11 @@ def effort_for(kind, effort):
     return effort or default
 
 
+def leads_only():
+    if not chat.caller_is_lead():
+        raise Fail("Only the agent in the Momentum space leads its run: it starts the pieces and hands in the report.")
+
+
 def piece(args):
     """Adds and starts one piece of the run, when its rules let it: its record."""
     from .machines import core_name
@@ -532,6 +510,8 @@ def piece(args):
     folder = args.folder or os.getcwd()
     slot = secrets.token_hex(4)
     with changing() as (st, run):
+        if run and chat.is_chat(run.get("lead")):
+            leads_only()
         if st["status"] != "running" or not run:
             raise Fail({"paused": "Momentum is paused: start nothing new.", "off": "Momentum is off: start nothing new.",
                         "limit": "A plan's limit was reached: start nothing new until the person taps Start again. Never use another agent "
@@ -591,15 +571,22 @@ def left_words():
     return f"{n} more {'piece' if n == 1 else 'pieces'} and {max(0, round(b['hours'] - run['agentHours'], 1)):g} agent-hours left"
 
 
-def set_page(artifact):
+def set_page(artifact, report=False):
+    """The run's page. report: the lead handed it in (momentum report): its run is over once no piece works any more."""
+    def put_in(run):
+        if chat.is_chat(run.get("lead")):
+            leads_only()
+            if report:
+                run["lead"]["reportedAt"] = now()
+        run["page"] = artifact
     with changing() as (st, run):
         if run:
-            run["page"] = artifact
+            put_in(run)
             return
         last = run_of(st.get("lastRun"))  # over already (switched off as the lead wrote it)
         if not last:
             raise Fail("No run is on.")
-        last["page"] = artifact
+        put_in(last)
         _write(run_path(last["id"]), last)
 
 
@@ -624,6 +611,12 @@ def momentum_pass(report=None):
     run = run_of(st["run"])
     if st["status"] not in ("running", "limit") or not run or run.get("ended"):
         return
+    if chat.is_chat(run.get("lead")) and run["lead"]["status"] == "starting":
+        try:
+            chat.start(run["id"])
+        except Fail as e:
+            print(f"{time.strftime('%H:%M:%S')} momentum: couldn't start: {e}", flush=True)
+        return
     began, at = st["since"], now()
     xs = [x for x in everyone(run) if x["status"] not in ("done", "starting")]
     looks = each(xs, lambda x: look(x, at))
@@ -640,6 +633,12 @@ def momentum_pass(report=None):
                     p["status"] = "done"  # removed by the person
                 continue
             was, p["status"] = p["status"], status_in(v)
+            if v.get("terminal"):
+                p["terminal"] = v["terminal"]
+            if p is run.get("lead"):
+                p.pop("asks", None)
+                if v.get("asks"):
+                    p["asks"] = v["asks"]  # its start screen waits for the person: no quiet counts
             if p is not run.get("lead") and was == "working":
                 p["workedMs"] = p.get("workedMs", 0) + max(0, min(at - (p.get("lookedAt") or at), MOST_BETWEEN_MS))
                 p["hours"] = round(p["workedMs"] / 3600000, 2)
@@ -653,6 +652,8 @@ def momentum_pass(report=None):
                 run["page"] = v["proof"].get("id") if isinstance(v["proof"], dict) else v["proof"]
             if p["status"] in ("ready", "done") and v.get("summary"):
                 p["note"] = v["summary"]  # what came of it: the memory page shows it on its focus
+            if was != p["status"] and chat.is_chat(run.get("lead")) and chat.far_news(p):
+                run["tell"] = (run.get("tell") or []) + [chat.far_news(p)]
         run["agentHours"] = round(sum(p.get("workedMs", 0) for p in run["pieces"]) / 3600000, 2)
         if run["agentHours"] >= BUDGETS[run["budget"]]["hours"] and not run.get("wrapped"):
             run["wrapped"] = at
@@ -664,19 +665,42 @@ def momentum_pass(report=None):
         busy = [p for p in run["pieces"] if p["status"] in ("working", "starting") or (p["status"] == "queued" and not p.get("held"))]
         lead = (run.get("lead") or {}).get("status")
         # a lead that only waits (its turn ended as its last piece did) still has its report to write: given a while
-        if busy or lead != "needs":
+        if busy or lead != "needs" or run["lead"].get("asks"):
             run.pop("quietSince", None)
         elif not run.get("quietSince"):
             run["quietSince"] = at
-        if not busy and (lead in ("ready", "done", "stopped", "paused", "limit") or at - run.get("quietSince", at) > QUIET_MS):
+        # a chat that ended while its run has pieces: their news starts it again (news.py not_typed); given a while
+        if lead != "stopped" or not chat.is_chat(run.get("lead")) or not run["pieces"]:
+            run.pop("goneSince", None)
+        elif not run.get("goneSince"):
+            run["goneSince"] = at
+        back = lead == "stopped" and run.get("goneSince") and at - run["goneSince"] <= chat.GONE_MS
+        if not busy and not back and (lead in ("ready", "done", "stopped", "paused", "limit") or at - run.get("quietSince", at) > QUIET_MS):
             if run["lead"]["status"] == "stopped":
                 run["error"] = next((str(v.get("stopped_why")) for x, v in looks if same(x, run["lead"]) and isinstance(v, dict) and v.get("stopped_why")), "its agent stopped")
             end_run(st, run)
+        tell, lead_x = list(run.get("tell") or []), run.get("lead")
+        if run.get("ended"):
+            run.pop("tell", None)
     if hold:
         halt(hold, only_queued=True)
+    if tell and not (run_of(run["id"]) or {}).get("ended"):
+        tell_lead(run["id"], lead_x, tell)
     for x, e in each(wrap, lambda x: tell_task(x, "reply", WRAP_UP, "--auto")):
         if isinstance(e, Fail):
             print(f"{time.strftime('%H:%M:%S')} momentum: {x['title']}: {e}", flush=True)
+
+
+def tell_lead(rid, lead, lines):
+    """Other machines' pieces' news to the lead, as news.py tells it of the ones here: only while it is idle, else next time."""
+    from .news import news_send
+    k = chat.terminal(lead)
+    if k and news_send(k["address"], "\n".join(lines)):
+        with changing() as (_, run):
+            if run and run["id"] == rid:
+                run["tell"] = (run.get("tell") or [])[len(lines):]
+                if not run["tell"]:
+                    run.pop("tell")
 
 
 # ---- the command ------------------------------------------------------------------------------------------
@@ -692,8 +716,8 @@ def shown():
 def cmd_momentum(args):
     from .output import say
     what = args.what
-    if what in PERSON and os.environ.get("SHEPHERDR_BROWSER_TASK"):
-        raise Fail("Only the person changes Momentum's switch, never an agent.")
+    if what in PERSON:
+        not_an_agent("Only the person changes Momentum's switch, never an agent.")
     if what == "piece":
         if not args.title or not args.space:
             raise Fail("momentum piece \"<title>\" --kind focus|housekeeper --folder <folder> --space <space id> --prompt-file <brief>")
@@ -704,6 +728,11 @@ def cmd_momentum(args):
             raise Fail("momentum page <artifact id>")
         set_page(args.title)
         return say(args, shown(), "Its report page is kept.")
+    if what == "report":
+        if not args.title:
+            raise Fail("momentum report <artifact id>")
+        set_page(args.title, report=True)
+        return say(args, shown(), "Handed in. End your turn with two or three lines for the person: what is ready and what to look at first.")
     failed = []
     if what in ("on", "off"):
         failed = switch(what == "on")

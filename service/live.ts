@@ -8,6 +8,7 @@ import type { Me } from "./tailscale.ts";
 
 import type { Chats, Watcher } from "./chats.ts";
 import type { Compat } from "./compat.ts";
+import { MOMENTUM } from "../core/spaces.js"; // fork: (Momentum space)
 import type { Chat, Snapshot } from "../web/shared/types.ts";
 import { cut, diff, chatDiff, type Cut } from "../web/shared/patch.ts";
 import { needsCount } from "../web/shared/view.ts";
@@ -36,6 +37,14 @@ export const LOOK_GRACE_MS = 15_000;
 export const IDLE_READ_MS = 120_000;
 /** Is a read due: always while a page is open, else once IDLE_READ_MS passed since the last. */
 export const readDue = (watched: boolean, last: number, now = Date.now(), idle = IDLE_READ_MS) => watched || now - last >= idle;
+
+// fork: (Momentum space) its chat shows every run's conversation above its own, any other at most the one kept from before
+const MOMENTUM_CHAT = `p:${MOMENTUM}`;
+const historiesOf = (compat: Compat, key: string): string[] => {
+  if (key === MOMENTUM_CHAT) return compat.historiesOf(key);
+  const one = compat.historyOf(key);
+  return one ? [one] : [];
+};
 
 export class Live {
   private pages = new Set<WS>();
@@ -161,7 +170,15 @@ export class Live {
   }
 
   private combined(ws: WS, key: string, chat: Chat): Chat {
-    const old = ws.data.history?.get(key)?.chat;
+    // fork: (Momentum space) several there, one a run, oldest first: each starts with its own line, and its ids carry its log's name
+    if (key === MOMENTUM_CHAT) {
+      const olds = (this.compat?.historiesOf(key) ?? []).map((a) => [a, ws.data.history?.get(`${key}\n${a}`)?.chat] as const).filter((x): x is readonly [string, Chat] => !!x[1]?.messages.length);
+      if (!olds.length) return chat;
+      const own = (a: string, id: string) => `h${a.slice(a.lastIndexOf("/") + 1).replace(/\.jsonl$/, "").slice(-12)}:${id}`;
+      return { ...chat, messages: [...olds.flatMap(([a, c]) => c.messages.map((m) => ({ ...m, id: own(a, m.id), ...(m.reply?.id ? { reply: { ...m.reply, id: own(a, m.reply.id) } } : {}) }))), ...chat.messages],
+        top: olds.every(([, c]) => c.top) && (!!chat.top || !!chat.fresh), earlier: olds.some(([, c]) => c.earlier) || !!chat.earlier };
+    }
+    const old = ws.data.history?.get(`${key}\n${this.compat?.historyOf(key)}`)?.chat;
     if (!old?.messages.length) return chat;
     // #1537: ids are byte offsets in each session's own log, so two sessions can share one: the older session's get
     // their own (a reply quote's too), or the page's rows mix them up
@@ -199,17 +216,17 @@ export class Live {
     if (ws.data.visible === false) return this.pause(ws);
     ws.data.history ??= new Map();
     ws.data.current ??= new Map();
-    const histories = new Map(keys.slice(0, 40).map((k) => [k, compat.historyOf(k)]).filter((x): x is [string, string] => !!x[1]));
-    for (const [k, h] of ws.data.history) if (histories.get(k) !== h.addr) { chats.unwatch(h.addr, h.watcher); ws.data.history.delete(k); }
-    for (const [k, addr] of histories) if (!ws.data.history.has(k)) {
+    const histories = new Map<string, readonly [string, string]>(keys.slice(0, 40).flatMap((k) => historiesOf(compat, k).map((a) => [`${k}\n${a}`, [k, a] as const] as const)));
+    for (const [id, h] of ws.data.history) if (!histories.has(id)) { chats.unwatch(h.addr, h.watcher); ws.data.history.delete(id); }
+    for (const [id, [k, addr]] of histories) if (!ws.data.history.has(id)) {
       const watcher: Watcher = (reader, t) => {
-        const h = ws.data.history?.get(k);
+        const h = ws.data.history?.get(id);
         if (!h) return;
         h.chat = compat.chat(k, reader, t);
         const current = ws.data.current?.get(k) ?? compat.freshChat(k);
         if (current) this.sendChat(ws, k, current);
       };
-      ws.data.history.set(k, { addr, watcher });
+      ws.data.history.set(id, { addr, watcher });
       chats.watch(addr, watcher);
     }
     const want = new Map<string, string>();

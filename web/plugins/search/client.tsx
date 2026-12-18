@@ -16,7 +16,7 @@ import { SpaceIcon } from '@client/space-icon.tsx'
 import { open as openTask, showRepo, taskRows } from '@plugins/tasks/client.tsx'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import type { Snapshot } from '@shared/types.ts'
-import { agoShort, artifactsIn, everything, machineLabel, placeOf, reposOf, spaceLabel, spaceName, spacesOf, workName, workWords } from '@shared/view.ts'
+import { agoShort, artifactsIn, everything, machineLabel, placeOf, reposOf, spaceLabel, spaceName, spacesOf, workName, workWords, momentumSpace } from '@shared/view.ts'
 
 type Kind = 'Command' | 'Space' | 'Task' | 'Repo' | 'Artifact' | 'Schedule' | 'Settings' | 'Action'
 interface Item {
@@ -67,11 +67,11 @@ function itemsOf(snap: Snapshot): { things: Item[]; commands: Item[]; actions: I
   const tRows = t ? taskRows(t, 'thread') : null
   const sRows = ui.at ? spaceRows(ui.at, true) : null
   const actions = [...(t && tRows ? fromRows(tRows, t.name, `task-act:${t.id}`, ids) : []), ...(sRows && !t ? fromRows(sRows, spaceLabel(snap, ui.at), `space-act:${ui.at}`, ids) : [])]
-  const ev = everything(snap)
+  const ev = everything(snap), mo = momentumSpace(snap) // fork: (Momentum space)
   // spaces whose Assistant changed last first (3.1's Jump): the ones in use now on top
   const byUse = spacesOf(snap).map((p, i) => ({ p, i })).sort((a, b) => (b.p.changedAt ?? 0) - (a.p.changedAt ?? 0) || a.i - b.i).map((x) => x.p)
-  const spaces: Item[] = [...(ev ? [ev] : []), ...byUse].map((p) => ({
-    key: `space:${p.id}`, kind: 'Space', label: p.id === ev?.id ? 'Everything' : spaceName(snap, p), sub: p.id === ev?.id ? undefined : machineLabel(snap, p.machine) + (p.archived ? ' · archived' : ''), lead: <SpaceIcon snap={snap} id={p.id} />, run: () => go(p.id),
+  const spaces: Item[] = [...(mo ? [mo] : []), ...(ev ? [ev] : []), ...byUse].map((p) => ({
+    key: `space:${p.id}`, kind: 'Space', label: p.id === ev?.id ? 'Everything' : spaceName(snap, p), sub: p.id === ev?.id || p.id === mo?.id ? undefined : machineLabel(snap, p.machine) + (p.archived ? ' · archived' : ''), lead: <SpaceIcon snap={snap} id={p.id} />, run: () => go(p.id),
   }))
   // archived ones too, once something is typed; each with its key (SHOP-12), as the task's chat names it
   const tasks: Item[] = snap.tasks.map((x) => {

@@ -27,7 +27,8 @@ export interface MomentumRun {
   agentHours: number
   stoppedBy: null | 'budget' | 'limit' | 'paused' | 'back'
   page: string | null
-  lead?: { task: string; status: string }
+  /** chat: led from Momentum's space; else the task that led it, before 2026-12-18 */
+  lead?: { task: string; status: string; chat?: string | boolean }
   error?: string
 }
 

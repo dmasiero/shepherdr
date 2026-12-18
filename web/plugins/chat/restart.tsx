@@ -7,7 +7,7 @@
 import { getState, tryAct, type MenuRow } from '@client/kernel.ts'
 import { confirm } from '@client/overlay.tsx'
 import type { Chat } from '@shared/types.ts'
-import type { Space } from '@shared/view.ts'
+import { isMomentum, type Space } from '@shared/view.ts'
 
 const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' }
 
@@ -41,6 +41,7 @@ export function endRows(p: Space): MenuRow[] {
 /** Reset <agent>, a space's Assistant only, running or ended: a clean new conversation with its instructions */
 export function resetRows(p: Space): MenuRow[] {
   const chat = getState().chats[p.chat]
+  if (isMomentum(getState().snap!, p.id)) return [] // fork: (Momentum space) each run starts fresh by itself
   if (!chat || chat.fresh || chat.notice === 'gone') return []
   const name = NAMES[chat.agent?.kind ?? ''] ?? 'the Assistant'
   const ask = () =>

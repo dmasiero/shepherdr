@@ -12,6 +12,10 @@ const today = (h: number, m = 0) => new Date(new Date().setHours(h, m, 0, 0)).ge
 
 const place = (id: string, name: string, machine: string, x: Partial<Place> = {}): Place => ({ id, name, machine, level: 0, status: 'idle', chat: id, ...x })
 export const EV = 'p:mac-mini:~'
+/** fork: (Momentum space) the space its runs are led from, and its chat */
+export const MO = 'momentum', MO_CHAT = 'p:momentum'
+/** the pieces of its last run, in three spaces and on two machines (the one at work now: momentum.ts) */
+const PIECES: Record<string, string> = { 'SHOP-12': 'run-2', 'vm:PORTAL-3': 'run-2', 'BLOG-8': 'run-2' }
 /** a space's folder: the whole path, and as it shows (its machine's home as ~) */
 const at = (folder: string, where = folder.replace(/^\/(Users|home)\/[^/]+/, '~'), x: Partial<Place> = {}): Partial<Place> => ({ folder, where, ...x })
 const P = { shop: 'p:mac-mini:shop', blog: 'p:mac-mini:blog', notes: 'p:mac-mini:notes', docs: 'p:mac-mini:docs', garden: 'p:vm:garden-app', vmShop: 'p:vm:shop', vmRoot: 'p:vm:root', oldSite: 'p:mac-mini:old-site', studioSite: 'p:studio:site', vmPortal: 'p:vm:customer-portal-and-billing-redesign' }
@@ -134,6 +138,7 @@ export const artifacts = [
   art('a-mock', 'Checkout mock-up', P.shop, NOW - 2 * day),
   art('a-deck', 'Launch deck', P.blog, NOW - 7 * day),
   art('a-csv', 'Sales 2026', P.notes, NOW - 14 * day),
+  art('a-run', 'Momentum · what got done', MO, NOW - 20 * min), // fork: (Momentum space) a run's report
   art('a-picks', 'Garden chair picks', P.shop, NOW - 5 * hour),
   art('a-shop12', 'Faster product search · Proof', P.shop, NOW - 8 * hour, { task: 'SHOP-12', proof: true }),
 ] as Snapshot['artifacts']
@@ -218,8 +223,9 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
     host: 'mac-mini',
     user: 'Sam',
     everything: EV,
+    momentum: MO, // fork: (Momentum space)
     // two spaces called shop, in other folders on other machines, and one deep folder (SHEP-302); a space at the root (SHEP-316)
-    places: [place(EV, 'home', 'mac-mini', at('/Users/sam', '~', { home: true })), place(P.shop, 'shop', 'mac-mini', at('/Users/sam/dev/shop', undefined, { git: 'main' })), place(P.blog, 'blog', 'mac-mini', at('/Users/sam/dev/blog')), place(P.notes, 'notes', 'mac-mini', at('/Users/sam/notes', undefined, { emoji: '📝' })), place(P.docs, 'docs', 'mac-mini', at('/Users/sam/dev/clients/northwind/website-redesign-2026/docs')), place(P.garden, 'garden-app', 'vm', at('/home/sam/dev/garden-app')), place(P.vmShop, 'shop', 'vm', at('/home/sam/clients/acme/shop')), place(P.vmRoot, 'root', 'vm', at('/')),
+    places: [place(MO, 'Momentum', 'mac-mini', at('/Users/sam/.local/state/shepherdr/momentum/space', undefined, { chat: MO_CHAT })), place(EV, 'home', 'mac-mini', at('/Users/sam', '~', { home: true })), place(P.shop, 'shop', 'mac-mini', at('/Users/sam/dev/shop', undefined, { git: 'main' })), place(P.blog, 'blog', 'mac-mini', at('/Users/sam/dev/blog')), place(P.notes, 'notes', 'mac-mini', at('/Users/sam/notes', undefined, { emoji: '📝' })), place(P.docs, 'docs', 'mac-mini', at('/Users/sam/dev/clients/northwind/website-redesign-2026/docs')), place(P.garden, 'garden-app', 'vm', at('/home/sam/dev/garden-app')), place(P.vmShop, 'shop', 'vm', at('/home/sam/clients/acme/shop')), place(P.vmRoot, 'root', 'vm', at('/')),
       // SHEP-342: an archived space for the machines' filter, a machine with one space and one with none
       place(P.oldSite, 'old-site', 'mac-mini', at('/Users/sam/dev/old-site', undefined, { archived: true })), place(P.studioSite, 'site', 'studio', at('/Users/sam/dev/site')),
       // SHEP-354: a space with a long name, for the Tasks filter's width
@@ -238,7 +244,8 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
     ],
     tasks: empty ? [] : tasks.map((t) => {
       const settings = t.agent && chats[t.agent.chat]?.agent
-      return t.agent && settings ? { ...t, agent: { ...t.agent, settings } } : t
+      const led = PIECES[t.id] ? { ...t, momentumRun: PIECES[t.id], also: [...(t.also ?? []), MO] } : t // fork: (Momentum space)
+      return t.agent && settings ? { ...led, agent: { ...t.agent, settings } } : led
     }),
     automations: empty ? {} : automations,
     artifacts: empty ? [] : artifacts,
@@ -333,8 +340,36 @@ const opusNix = { ...opus, update: '2.1.334', updateRestart: true, restartAll: {
 const payQ = () => [a("Which provider should I switch to, Stripe or Adyen? I'd go with Stripe."), ask('q-pay', '', undefined, ['Stripe', 'Adyen'])]
 const permQ = (by?: typeof byPhoto) => [a('I need an image library to resize the photos.'), ask('q-pil', 'Run a command', by, ['Allow once', 'Decline'], { command: 'pip install pillow' })]
 
+/** fork: (Momentum space) a run as its chat shows it: its quiet first line, what the lead picked, its report */
+const BRIEF = 'A Momentum run has started. The person is away.\n\nBudget: Normal, up to 4 pieces and 6 agent-hours.\nChoose the pieces from the memory, the spaces and their tasks, start them, and write the report at the end.'
+export function runMessages(id: string, at: number, why: 'away' | 'manual', stage: 'start' | 'work' | 'report'): Message[] {
+  const x = (k: string, m: Partial<Message>, min2 = 0): Message => ({ id: `${id}-${k}`, who: 'agent', at: at + min2 * min, ...m })
+  return [
+    x('start', { who: 'you', text: BRIEF, brief: { label: `Run started · ${why === 'away' ? 'you were away' : 'Run now'}` } }),
+    ...(stage === 'start' ? [] : [
+      x('pick', { text: 'I picked three pieces for this run:\n\n- **Bigger checkout button on phones** in #shop, your first focus\n- **Product page reviews** in #shop, next on the same focus\n- **Dependency check** in #shop, three packages are behind\n\nThey are running now. I left the blog alone, since you said the shop comes first.' }, 4),
+      x('n1', { news: { task: 'SHOP-16', ref: 'SHOP-16', mark: 'other', what: 'started', text: 'Updating 3 packages' } }, 5),
+    ]),
+    ...(stage !== 'report' ? [] : [
+      x('done', { text: 'This run is done. Two pieces are ready for you and one found nothing to do. The report says what changed and what I would do next.' }, 190),
+      x('art', { artifact: { id: 'a-run', v: 1 } }, 190),
+    ]),
+  ]
+}
+function momentumChat(): Message[] {
+  const at0 = NOW - 26 * hour
+  return [
+    { id: 'run-2-start', who: 'you', at: at0, text: BRIEF, brief: { label: 'Run started · you were away' } },
+    { id: 'run-2-pick', who: 'agent', at: at0 + 3 * min, text: 'I picked **Faster product search** in #shop, **Shared button styles** in #customer-portal-and-billing-redesign and **New post template** in #blog. All three are running.' },
+    { id: 'run-2-done', who: 'agent', at: at0 + 5 * hour, text: 'This run is done. Faster product search is ready for your review, the other two are merged.' },
+    { id: 'run-2-me', who: 'you', at: NOW - 14 * hour, text: 'Good. Next time put the checkout on phones first.' },
+    { id: 'run-2-yes', who: 'agent', at: NOW - 14 * hour + min, text: 'Noted: the checkout on phones goes first in the next run.' },
+  ]
+}
+
 export const chats: Record<string, Chat> = Object.fromEntries(
   [
+    chat(MO_CHAT, momentumChat(), undefined), // fork: (Momentum space)
     chat(EV, [
       a('Morning, Sam. Watering reminders is still in progress. Three things are ready for you:', { at: today(7, 30), suggests: ['Show me what needs me'] }),
       me('', { at: today(9, 11), file: { name: 'supplier-quotes-november.pdf', path: '/demo/supplier-quotes-november.pdf' } }),

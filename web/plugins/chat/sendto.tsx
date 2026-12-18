@@ -8,7 +8,7 @@ import { I, Row } from '@client/ui.tsx'
 import { SpaceIcon } from '@client/space-icon.tsx'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import type { Snapshot } from '@shared/types.ts'
-import { everything, machineLabel, spaceName, spacesOf, taskChat, workWords } from '@shared/view.ts'
+import { everything, machineLabel, spaceName, spacesOf, taskChat, workWords, momentumSpace } from '@shared/view.ts'
 import { moveShared } from './share.ts'
 
 /** the chats a share can go to: Everything, the spaces, then the tasks still going whose agent has a chat (newest first) */
@@ -16,7 +16,8 @@ export function destinations(snap: Snapshot, q = '') {
   const s = q.trim().toLowerCase()
   const hit = (...names: string[]) => !s || names.some((n) => n.toLowerCase().includes(s))
   const ev = everything(snap)
-  const spaces = [...(ev && hit('Everything') ? [{ id: ev.id, name: 'Everything', chat: ev.chat, machine: ev.machine, root: true }] : []), ...spacesOf(snap).filter((p) => !p.archived && hit(spaceName(snap, p))).map((p) => ({ id: p.id, name: spaceName(snap, p), chat: p.chat, machine: p.machine, root: false }))]
+  const mo = momentumSpace(snap) // fork: (Momentum space)
+  const spaces = [...(mo && hit('Momentum') ? [{ id: mo.id, name: 'Momentum', chat: mo.chat, machine: mo.machine, root: false }] : []), ...(ev && hit('Everything') ? [{ id: ev.id, name: 'Everything', chat: ev.chat, machine: ev.machine, root: true }] : []), ...spacesOf(snap).filter((p) => !p.archived && hit(spaceName(snap, p))).map((p) => ({ id: p.id, name: spaceName(snap, p), chat: p.chat, machine: p.machine, root: false }))]
   const tasks = snap.tasks.filter((t) => t.agent && !t.archived && t.status !== 'done' && hit(t.name, t.id)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
   return { spaces, tasks }
 }

@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { choose, TELL, turnOn, useDeviceAlerts, WHY, type Tell } from '@plugins/alerts/device.ts'
 import type { Config, LevelConfig, RepoConfig, Snapshot } from '@shared/types.ts'
-import { everything, isEverything, machineLabel, machineWarn, placeOf, spaceLabel, unreachable } from '@shared/view.ts'
+import { everything, isEverything, machineLabel, machineWarn, placeOf, spaceLabel, unreachable, isMomentum } from '@shared/view.ts'
 import { copyText } from './copy.ts'
 import type { IconName } from './icons.ts'
 import { newerServed, notice, openSettings, registry, setUI, tryAct, updateNow, useStore, useUI, type SettingsSection } from './kernel.ts'
@@ -631,7 +631,7 @@ export function SettingsWindow({ snap }: { snap: Snapshot }) {
   const place = space ? space.id : 'all'
   const own = registry.settings.filter((x) => (space ? x.scope !== 'all' : x.scope !== 'space'))
   // a plugin's own sections go before About
-  const L = space ? withOwn(SPACE, own, 0) : withOwn(ALL, own)
+  const L = space ? withOwn(isMomentum(snap, space.id) ? SPACE.filter(([n]) => n === 'Agents') : SPACE, own, 0) /* fork: (Momentum space) */ : withOwn(ALL, own)
   const valueOf = (n: string) => { const V = own.find((x) => x.name === n)?.Value; return V && <span className="v"><V /></span> }
   const title = space ? `Settings for ${spaceLabel(snap, space.id)}` : 'Settings'
   const cur = s.sec ?? (ph ? null : L[0]![0])

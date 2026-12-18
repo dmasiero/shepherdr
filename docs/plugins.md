@@ -15,7 +15,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | terminal | yes | Your own terminal in a space or a task, and "View as terminal" | No Terminal menu items |
 | screens | yes | An agent's browser and desktop: watch, Take over, Hand back | No Screen menu item, live picture or card |
 | voice | yes | Voice over the whole app, dictation in the message box, and Settings › Voice (the ElevenLabs key) | No voice or mic button, no Voice page |
-| momentum-call | yes | Alignment Call: talk or type for as long as you like, get a recap, rank what comes first, and save it to Momentum's memory. Start it from the palette or Everything's menu | No Alignment Call, and its part of the service answers nothing |
+| momentum-call | yes | Alignment Call: talk or type for as long as you like, get a recap, rank what comes first, and save it to Momentum's memory. Start it from the palette, or from Momentum's or Everything's menu | No Alignment Call, and its part of the service answers nothing |
 | schedules | yes | Tasks › Scheduled | No Scheduled tab |
 | reactions | yes | Emoji reactions on messages | No emoji row in a message's menu |
 | mcp-apps | yes | MCP Apps: the view of an MCP tool an agent called, drawn in the chat ([mcp-apps.md](mcp-apps.md)) | Calls show as plain steps |
@@ -23,7 +23,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | onebox | yes | One box for the tiles (an experiment): with two or more task chats side by side, one message box under the space's chat writes to whichever you choose ([below](#one-box-for-the-tiles)) | Every tile has its own box |
-| momentum | yes | Momentum (an experiment): a switch in the top bar. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no page in Settings. A run already on goes on: switch Momentum off first |
+| momentum | yes | Momentum (an experiment): a switch in the top bar and a space of its own above Everything. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no space, no page in Settings. A run already on goes on: switch Momentum off first |
 | momentum-memory | yes | Momentum's memory and its runs' reports ([below](#momentums-memory)) | No memory page, no run report; runs and calls go on |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
@@ -147,8 +147,16 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   run and Settings › Momentum, which has the rest: what runs now and how long you must be away (15, 30 or 60 minutes).
 - Away is the same as a schedule's "when I've been away": nothing from you in Shepherdr on any of your machines. One
   run per absence.
-- A run is one lead task and the pieces it starts, as ordinary tasks in their own spaces. They end Ready; nothing is
-  merged.
+- Every run is led from one chat: the Momentum space, the first row of the list. No task is made for the run itself. It
+  shows how the run started, what it picked and why, and the report at the end; the sign is lit while a run is on. Its
+  Tasks list the pieces of its runs from every space and machine, the latest run's first. The pieces are ordinary tasks
+  in their own spaces. They end Ready; nothing is merged.
+- Write there what matters next, during a run or between two: the next run takes it up. Talking never starts a run.
+- Each run starts a new conversation, so a long chat never wears out. The earlier runs stay above it, and the new one
+  gets the memory, the journal, its own notes and what you wrote since the last run. While the chat is in the middle of
+  an answer, a run waits for it (30 minutes at most).
+- The space's menu has the Alignment Call, the memory, the last run, Momentum's settings and the agent it runs on. It
+  can't be renamed, moved, archived or removed; switching the plugin off puts it away, with everything kept.
 - Budget per run: Light (2 pieces, 2 agent-hours), Normal (4, 6; the default), Heavy (6, 8). Agent-hours are
   Shepherdr's own count of how long the pieces worked; it never reads your plan's usage. At the budget nothing new
   starts and the pieces at work are told to wrap up.
@@ -157,7 +165,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
   or your next absence, carries on. Switching off stops them too, and ends the run.
 - From a terminal: `shepherdr-task momentum show|on|off|run-now|pause|resume|budget|away`.
-- Kept in Shepherdr's data folder under `momentum/`: `state.json` and `runs/<id>.json`.
+- Kept in Shepherdr's data folder under `momentum/`: `state.json`, `runs/<id>.json`, `chat.json` (its chat's
+  conversations) and `space/` (its folder, with `notes.md`).
 
 ## Add one
 

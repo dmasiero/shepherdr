@@ -336,7 +336,8 @@ def restart_assistant(k, message):
             asks = ["--label", "shepherdr.asks=chained"] if labels.get("shepherdr.asks") == "chained" else []
             r = run([*base, *asks, "--label", f"shepherdr.agent={rec['kind']}", "--", *clean_env(argv)])
         elif message:
-            r = run([*base, "assistant", message])
+            # fork: (Momentum space) its own instructions there
+            r = run([*base, "momentum" if labels.get("shepherdr.coordinator.space") == "momentum" else "assistant", message])
         else:
             return None
         try:

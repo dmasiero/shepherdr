@@ -159,6 +159,9 @@ def news_pass(report, folder=None):
     here = core_spaces()
     tilde, every = tilde_of(here), everything_of(here)
     told_in = lambda sp: every if tilde and every and sp == tilde else sp
+    # fork: (Momentum space) a piece of Momentum's run now: its news goes to the run's lead, in the Momentum space
+    from . import momentum_chat
+    led = momentum_chat.news_of()
     current = {}  # key -> (status, stall mark), to check queued lines against
     for path in store_files(folder):
         d = read_list(path)
@@ -262,7 +265,7 @@ def news_pass(report, folder=None):
                     # A failed command's line stands apart: it neither replaces nor is replaced.
                     outbox[:] = [x for x in outbox if not (x["key"] == key and not APART & {ev, x["event"]}
                                                            and (x["event"] == ev or ev != "stalled"))]
-                    outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
+                    outbox.append({"key": key, "space": momentum_chat.SPACE if (os.path.realpath(s.loc["folder"]), s.ref(t)) in led else told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), **({"since": tip} if tip and ev == "needs-you" else {}),
                                    # fork: Codex news stop flapping: what it waits for, and a wait cleared settles longer
                                    **({"needs": v.get("needs")} if ev == "needs-you" else {}),
@@ -280,7 +283,11 @@ def news_pass(report, folder=None):
             return True  # another folder's task: not looked at this time; a failed command's line is news either way
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     outbox[:] = [x for x in outbox if holds(x) and now() - x["at"] < NEWS_KEEP_MS]
+    if not led:  # fork: (Momentum space) its run is over: nobody leads it any more
+        outbox[:] = [x for x in outbox if x["space"] != momentum_chat.SPACE]
     for space in dict.fromkeys(x["space"] for x in outbox):
+        if space == momentum_chat.SPACE and momentum_chat.news_waits():
+            continue  # fork: (Momentum space) paused: no news starts its lead again
         # fork: Codex news stop flapping: a line that settles longer (working again) waits for its own time
         batch = [x for x in outbox if x["space"] == space and now() - x["at"] >= x.get("settle", 0)]
         if not batch or now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:

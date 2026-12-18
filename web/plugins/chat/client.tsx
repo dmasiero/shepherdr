@@ -21,7 +21,7 @@ import type { IconName } from '@client/icons.ts'
 import { extOf, isImage, isVideo } from '@shared/files.ts'
 import { PdfPage } from './pdf.tsx' // fork: (Previews show in the chat)
 import type { Chat, Message, Question, Relay, Snapshot, Task, TaskBrief, TurnActivity } from '@shared/types.ts'
-import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf } from '@shared/view.ts'
+import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf, isMomentum } from '@shared/view.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { DoneRow, QuestionCard, SecretCard } from './cards.tsx'
 import { briefFrom, deliveryWord, looksLong, startWords } from './brief.ts'
@@ -884,6 +884,7 @@ function Messages({ thread }: { thread: Thread }) {
   return (
     <>
       {empty && !thread.task && chat && (
+        isMomentum(snap, thread.place) ? <Empty title="Momentum">Its runs are led from here: what each one picked, its questions and its report. Tell me what matters next. Talking doesn’t start a run: Run now does, or being away with the switch on.</Empty> : /* fork: (Momentum space) */
         <Empty title={every ? 'Welcome to Shepherdr' : `Nothing in ${spaceLabel(snap, thread.place)} yet`}>Tell me what you want done{every ? ', here or in a space.' : ' here.'}</Empty>
       )}
       {/* fork: two sessions' messages can share an id: each row its own key, or React leaves rows behind (unique.ts) */}

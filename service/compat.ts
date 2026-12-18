@@ -10,12 +10,13 @@ import type { Snapshot, Place, Task, Need, Section, Machine, Chat, Message, Stat
 import * as T from "../core/tasks.js";
 import { STALE_LINK, staleLink } from "../web/shared/view.ts";
 import * as SPc from "../core/spaces.js";
+import { pieceKey } from "./momentum/state.ts"; // fork: (Momentum space)
 import { kindOf as kindOfTerm } from "../core/chat-reader.js";
 import * as CL from "../core/chat-log.js";
 import * as CV from "../core/chat-view.js";
 import { taskArtifacts, titleInTask } from "../core/task-artifacts.js";
 const { summary, names } = CL as any;
-const { senderName, briefLabel, firstUser, firstKeys, newsTimeline, resolveArtifacts, unsigned, fromName, sentTo, selfName, subagentsOf, isHelper, parentAddr } = CV as any;
+const { senderName, briefLabel, runLabel, firstUser, firstKeys, newsTimeline, resolveArtifacts, unsigned, fromName, sentTo, selfName, subagentsOf, isHelper, parentAddr } = CV as any;
 import { mentionedIn } from "../core/send.js";
 import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
@@ -414,6 +415,15 @@ export class Compat {
     this.sends.set(addr, [...(this.sends.get(addr) ?? []).filter((x) => x.cid !== s.cid && Date.now() - x.at < 30 * 60_000), s].slice(-20));
   }
 
+  /** fork: (Momentum space) its chat's conversations, one a run, oldest first, and its runs' pieces (main.ts) */
+  momentum: { conversations: () => { kind: string; path: string; terminal?: string }[]; pieces: () => Map<string, string> } | null = null;
+  /** The logs shown above a chat's own, oldest first: the one kept from before, or Momentum's runs before this one. */
+  historiesOf(key: string): string[] {
+    if (key !== placeKey(SPc.MOMENTUM)) { const h = this.historyOf(key); return h ? [h] : []; }
+    const addr = this.addrOf(key), now = addr ? this.reader?.(addr)?.path : null;
+    return (this.momentum?.conversations() ?? []).filter((x) => x.path !== now && (!addr || x.terminal !== addr)).map((x) => `log:|${x.kind}|${x.path}`);
+  }
+
   historyOf(key: string): string | null {
     if (!key.startsWith("p:")) return null;
     const space = key.slice(2).replace(":", "/");
@@ -475,6 +485,10 @@ export class Compat {
     // SHEP-325: the spaces working in its folder on its machine: their Tasks list it too (the window's rule, core inSpace)
     const folderSpaces = (r: Row) => (r.folder ? spaces.filter((s) => (s.machine ?? null) === (r.machine ?? null) && s.folder === r.folder).map((s) => s.id) : []);
 
+    // fork: (Momentum space) the pieces of Momentum's runs, whichever space they are in: its Tasks list them too
+    const pieces = spaceIds.has(SPc.MOMENTUM) ? this.momentum?.pieces() : null;
+    const piece = (r: Row) => pieces?.get(pieceKey(r.machine, r.folder, r.ref));
+
     const places: Place[] = spaces.map((s) => {
       const key = placeKey(s.id);
       if (s.assistant) chats.set(key, s.assistant);
@@ -512,7 +526,8 @@ export class Compat {
         ...(r.folder ? { work: { name: r.list || base(r.folder) || r.folder, folder: r.folder, repo: r.kind === "repo",
           short: r.machine ? SPc.tilde(r.folder) : r.folder === HOME ? "~" : r.folder.startsWith(HOME + "/") ? `~${r.folder.slice(HOME.length)}` : r.folder } } : {}),
         ...(spaceIds.has(r.space) ? { asked: r.space } : {}),
-        ...((also) => (also.length ? { also } : {}))(folderSpaces(r).filter((id) => id !== placeOf(r))),
+        ...((also) => (also.length ? { also } : {}))([...folderSpaces(r).filter((id) => id !== placeOf(r)), ...(piece(r) ? [SPc.MOMENTUM] : [])]),
+        ...(piece(r) ? { momentumRun: piece(r) } : {}),
         // its latest news (ms), as Jump orders tasks newest first
         at: Math.max(0, ...[r.done_at, r.ready_at, r.started].filter((x: unknown): x is number => typeof x === "number")),
         ...(r.sub ? { sub: r.sub } : {}),
@@ -745,7 +760,9 @@ export class Compat {
     // an Assistant's chat: its space's tasks (as the window's newsLines(): Herdr's news in place, a start, ready or done
     // it never said from the task's own record), and their workers, by address, for who sent a message
     const space = key.startsWith("p:") ? key.slice(2).replace(":", "/") : null;
-    const spaceRows = space ? this.rows.filter((r) => r.space === space && r.ref) : [];
+    // fork: (Momentum space) there, the pieces of its runs, wherever they work
+    const led = space === SPc.MOMENTUM ? this.momentum?.pieces() ?? new Map<string, string>() : null;
+    const spaceRows = space ? this.rows.filter((r) => (led ? led.has(pieceKey(r.machine, r.folder, r.ref)) : r.space === space) && r.ref) : [];
     // SHEP-322: a task's agent goes by its task's title
     const workerOf = new Map<string, string>(this.rows.filter((r) => r.worker).map((r) => [r.worker, r.title || "Task"]));
     // here: this machine's name in herdr-core (another machine's agent writes ours as "<here>/t75")
@@ -762,7 +779,7 @@ export class Compat {
       return (spaceRows.find(is) ?? this.rows.find(is))?.title ?? null;
     };
     const self = selfName({ assistant: key.startsWith("p:"), task: taskLabel ? workerOf.get(this.chats.get(key) ?? "") ?? (/^[a-z]+-\d+$/i.test(taskLabel) ? "Task" : null) : null, kind: reader.kind });
-    const news = space ? newsTimeline(items, new Map(spaceRows.map((r) => [r.ref, { ...r, status: r.section }])), { start: reader.start }) : [];
+    const news = space ? newsTimeline(items, new Map(spaceRows.map((r) => [r.ref, { ...r, status: r.section }])), { start: reader.start }).filter((e: any) => !led || !e.made) : [];
     const newsLine = (e: any): Message => {
       const task = machine ? `${machine}:${e.ref}` : e.ref;
       return { id: e.id, who: "agent", at: e.at, news: { task, ref: e.ref, event: e.event, mark: e.mark, what: e.what, text: e.text, ...(e.live ? { live: true } : {}), ...(e.accept ? { accept: true } : {}) } };
@@ -771,7 +788,9 @@ export class Compat {
     const made = news.filter((e: any) => e.made);
     let mi = 0;
     // which artifact each publish made (core/chat-view.js resolveArtifacts, as the window's chat)
-    const arts = resolveArtifacts(items, this.rawArts.filter((a: any) => (a.machine ?? null) === machine), String(reader.addr ?? "").split("/").pop());
+    // fork: (Momentum space) an earlier run's: the terminal that led it, not the one that leads now
+    const led0 = reader.pinned ? this.momentum?.conversations().find((c) => c.path === reader.path)?.terminal : null;
+    const arts = resolveArtifacts(items, this.rawArts.filter((a: any) => (a.machine ?? null) === machine), led0 ?? String(reader.addr ?? "").split("/").pop());
     // a task's chat: its brief is its first message (SHEP-330), read once its log has it (a finished task's log too,
     // whose terminal is gone)
     const taskRow = this.taskRowOf(key);
@@ -796,11 +815,15 @@ export class Compat {
     const mcpCalls: any[] = (machine ? (this as any).mcpCallsOn?.(machine) : (this as any).mcpCalls?.()) ?? [];
     const takenCalls = new Set<string>();
     const ownTerm = String(reader.addr ?? "").split("/").pop() || null;
-    const ft = reader.start === 0 && fi >= 0 ? this.firstTask(t, own)?.trim() : null;
+    const ft = reader.start === 0 && fi >= 0 ? (this.firstTask(t, own) ?? (reader.pinned ? this.firstTask(null, this.momentum?.conversations().find((c) => c.path === reader.path)?.terminal) : null))?.trim() : null;
     for (const [i, raw] of items.entries()) {
       let x = raw;
       if (x.at) at = x.at;
       while (mi < made.length && x.at && made[mi].at < x.at) messages.push(newsLine(made[mi++]));
+      if (x.run) { // fork: (Momentum space) a run's start: one quiet line, opening to its brief
+        messages.push({ id: x.id, who: "you", at: x.at, text: x.text, brief: { label: runLabel(x.run) } });
+        continue;
+      }
       const reactions = reactionsOf(reader.conv?.reactions?.get(x.id));
       // the template's part a quiet "New session" row, the person's words their own message
       const first = i === fi && !!ft && x.kind === "user" && String(x.text ?? "").trim().endsWith(ft);
@@ -999,7 +1022,7 @@ export class Compat {
     }
     // an Assistant's chat: its tasks' workers' asks on their own cards, headed by their task (one per task, its oldest),
     // their secrets, their start screens, and how each closed
-    if (space) for (const r of spaceRows.filter((r) => r.worker)) {
+    if (space && !(led && reader.pinned)) for (const r of spaceRows.filter((r) => r.worker)) {
       const by = { ref: r.ref, title: r.title, chat: `${taskId(r)}/worker` };
       const a = (this.asks?.of(r.worker) ?? []).sort((p: any, q: any) => p.at - q.at)[0];
       // fork: (Waiting text in Assistant chat) with the words its agent wrote above it, as its own chat shows them

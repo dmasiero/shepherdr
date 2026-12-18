@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Snapshot } from '@shared/types.ts'
-import { everything, folderOf, groupOf, isEverything, isHomeSpace, isTilde, listOf, machineLabel, needsCount, placeDown, placeOf, spaceLabel, tasksIn, tstate, unreachable, type ListMachine, type Space } from '@shared/view.ts'
+import { everything, folderOf, groupOf, isEverything, isHomeSpace, isMomentum, isTilde, listOf, machineLabel, momentumSpace, needsCount, placeDown, placeOf, spaceLabel, tasksIn, tstate, unreachable, type ListMachine, type Space } from '@shared/view.ts'
 import { act, getState, go, notice, openSettings, registry, setUI, shownOn, tryAct, useUI, type Filter, type MenuRow } from './kernel.ts'
 import { confirm, openDialog, openForm, openMenu } from './overlay.tsx'
 import { AgentField, MachineField, pickFor, type Pick } from './picker.tsx'
@@ -370,6 +370,8 @@ export function spaceRows(placeId: string, head = false): MenuRow[] | null {
   const first = [...registry.spaceMenu.flatMap((m) => m.rows(p, head)), ...(head ? swapRow(getState().ui) : [])]
   const line = first.length > 0
   if (isEverything(snap, p.id)) return [...first, { icon: 'gear', label: 'Settings', cmd: 'shortcuts.settings', line, run: () => openSettings('all') }]
+  // fork: (Momentum space) its things (the momentum plugins' rows), then what it runs on; nothing that moves or removes it
+  if (isMomentum(snap, p.id)) return [...first, { icon: 'chat', label: 'Its agent', line, run: () => openSettings(p.id, 'Agents') }]
   // a machine's home space is a space like any other; unnamed it shows as ~, and an emptied name goes back to that
   const home = isHomeSpace(snap, p)
   const tilde = isTilde(snap, p)
@@ -493,7 +495,7 @@ export function machineMenu(anchor: Element | null, key: string, snap = getState
   const renamed = m.name !== own
   const rename = (name: string) => tryAct({ type: 'rename', id: m.id, name })
   const rows: MenuRow[] = [
-    ...readRow(snap.places.filter((p) => p.machine === key && !isEverything(snap, p.id))),
+    ...readRow(snap.places.filter((p) => p.machine === key && !isEverything(snap, p.id) && !isMomentum(snap, p.id))),
     { icon: 'pen', label: 'Rename', run: () => renameDialog(m.name, rename) },
     ...(renamed ? [{ icon: 'reload' as const, label: `Use its own name (${own})`, run: () => void rename('') }] : []),
     { icon: 'gear', label: 'Machine settings', line: true, run: () => openSettings('all', 'Machines') },
@@ -666,6 +668,21 @@ export function inMachineOrder<T>(list: T[], keyOf: (x: T) => string, want: stri
   return list.map((x, i) => [x, i] as const).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map(([x]) => x)
 }
 
+/** fork: (Momentum space) the space its runs are led from: first in the list, above Everything, its sign lit while one
+ *  works. It can't be moved, grouped, renamed or removed. */
+function MomentumRow({ snap }: { snap: Snapshot }) {
+  const at = useUI((u) => u.at)
+  const p = momentumSpace(snap)
+  if (!p) return null
+  const fresh = at !== p.id && spaceUnread(snap, p)
+  return (
+    <div className="rowx" data-project={p.id}>
+      <Row lead={<SpaceIcon snap={snap} id={p.id} c={snap.momentumAtWork ? 'c-working' : undefined} />} label="Momentum" className={fresh ? 'unread' : ''} current={at === p.id} end={<Cnt n={needsCount(snap, p.id)} />} onClick={() => go(p.id)} />
+      <IB icon="dots" label="More for Momentum" aria-haspopup="menu" onClick={(e) => { const el = e.currentTarget; go(p.id); spaceMenu(el, p.id) }} />
+    </div>
+  )
+}
+
 export function List({ snap }: { snap: Snapshot }) {
   const ui = useUI()
   const ph = ui.phone
@@ -692,6 +709,7 @@ export function List({ snap }: { snap: Snapshot }) {
         {registry.sideHead.map((V, i) => <V key={i} />)}
         <IB icon="search" label="Search" onClick={() => setUI({ search: true, drawer: false })} />
       </div>
+      <MomentumRow snap={snap} />{/* fork: (Momentum space) */}
       {ev && (
         <div className="rowx">
           <Row lead={<SpaceIcon snap={snap} id={ev.id} />} label="Everything" current={ui.at === ev.id} onClick={() => go(ev.id)} />
