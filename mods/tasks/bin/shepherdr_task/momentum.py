@@ -29,8 +29,7 @@ import time
 
 from .base import ENTRY, Fail, now, WHERE
 
-BUDGETS = {"light": {"pieces": 2, "hours": 2}, "normal": {"pieces": 4, "hours": 6}, "heavy": {"pieces": 6, "hours": 12}}
-HELD = {"heavy": "held back until the providers' terms are re-read for long unattended runs"}
+BUDGETS = {"light": {"pieces": 2, "hours": 2}, "normal": {"pieces": 4, "hours": 6}, "heavy": {"pieces": 6, "hours": 8}}
 # each kind's effort: what it starts on, and what the lead may pick instead
 EFFORTS = {"focus": ("high", ("medium", "high")), "housekeeper": ("medium", ("low", "medium"))}
 AWAY = (15, 30, 60)
@@ -415,8 +414,6 @@ def switch(on):
 def set_budget(name):
     if name not in BUDGETS:
         raise Fail(f"The budget is one of {', '.join(BUDGETS)}.")
-    if name in HELD:
-        raise Fail(f"{name.capitalize()} is {HELD[name]}.")
     with changing() as (st, run):
         st["budget"] = name
         if run and not run.get("ended"):

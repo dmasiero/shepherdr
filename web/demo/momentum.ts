@@ -1,6 +1,6 @@
 // fork: (Momentum switch and runs) the demo's Momentum: the service's answers (service/momentum/state.ts) for a fictional
 // run, changed by the same taps. Every state can be looked at with /demo/momentum?status=running (away=0: no banner).
-import { argsOf, BUDGETS, HELD } from '../../service/momentum/state.ts'
+import { argsOf, BUDGETS } from '../../service/momentum/state.ts'
 import type { MomentumPiece, MomentumRun, MomentumShown, MomentumState, MomentumStatus } from '../shared/momentum-switch.ts'
 
 const min = 60_000
@@ -24,7 +24,7 @@ function show(status: MomentumStatus, away = true) {
   if (run && status === 'limit') { run.pieces[0]!.status = 'limit'; run.pieces[2]!.status = 'ready' }
 }
 
-const shown = (): MomentumShown => ({ state, run, last: last(), budgets: BUDGETS, held: HELD })
+const shown = (): MomentumShown => ({ state, run, last: last(), budgets: BUDGETS })
 
 export async function momentumDemo(req: Request, url: URL): Promise<Response> {
   const want = url.searchParams.get('status')
@@ -38,7 +38,7 @@ export async function momentumDemo(req: Request, url: URL): Promise<Response> {
     if (body.action === 'pause') { const a = state.awayAt; show('paused'); state.awayAt = a }
     if (body.action === 'resume' || body.action === 'start-again') show('running', false)
     if (body.action === 'keep') state = { ...state, kept: Date.now() }
-    state = { ...state, ...keep, ...(body.action === 'budget' && !(body.budget in HELD) ? { budget: body.budget } : {}), ...(body.action === 'away' ? { awayMinutes: body.minutes } : {}) }
+    state = { ...state, ...keep, ...(body.action === 'budget' ? { budget: body.budget } : {}), ...(body.action === 'away' ? { awayMinutes: body.minutes } : {}) }
   }
   return Response.json(shown())
 }

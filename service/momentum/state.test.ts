@@ -10,10 +10,11 @@ afterEach(() => { if (was === undefined) delete process.env.SHEPHERDR_TASK_STORE
 const put = (name: string, d: unknown) => writeFileSync(join(dir, "momentum", name), JSON.stringify(d));
 const post = (body: unknown) => new Request("http://x/api/momentum", { method: "POST", body: JSON.stringify(body) });
 
-test("with nothing written yet it is off, on the Normal budget, with Heavy held back", () => {
+test("with nothing written yet it is off, on the Normal budget; Heavy is 6 pieces and 8 agent-hours, and can be picked", () => {
   const v = shown();
   expect([v.state.status, v.state.on, v.state.budget, v.run, v.last]).toEqual(["off", false, "normal", null, null]);
-  expect(v.held.heavy).toContain("re-read");
+  expect(v.budgets.heavy).toEqual({ pieces: 6, hours: 8 });
+  expect(argsOf({ action: "budget", budget: "heavy" })).toEqual(["momentum", "budget", "heavy"]);
 });
 
 test("the switch with its run and the one before; a run's name is never a path", () => {
@@ -39,6 +40,6 @@ test("a tap's answer: the switch as it is now, the tasks it couldn't reach, or i
   const ok = await momentumRoute(post({ action: "pause" }), async (a) => { expect(a).toEqual(["momentum", "pause", "--json"]); return { code: 0, stdout: JSON.stringify({ state: {}, failed: [{ title: "x", why: "away" }] }) + "\n", stderr: "" }; });
   const v = await ok.json() as any;
   expect([v.state.status, v.failed[0].title]).toEqual(["paused", "x"]);
-  const no = await momentumRoute(post({ action: "budget", budget: "heavy" }), async () => ({ code: 1, stdout: "", stderr: "shepherdr-task: Heavy is held back\n" }));
-  expect([no.status, ((await no.json()) as any).error]).toEqual([409, "shepherdr-task: Heavy is held back"]);
+  const no = await momentumRoute(post({ action: "pause" }), async () => ({ code: 1, stdout: "", stderr: "shepherdr-task: Momentum isn't running anything now.\n" }));
+  expect([no.status, ((await no.json()) as any).error]).toEqual([409, "shepherdr-task: Momentum isn't running anything now."]);
 });

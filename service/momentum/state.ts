@@ -6,16 +6,15 @@ import { join } from "node:path";
 import { momentumDir } from "../paths.ts";
 import type { MomentumRun, MomentumShown, MomentumState } from "../../web/shared/momentum-switch.ts";
 
-/** the same numbers as momentum.py's BUDGETS and HELD (test/test_momentum.py checks) */
-export const BUDGETS = { light: { pieces: 2, hours: 2 }, normal: { pieces: 4, hours: 6 }, heavy: { pieces: 6, hours: 12 } };
-export const HELD = { heavy: "held back until the providers' terms are re-read for long unattended runs" };
+/** the same numbers as momentum.py's BUDGETS (test/test_momentum.py checks) */
+export const BUDGETS = { light: { pieces: 2, hours: 2 }, normal: { pieces: 4, hours: 6 }, heavy: { pieces: 6, hours: 8 } };
 
 const read = <T>(...p: string[]): T | null => { try { return JSON.parse(readFileSync(join(momentumDir(), ...p), "utf8")); } catch { return null; } };
 const run = (id: unknown) => (typeof id === "string" && /^[\w.-]+$/.test(id) ? read<MomentumRun>("runs", `${id}.json`) : null);
 
 export function shown(): MomentumShown {
   const state: MomentumState = { on: false, budget: "normal", status: "off", run: null, since: 0, awayMinutes: 30, ...read<MomentumState>("state.json") };
-  return { state, run: run(state.run), last: run(state.lastRun), budgets: BUDGETS, held: HELD };
+  return { state, run: run(state.run), last: run(state.lastRun), budgets: BUDGETS };
 }
 
 const ACTIONS = new Set(["on", "off", "pause", "resume", "start-again", "budget", "away", "keep"]);

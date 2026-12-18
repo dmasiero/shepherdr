@@ -26,7 +26,6 @@
 .mqh p,.mqb p{color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
 .mqa{display:flex;padding:0 8px 8px}.mqa .btn{flex:1}
 .mqb{display:grid;gap:6px;padding:8px}.mqb>span:first-child{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}.mqb .mbud{display:flex}.mqb .mbud button{flex:1;text-align:center;justify-content:center}
-.mbud button[aria-disabled="true"]{opacity:.45}
 /* Settings › Momentum */
 .mpage>.srow:first-child{border-top:0}.mpage .mrows{margin:0 -8px 8px}
 .banner.mret{padding:8px 8px 8px 12px;flex-wrap:wrap;border-radius:14px;background:var(--raised)}

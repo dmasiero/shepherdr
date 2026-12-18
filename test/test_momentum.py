@@ -164,8 +164,24 @@ class Momentum(unittest.TestCase):
         with self.assertRaisesRegex(self.Fail, "budget is 2 pieces"):
             self.piece()
         self.assertEqual((len(self.run_["pieces"]), len(self.tasks) - 1), (2, 2))
-        with self.assertRaisesRegex(self.Fail, "held back until the providers' terms"):
-            self.do("budget", "heavy")
+
+    def test_heavy_is_the_persons_to_pick_six_pieces_and_eight_hours(self):
+        self.assertEqual(self.do("show")["state"]["budget"], "normal")  # still the default
+        self.assertEqual(self.do("budget", "heavy")["state"]["budget"], "heavy")
+        self.running()
+        self.assertEqual(self.run_["budget"], "heavy")
+        for _ in range(5):
+            self.piece()
+        self.assertEqual(self.piece()["left"], "0 more pieces and 8 agent-hours left")
+        with self.assertRaisesRegex(self.Fail, "budget is 6 pieces"):
+            self.piece()
+        at = self.clock
+        for i in range(1, 80):
+            self.round(at + i * MIN)
+        self.assertEqual((self.run_["agentHours"], self.run_["stoppedBy"], self.spoken("reply")), (7.9, None, []))
+        self.round(at + 80 * MIN)  # six at work for 80 minutes: 8 hours
+        self.round(at + 81 * MIN)
+        self.assertEqual((self.run_["stoppedBy"], len(self.spoken("reply"))), ("budget", 6))  # each told once to wrap up
 
     def test_the_budgets_hours_count_working_time_and_wrap_up_once(self):
         self.do("budget", "light")
@@ -384,7 +400,6 @@ class Momentum(unittest.TestCase):
             ts = f.read()
         for k, b in self.M.BUDGETS.items():
             self.assertIn(f"{k}: {{ pieces: {b['pieces']}, hours: {b['hours']} }}", ts)
-        self.assertIn(self.M.HELD["heavy"], ts)
 
 
 if __name__ == "__main__":
