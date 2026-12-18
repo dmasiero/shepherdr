@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AlignmentCalls, type CallDeps } from "./call.ts";
 import { askWords, claudeArgv, readAnswer, type Ask, type Distilled } from "./distil.ts";
-import { readMemory } from "./memory.ts";
+import { applyCall, editFocus, editItem, readMemory } from "./memory.ts";
 import { speak } from "./speak.ts";
 import { LOCAL, NO_WHISPER, oneWav, promptOf, transcribe, wavHead, whisperAt, wordsOf } from "./whisper.ts";
 import { voiceCall } from "../voice.ts";
@@ -156,6 +156,30 @@ test("wrap-up and End call: the words in calls/, the result in the memory, the d
   expect(JSON.parse(readFileSync(join(d, "calls", `${ID}.json`), "utf8"))).toMatchObject({ id: ID, at: 7, minutes: 24, transcript: "The app comes first.", recap: ONE.recap.join("\n\n"), applied: true });
   expect(r.focuses.map((f) => f.text)).toEqual(["Less hopping", "Faster checks"]);
   expect(existsSync(join(d, "drafts", `${ID}.json`))).toBe(false);
+});
+
+// fork: (Shepherdr review) a call left open (it can wait for days, on any device) while the memory page is used
+test("what you changed on the memory page while the call was open stands when the call ends", async () => {
+  const entry = (id: string, text: string) => ({ id, space: "", text });
+  const list = [entry("f1", "Faster checks"), entry("f2", "Tidy machines"), entry("f3", "Quick search")];
+  const { d, calls } = room({ distil: async () => ({ ...structuredClone(ONE), bigPicture: [entry("b2", "Calm screens"), entry("b3", "Ship weekly")], over: [], focuses: structuredClone(list) }) });
+  const from = { call: "old", at: 1 };
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "memory.json"), JSON.stringify({ version: 1, updated: 1, bigPicture: [{ id: "b2", space: null, text: "Calm screens", from }, { id: "b3", space: null, text: "Ship weekly", from }],
+    focuses: ["Faster checks", "Tidy machines", "Quick search"].map((text, i) => ({ id: `f${i + 1}`, space: null, text, rank: i + 1, status: "open", from, progress: [] })) }));
+  await calls.present(ID, { secs: 60 }, sound());
+  await idle(calls);
+  await Bun.sleep(5);
+  editFocus("f1", { status: "done" });
+  editFocus("f2", { text: "Tidy only the Mac" });
+  editItem("b2", { text: "Calm screens, also at night" });
+  editItem("b3", { text: "" });
+  applyCall({ id: "other-device", at: Date.now(), bigPicture: [], focuses: [{ id: "f9", text: "From another call", rank: 1 }] });
+  await Bun.sleep(5);
+  await calls.end(ID);
+  const m = readMemory(), by = (id: string) => m.focuses.find((f) => f.id === id)!;
+  expect([by("f1").status, by("f2").text, by("f9").status, by("f3").status, m.bigPicture.map((b) => b.text)])
+    .toEqual(["done", "Tidy only the Mac", "open", "open", ["Calm screens, also at night"]]);
 });
 
 test("a second call that names the same focuses without their ids keeps them, once each", async () => {
