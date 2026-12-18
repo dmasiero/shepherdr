@@ -60,6 +60,9 @@ const copyStore = () => (process.env.SHEPHERDR_TASK_STORE ? resolve(process.env.
 export const isCopy = () => copyStore() !== null;
 /** This machine's task lists folder, as this service reads it. */
 export const tasksDir = () => copyStore() ?? where().tasks;
+/** fork: (Momentum switch and runs) Momentum's folder (state.json, memory.json, runs/, calls/): Shepherdr's data, or a test
+ *  copy's own. The same rule as shepherdr-task's momentum.py momentum_dir(). */
+export const momentumDir = () => join(copyStore() ?? where().roots.data, "momentum");
 const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 /** Put first in a `sh -c` script that reads the task lists on a machine (null: here). A copy's path means nothing on
  *  another machine: there it reads only a store that machine's core names itself (another test copy), never the real one. */

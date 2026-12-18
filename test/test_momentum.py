@@ -1,0 +1,354 @@
+"""fork: (Momentum switch and runs) Momentum's switch and its runs (shepherdr_task/momentum.py): a real task list, schedule
+and run files on disk; the clock, the spaces and the commands it runs on tasks (call) are faked."""
+import home_guard  # noqa: F401  (first: a throwaway HOME for the run)
+import argparse
+import json
+import os
+import re
+import unittest
+
+import test_shepherdr_task as T
+
+H = 3600 * 1000
+MIN = 60 * 1000
+
+
+class Momentum(unittest.TestCase):
+    base, auto, run_cmd = T.Schedules32.setUp, T.Schedules32.auto, T.Scheduled.run_cmd
+
+    def setUp(self):
+        self.base()
+        from shepherdr_task import launch, machines, momentum, scheduler
+        self.M, mock = momentum, self.mock
+        self.clock = self.t0 = int(__import__("datetime").datetime(2026, 12, 16, 9, 0).timestamp() * 1000)
+        os.makedirs(os.path.join(self.folder, "mods", "tasks", "bin", "shepherdr_task"))
+        self.tasks, self.said, self.down = {}, [], set()
+        env = {"SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "tasks"), "SHEPHERDR_ANALYTICS_DIR": os.path.join(self.tmp, "analytics"),
+               "SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"), "SHEPHERDR_BROWSER_TASK": ""}
+        for p in (mock.patch.dict(os.environ, env), mock.patch.object(momentum, "now", lambda: self.clock),
+                  mock.patch.object(momentum, "call", self.call), mock.patch.object(machines, "core_name", lambda: "mini"),
+                  mock.patch.object(scheduler, "ensure_scheduler", lambda quiet=False: {}), mock.patch.object(launch, "_at_home", lambda f: f == "~"),
+                  mock.patch.object(launch, "core_spaces", lambda: [{"id": "home", "folder": "~"}, {"id": "sp1", "folder": self.folder}])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    # ---- the world its commands reach
+    def call(self, machine, argv):
+        verb, ref = argv[0], argv[1]
+        self.said.append((machine, *argv))
+        if verb == "add":
+            ref = f"W-{len(self.tasks) + 1}"
+            self.tasks[ref] = {"ref": ref, "folder": argv[argv.index("--folder") + 1], "state": "todo", "status": "next", "argv": argv}
+            return dict(self.tasks[ref])
+        t = self.tasks.setdefault(ref, {"ref": ref, "folder": self.folder, "state": "running", "status": "working"})  # the lead's
+        if ref in self.down:
+            raise self.Fail(f"{machine} didn't answer.")
+        if verb == "start":
+            t.update(state="running", status="working", agents=[{"agent": "claude", "argv": ["claude", "--model", "opus"]}])
+        elif verb == "stop":
+            t.update(status="needs", stopped_by="you")
+        elif verb == "reply":
+            t.update(status="working", state="running")
+            t.pop("stopped_by", None)
+        elif verb == "reopen":
+            t.update(state="todo", status="next")
+        return dict(t)
+
+    def spoken(self, *verbs):
+        return [x[1:4] for x in self.said if x[1] in verbs]
+
+    def do(self, what, title=None, **kw):
+        base = dict(what=what, title=title, kind=None, focus=None, folder=self.folder, space="sp1", space_name="app", on=None, prompt_file=None,
+                    effort=None, agent=None, model=None, json=True)
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.M.cmd_momentum(argparse.Namespace(**{**base, **kw}))
+        return json.loads(out.getvalue())
+
+    def piece(self, title="Fix it", kind="focus", **kw):
+        path = os.path.join(self.tmp, "brief.md")
+        with open(path, "w") as f:
+            f.write("Do it.")
+        return self.do("piece", title, kind=kind, prompt_file=path, **{"focus": "f1" if kind == "focus" else None, **kw})
+
+    def round(self, ms):
+        """One scheduler look at that moment, with nothing of the person's since t0."""
+        self.clock = ms
+        report = {"started": [], "done": [], "attention": [], "fired": []}
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.au.automations_pass(s, {}, report, last_own=self.t0)
+        self.M.momentum_pass(report)
+        return report["fired"]
+
+    def running(self):
+        self.do("on")
+        self.round(self.t0 + 31 * MIN)
+        return self.M.state()["run"]
+
+    @property
+    def st(self):
+        return self.M.state()["status"]
+
+    @property
+    def run_(self):
+        st = self.M.state()
+        return self.M.run_of(st["run"] or st.get("lastRun"))
+
+    # ---- the switch
+    def test_off_never_runs_and_leaves_nothing_behind(self):
+        self.assertEqual(self.do("show")["state"], {"on": False, "budget": "normal", "status": "off", "run": None, "since": 0, "awayMinutes": 30})
+        self.do("off")
+        self.assertEqual(self.auto("list")["automations"] if isinstance(self.auto("list"), dict) else self.auto("list"), [])
+        self.assertEqual(self.round(self.t0 + 9 * H), [])
+
+    def test_on_waits_then_one_run_per_absence(self):
+        v = self.do("on")
+        self.assertEqual((v["state"]["on"], v["state"]["status"]), (True, "waiting"))
+        self.assertEqual(self.round(self.t0 + 29 * MIN), [])
+        self.assertEqual(len(self.round(self.t0 + 30 * MIN)), 1)
+        self.assertEqual((self.st, self.run_["why"], self.run_["budget"], self.run_["lead"]["task"].split("/")[0]), ("running", "away", "normal", "mini"))
+        self.assertEqual(self.M.state()["awayAt"], self.clock)
+        self.assertEqual(self.round(self.t0 + 5 * H), [])
+        # off and on again counts afresh, and off never fires
+        self.do("off")
+        self.assertEqual((self.st, self.round(self.t0 + 9 * H)), ("off", []))
+        self.do("on")
+        self.assertEqual(self.round(self.t0 + 9 * H + 29 * MIN), [])
+        self.assertEqual(len(self.round(self.t0 + 9 * H + 30 * MIN)), 1)
+
+    def test_starts_after_is_the_persons(self):
+        self.do("away", "60")
+        self.do("on")
+        self.assertEqual(self.round(self.t0 + 59 * MIN), [])
+        self.do("away", "15")
+        self.assertEqual(len(self.round(self.clock + 15 * MIN)), 1)
+        with self.assertRaisesRegex(self.Fail, "15, 30, 60"):
+            self.do("away", "5")
+
+    def test_its_schedule_is_only_the_switchs(self):
+        self.do("on")
+        for sub in ("pause", "rm", "edit"):
+            with self.assertRaisesRegex(self.Fail, "its switch changes it"):
+                self.auto(sub, id="Momentum")
+
+    def test_it_needs_a_space_on_a_repository_and_stays_off_without_one(self):
+        from shepherdr_task import launch
+        with self.mock.patch.object(launch, "core_spaces", lambda: [{"id": "home", "folder": "~"}]):
+            with self.assertRaisesRegex(self.Fail, "needs a space on a git repository"):
+                self.do("on")
+        self.assertEqual(self.st, "off")
+
+    def test_an_agent_never_changes_the_switch(self):
+        with self.mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "x"}):
+            for what in sorted(self.M.PERSON):
+                with self.assertRaisesRegex(self.Fail, "Only the person"):
+                    self.do(what)
+
+    # ---- pieces: effort and budget
+    def test_effort_by_kind(self):
+        self.running()
+        self.assertEqual([self.piece()["effort"], self.piece(effort="medium")["effort"], self.piece(kind="housekeeper")["effort"],
+                          self.piece(kind="housekeeper", effort="low")["effort"]], ["high", "medium", "medium", "low"])
+        self.assertEqual([x[x.index("--effort") + 1] for x in self.said if x[1] == "add"], ["high", "medium", "medium", "low"])
+        for kind, effort in (("housekeeper", "high"), ("focus", "low"), ("focus", "max")):
+            with self.assertRaisesRegex(self.Fail, "runs on"):
+                self.piece(kind=kind, effort=effort)
+
+    def test_the_budgets_pieces(self):
+        self.do("budget", "light")
+        self.running()
+        self.piece()
+        self.assertEqual(self.piece()["left"], "0 more pieces and 2 agent-hours left")
+        with self.assertRaisesRegex(self.Fail, "budget is 2 pieces"):
+            self.piece()
+        self.assertEqual((len(self.run_["pieces"]), len(self.tasks) - 1), (2, 2))
+        with self.assertRaisesRegex(self.Fail, "held back until the providers' terms"):
+            self.do("budget", "heavy")
+
+    def test_the_budgets_hours_count_working_time_and_wrap_up_once(self):
+        self.do("budget", "light")
+        self.running()
+        a = self.piece()["task"].split("/")[1]
+        b = self.piece(kind="housekeeper")["task"].split("/")[1]
+        at = self.clock
+        for i in range(1, 31):
+            self.round(at + i * MIN)
+        self.assertEqual(self.run_["agentHours"], 1.0)  # two at work for half an hour
+        self.tasks[b].update(status="needs", state="running")
+        for i in range(31, 61):
+            self.round(at + i * MIN)
+        self.assertEqual([round(p["hours"], 1) for p in self.run_["pieces"]], [1.0, 0.5])  # waiting on the person isn't work
+        self.assertEqual(self.spoken("reply"), [])
+        for i in range(61, 95):
+            self.round(at + i * MIN)
+        self.assertEqual((self.run_["stoppedBy"], self.st), ("budget", "running"))
+        self.assertEqual(self.spoken("reply"), [("reply", a, self.M.WRAP_UP)])
+        self.assertIn("not typed by the person", self.M.WRAP_UP)
+        with self.assertRaisesRegex(self.Fail, "budget"):
+            self.piece()
+
+    def test_a_long_gap_is_not_work(self):
+        self.running()
+        self.piece()
+        self.round(self.clock + 10 * H)
+        self.assertLessEqual(self.run_["agentHours"], 0.04)
+
+    def test_a_piece_that_cant_start_gives_its_place_back(self):
+        self.running()
+        was = self.call
+        with self.mock.patch.object(self.M, "call", lambda m, a: was(m, a) if a[0] != "start" else self.fail_()):
+            with self.assertRaisesRegex(self.Fail, "couldn't start"):
+                self.piece()
+        self.assertEqual(self.run_["pieces"], [])
+
+    def fail_(self):
+        raise self.Fail("no room")
+
+    # ---- pause and resume
+    def test_pause_stops_each_at_once_and_resume_carries_on_those(self):
+        self.running()
+        a, b, c = (self.piece()["task"].split("/")[1] for _ in range(3))
+        self.tasks[c].update(state="ready", status="ready", summary="All good")
+        self.round(self.clock + MIN)
+        self.assertEqual(self.run_["pieces"][2]["note"], "All good")
+        v = self.do("pause")
+        lead = self.run_["lead"]["task"].split("/")[1]
+        self.assertEqual((v["state"]["status"], v["run"]["stoppedBy"]), ("paused", "paused"))
+        self.assertEqual({x[1] for x in self.spoken("stop")}, {a, b, lead})
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["paused", "paused", "ready"])
+        with self.assertRaisesRegex(self.Fail, "paused"):
+            self.piece()
+        self.said.clear()
+        self.assertEqual(self.do("resume")["state"]["status"], "running")
+        self.assertEqual({x[1:] for x in self.spoken("reply")}, {(a, "Carry on."), (b, "Carry on."), (lead, "Carry on.")})
+        self.assertEqual((self.run_["stoppedBy"], self.run_["ended"]), (None, None))
+
+    def test_a_task_out_of_reach_is_said_and_the_rest_still_stop(self):
+        self.running()
+        a, b = (self.piece()["task"].split("/")[1] for _ in range(2))
+        self.down.add(a)
+        v = self.do("pause")
+        self.assertEqual(([x["title"] for x in v["failed"]], self.st), (["Fix it"], "paused"))
+        self.assertIn(b, {x[1] for x in self.spoken("stop")})
+
+    def test_the_next_absence_carries_a_paused_run_on_and_starts_no_second(self):
+        rid = self.running()
+        self.piece()
+        self.do("pause")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:  # back since, then away again
+            self.au.away_set(s.data["automations"][0])
+            s.dirty = True
+        before = len(self.started)
+        self.assertEqual(self.round(self.clock + 31 * MIN), [])
+        st = self.M.state()
+        self.assertEqual((st["status"], st["run"], st["awayAt"], len(self.started)), ("running", rid, self.clock, before))
+
+    def test_one_the_person_stopped_themself_stays_stopped(self):
+        self.running()
+        a, b = (self.piece()["task"].split("/")[1] for _ in range(2))
+        self.tasks[a].update(status="needs", stopped_by="you")
+        self.do("pause")
+        self.do("resume")
+        self.assertNotIn(a, {x[1] for x in self.spoken("reply")})
+
+    def test_off_while_running_stops_them_and_keeps_the_run(self):
+        rid = self.running()
+        a = self.piece()["task"].split("/")[1]
+        v = self.do("off")
+        self.assertEqual((v["state"]["status"], v["state"]["lastRun"], v["state"]["run"]), ("off", rid, None))
+        self.assertIn(a, {x[1] for x in self.spoken("stop")})
+        self.assertTrue(self.M.run_of(rid)["ended"])
+
+    # ---- a plan's limit
+    def limited(self, by="limit", why="Usage limit reached"):
+        self.running()
+        a, b = (self.piece()["task"].split("/")[1] for _ in range(2))
+        self.tasks[a].update(status="needs", stopped_by=by, stopped_why=why)
+        self.round(self.clock + MIN)
+        return a, b
+
+    def test_a_limit_starts_nothing_until_start_again(self):
+        a, b = self.limited()
+        self.assertEqual((self.st, self.run_["stoppedBy"], self.M.state()["limit"]["plan"]), ("limit", "limit", True))
+        self.assertEqual(self.spoken("stop"), [])  # the others finish what they have
+        with self.assertRaisesRegex(self.Fail, "Never use another agent"):
+            self.piece()
+        for verb in ("resume", "pause"):
+            with self.assertRaises(self.Fail):
+                self.do(verb)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.au.away_set(s.data["automations"][0])
+            s.dirty = True
+        self.assertEqual((self.round(self.clock + 9 * H), self.st, self.spoken("reply")), ([], "limit", []))
+        self.said.clear()
+        self.assertEqual(self.do("start-again")["state"]["status"], "running")
+        self.assertEqual(self.spoken("reply", "start"), [("reply", a, "Carry on.")])
+
+    def test_a_provider_that_refused_stops_it_too_but_is_not_called_a_plans_limit(self):
+        self.limited("error", "Signed out")
+        self.assertEqual((self.st, self.M.state()["limit"]["plan"]), ("limit", False))
+
+    def test_another_error_is_that_piece_alone(self):
+        self.limited("error", "Connection dropped")
+        self.assertEqual((self.st, self.run_["pieces"][0]["status"]), ("running", "stopped"))
+
+    def test_a_limit_on_the_lead_counts(self):
+        self.running()
+        lead = self.run_["lead"]["task"].split("/")[1]
+        self.round(self.clock + MIN)
+        self.tasks[lead].update(status="needs", stopped_by="limit", stopped_why="Usage limit reached")
+        self.round(self.clock + MIN)
+        self.assertEqual(self.st, "limit")
+        # it paused its own schedule (tick.py); Start again sets that right for the next absence
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0]["paused"] = True
+            s.dirty = True
+        self.do("start-again")
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.assertFalse(s.data["automations"][0]["paused"])
+
+    # ---- the end of a run
+    def test_it_ends_when_the_lead_and_every_piece_are_done_working(self):
+        rid = self.running()
+        a = self.piece()["task"].split("/")[1]
+        lead = self.run_["lead"]["task"].split("/")[1]
+        self.tasks[lead].update(state="ready", status="ready", proof={"id": "page-1", "title": "Momentum"})
+        self.round(self.clock + MIN)
+        self.assertEqual(self.st, "running")
+        self.tasks[a].update(state="ready", status="ready")
+        self.round(self.clock + MIN)
+        st = self.M.state()
+        self.assertEqual((st["status"], st["run"], st["lastRun"], "awayAt" in st), ("waiting", None, rid, False))
+        self.assertEqual((self.M.run_of(rid)["page"], bool(self.M.run_of(rid)["ended"])), ("page-1", True))
+
+    def test_run_now_is_manual_and_never_twice(self):
+        with self.assertRaises(self.Fail):
+            self.auto("run-now", id="Momentum")
+        self.do("on")
+        self.auto("run-now", id="Momentum")
+        self.assertEqual((self.run_["why"], "awayAt" in self.M.state()), ("manual", False))
+        with self.assertRaisesRegex(self.Fail, "no new run now"):
+            self.auto("run-now", id="Momentum")
+
+    # ---- the lead's brief
+    def test_the_brief_puts_the_memory_first_and_names_the_budget(self):
+        from shepherdr_task.momentum_brief import lead_brief
+        b = lead_brief("r1", "normal")
+        self.assertLess(b.index("memory.json"), b.index("Housekeeper"))
+        for words in ("at most 4 pieces and 6 agent-hours", "momentum piece", "never merge", "on another agent", "momentum page", "read a plan's usage"):
+            self.assertIn(words, b)
+        # what is only the person's machine's stays out of the code
+        with open(os.path.join(os.path.dirname(self.M.__file__), "momentum_brief.py")) as f:
+            self.assertIsNone(re.search(r"\b\d+\.\d+\.\d+\.\d+\b", f.read()))
+
+    def test_the_service_has_the_same_numbers(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        with open(os.path.join(root, "service", "momentum", "state.ts")) as f:
+            ts = f.read()
+        for k, b in self.M.BUDGETS.items():
+            self.assertIn(f"{k}: {{ pieces: {b['pieces']}, hours: {b['hours']} }}", ts)
+        self.assertIn(self.M.HELD["heavy"], ts)
+
+
+if __name__ == "__main__":
+    unittest.main()

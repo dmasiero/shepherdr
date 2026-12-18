@@ -19,6 +19,7 @@ from .commands import (
     cmd_setup_failed, cmd_stop, cmd_switch, cmd_unarchive, cmd_where,
 )
 from .tick import cmd_tick
+from .momentum import cmd_momentum  # fork: (Momentum switch and runs)
 from .automations import auto_list, cmd_auto, cmd_scheduler, cmd_track, EVENTS, HOW
 from .machines import cmd_assistants, cmd_machines, cmd_outbox, cmd_sync_auto, cmd_tell
 from .flags import cmd_flags
@@ -610,6 +611,23 @@ def main():
     c.add_argument("--here", action="store_true", help="this machine only, not your other machines too")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=analytics.cmd_analytics)
+    # fork: (Momentum switch and runs)
+    c = sub.add_parser("momentum", help="Momentum's switch and its runs (show; the person's: on, off, pause, resume, start-again, budget, away, "
+                       "keep; its lead's: piece, page)")
+    c.add_argument("what", nargs="?", default="show", choices=["show", "on", "off", "pause", "resume", "start-again", "budget", "away", "keep", "piece", "page"])
+    c.add_argument("title", nargs="?", help="piece: its title; page: the report's artifact id; budget: light or normal; away: 15, 30 or 60 minutes")
+    c.add_argument("--kind", help="piece: focus or housekeeper")
+    c.add_argument("--focus", help="piece: the focus it is for, its id in memory.json")
+    c.add_argument("--folder")
+    c.add_argument("--space", help="piece: the space id it starts in")
+    c.add_argument("--space-name", dest="space_name", help="piece: that space's name, as the person reads it")
+    c.add_argument("--on", help="piece: the machine it runs on (default: this one)")
+    c.add_argument("--prompt-file", help="piece: its brief")
+    c.add_argument("--effort", help="piece: focus high (or medium), housekeeper medium (or low)")
+    c.add_argument("--agent")
+    c.add_argument("--model")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_momentum)
     c = sub.add_parser("_track")
     c.add_argument("id")
     c.add_argument("address")

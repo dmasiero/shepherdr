@@ -227,6 +227,8 @@ async function run(cmd: string[]) {
 }
 
 export const hc = (args: string[]) => run([process.env.SHEPHERDR_HC || "hc", ...args]);
+/** fork: (Momentum switch and runs) shepherdr-task on this machine, as the rest here runs it */
+export const shepherdrTask = (args: string[]) => run(["shepherdr-task", ...args]);
 
 /** Settings › Machines › Find machines (#967): what it would try (go false: contacts nothing), or one run now, as
  *  shepherdr-task machines find gives it on this machine; its refusals (add-on off, ran recently) come back as error */

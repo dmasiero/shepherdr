@@ -151,7 +151,7 @@ export const SCENES: Scene[] = [
   { name: 'settings: agents', steps: ['phone-list', 'text:Settings', '.win .nav .row >> nth=2'] },
   { name: 'settings: machines', steps: ['phone-list', 'text:Settings', '.win .nav .row >> nth=3'] },
   { name: 'settings: more', steps: ['phone-list', 'text:Settings', '.win .nav .row >> nth=4'] },
-  { name: 'feedback', steps: ['phone-list', 'text:Feedback'] },
+  { name: 'momentum', steps: ['phone-list', 'text:Momentum'] }, // fork: (Momentum switch and runs) in Feedback's place
 ]
 
 /** a microphone that hums, so the recorder opens without a real one */

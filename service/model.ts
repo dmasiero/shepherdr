@@ -419,7 +419,8 @@ export class Model {
     this.spaces = spaces;
     void this.readGit(spaces);
     // each list's schedules (shepherdr-task auto), with the folder and machine they belong to
-    const automations = lists.flatMap((l: any) => (Array.isArray(l.automations) ? l.automations : []).map((a: any) => ({ ...a, folder: l.folder, machine: l.machine ?? null, list: l.name })));
+    // fork: (Momentum switch and runs) not the one Momentum's switch owns: its panel is where it is changed
+    const automations = lists.flatMap((l: any) => (Array.isArray(l.automations) ? l.automations : []).filter((a: any) => !a.momentum).map((a: any) => ({ ...a, folder: l.folder, machine: l.machine ?? null, list: l.name })));
     this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known: this.known, automations });
   }
 }

@@ -1,0 +1,53 @@
+import { expect, test } from 'bun:test'
+import { at, bannerWords, navWords, openPieces, pieceLine, showBanner, statusWords, taskFor, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
+
+const NOW = new Date(2026, 11, 16, 15, 30).getTime(), min = 60_000
+const s = (status: MomentumState['status'], x: Partial<MomentumState> = {}): MomentumState => ({ on: status !== 'off', budget: 'normal', status, run: null, since: NOW, awayMinutes: 30, ...x })
+const piece = (status: MomentumPiece['status']): MomentumPiece => ({ task: 'mini/A-1', title: 'x', space: 'shop', kind: 'focus', focus: 'f', agent: 'claude', model: 'opus', effort: 'high', status, hours: 0 })
+const run = (...st: MomentumPiece['status'][]): MomentumRun => ({ id: 'r', started: NOW - 60 * min, ended: null, why: 'away', budget: 'normal', pieces: st.map(piece), agentHours: 0, stoppedBy: null, page: null })
+
+test("the button's words, one per state", () => {
+  expect((['off', 'waiting', 'running', 'paused', 'limit'] as const).map((x) => navWords(s(x)))).toEqual(['Off', 'On', 'Running', 'Paused', 'Plan limit'])
+  // a provider that refused a task for another reason is not called a plan's limit
+  expect(navWords(s('limit', { limit: { title: 'x', at: NOW, why: 'Signed out', plan: false } }))).toBe('Stopped')
+})
+
+test('the count is what still goes: a piece handed in no longer counts', () => {
+  expect(openPieces(run('working', 'needs', 'ready', 'done', 'paused')).length).toBe(3)
+  expect(openPieces(null)).toEqual([])
+})
+
+test('the banner shows once you are back from the absence that started (or carried on) the run, until you said so', () => {
+  expect(showBanner(s('running', { awayAt: NOW }))).toBe(true)
+  expect(showBanner(s('paused', { awayAt: NOW }))).toBe(true)
+  expect(showBanner(s('running', { awayAt: NOW, kept: NOW + 1 }))).toBe(false)
+  expect(showBanner(s('running', { awayAt: NOW + 5, kept: NOW + 1 }))).toBe(true) // the next absence asks again
+  expect(showBanner(s('running'))).toBe(false) // started by hand
+  for (const x of ['off', 'waiting', 'limit'] as const) expect(showBanner(s(x, { awayAt: NOW }))).toBe(false)
+  expect(bannerWords(s('running'), run('working', 'working', 'working'))).toBe('Momentum is running 3 tasks')
+  expect(bannerWords(s('running'), run('working'))).toBe('Momentum is running 1 task')
+  expect(bannerWords(s('running'), run())).toBe('Momentum is choosing what to work on')
+  expect(bannerWords(s('paused'), run('paused', 'paused'))).toBe('Momentum is paused. 2 tasks kept where they were.')
+})
+
+test("the panel's box says why it stopped, and where to look: the plan is never read", () => {
+  const limit = { title: 'Fix it', at: NOW - 10 * min, why: 'Usage limit reached', plan: true, agent: 'claude' }
+  expect(statusWords({ state: s('limit', { limit }), run: null, last: null }, NOW).text).toContain('A task hit its Claude limit today at 15:20, so nothing new starts until you tap Start again. To see what\'s left, type /usage in Claude Code.')
+  expect(statusWords({ state: s('limit', { limit: { ...limit, agent: 'codex' } }), run: null, last: null }, NOW).text).toContain('/status in Codex')
+  expect(statusWords({ state: s('limit', { limit: { ...limit, plan: false, why: 'Signed out' } }), run: null, last: null }, NOW)).toEqual({ title: 'Stopped by its provider', text: '“Fix it” was refused today at 15:20: Signed out. Nothing new starts until you tap Start again.' })
+  expect(statusWords({ state: s('waiting'), run: null, last: { ...run('ready'), ended: NOW - 60 * min } }, NOW).text).toBe('Starts after 30 minutes without you. The last run ended today at 14:30, with 1 piece.')
+  expect(statusWords({ state: s('running'), run: run(), last: null }, NOW).text).toBe('Started today at 14:30, once you had been away 30 minutes.')
+  expect(statusWords({ state: s('running'), run: { ...run(), why: 'manual' }, last: null }, NOW).text).toBe('Started today at 14:30.')
+})
+
+test('words for a time and a piece', () => {
+  expect(at(NOW - 24 * 60 * min, NOW)).toBe('yesterday at 15:30')
+  expect(at(NOW - 3 * 24 * 60 * min, NOW)).toBe('Sun 13 Dec at 15:30')
+  expect(pieceLine(piece('paused'), 65)).toBe('Paused at 65%, work kept')
+  expect(pieceLine(piece('working'), 65)).toBeNull()
+})
+
+test("a piece's task is found on this machine and on another", () => {
+  const snap = { host: 'mini', tasks: [{ id: 'A-1' }, { id: 'vm:A-1' }] } as any
+  expect([taskFor(snap, 'mini/A-1')?.id, taskFor(snap, 'A-1')?.id, taskFor(snap, 'vm/A-1')?.id, taskFor(snap, 'x/A-1')?.id]).toEqual(['A-1', 'A-1', 'vm:A-1', undefined])
+})

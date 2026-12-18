@@ -1,0 +1,19 @@
+/* fork: (Momentum switch and runs) the panel: beside the list on a desktop, a sheet on a phone; and the banner above the box */
+.pop:not(.sheet):has(>.mpanel){left:min(calc(var(--sidec) + 8px),calc(100vw - 416px))!important;top:auto!important;bottom:12px;width:408px;max-width:none;max-height:calc(100dvh - 24px);padding:0;overflow-y:auto;overscroll-behavior:contain}
+.sheet:has(>.mpanel){padding-inline:0;max-height:92dvh}
+.mpanel .hdr{display:flex;align-items:center;gap:8px;padding:12px 8px 4px 16px}.mpanel .hdr h2{flex:1;font-size:16px;line-height:24px;font-weight:600}
+.app.tap .mpanel .hdr{padding:4px 12px 4px 16px}.app.tap .mpanel .hdr h2{font-size:18px}
+.mst{margin:4px 16px 0;padding:12px;border-radius:12px;background:var(--control);display:grid;gap:8px}
+.mst .h{display:flex;align-items:center;gap:8px;font-weight:600}.mst p{color:var(--sub);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}.mst .acts{display:flex;gap:8px;flex-wrap:wrap}
+.msec{padding:14px 16px 0}.msec:last-child{padding-bottom:16px}
+.msec>h3{display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--ui);line-height:var(--uil);font-weight:600}.msec>h3 .hint{font-weight:400;margin-left:auto}
+.msec .acts{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+.mrows{margin:0 -8px}
+.mline{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:var(--row);color:var(--sub)}.mline .val{color:var(--muted);font-size:var(--sec);text-align:right}
+.mbud{display:flex;margin:4px 0 6px}.mbud button{flex:1;text-align:center}.mbud button:disabled{opacity:.45;cursor:default}
+.mfo{display:flex;align-items:flex-start;gap:10px;padding:4px 0;color:var(--sub)}.mfo>.n{min-width:0;overflow-wrap:anywhere}.mfo .sp2{color:var(--muted);font-size:var(--sec)}
+.mrk{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;margin-top:calc((var(--uil) - 20px)/2);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);font-size:12px;line-height:1;font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
+.banner.mret{padding:8px 8px 8px 12px;flex-wrap:wrap;border-radius:14px;background:var(--raised)}
+.banner.mret .n{white-space:normal;flex:1 1 200px}.banner.mret .acts{display:flex;gap:8px;margin-left:auto}
+.app:not(.phone) .banner.mret>.ib{order:3}.app.tap .banner.mret{padding-right:8px}.app.tap .banner.mret>.ib{height:var(--hit)}
+.app.phone .banner.mret .acts{width:100%}.app.phone .banner.mret .acts .btn{flex:1}

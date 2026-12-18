@@ -221,7 +221,8 @@ export function taskRows(t: Task, where: 'row' | 'thread'): MenuRow[] | null {
 
 /* ---------- a task not started yet ---------- */
 
-function TaskAgentSummary({ t, className }: { t: Task; className?: string }) {
+/** exported, fork: (Momentum switch and runs) the panel's rows */
+export function TaskAgentSummary({ t, className }: { t: Task; className?: string }) {
   const agent = useStore((s) => s.chats[taskChat(t)]?.agent)
   const cat = useCatalog(t.on)
   const pick = reportedPick(agent ?? t.agent?.settings) ?? t.plannedAgent
