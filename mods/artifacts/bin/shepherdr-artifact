@@ -556,6 +556,193 @@ def keep_shots(shots, dst):
     return os.path.isfile(os.path.join(dst, THUMB))
 
 
+# ---- can the person scroll to its end? ------------------------------------------------------------
+# fork: (Catch pages that can't scroll) a page that carries an app's CSS ("body{overflow:hidden}") is cut at the fold,
+# and a picture of its top looks fine. Publish says so: measured in a browser, else read from the page's CSS.
+
+SCROLL_WIDTHS = ((390, 844), (1280, 800))
+SCROLL_WAIT = 20
+# Run at the end of the page, in a frame as the app shows it. It finds the lowest thing to read or press that is cut off
+# with nothing the person can scroll to it. scrollTop can't tell: a script may scroll an overflow:hidden page.
+SCROLL_PROBE = r"""<script>(() => {
+  const clips = (v) => v === 'hidden' || v === 'clip', y = (e) => getComputedStyle(e).overflowY
+  const look = () => {
+    const root = document.documentElement, body = document.body, vh = innerHeight, vw = innerWidth
+    if (!body || !vh) return
+    const from = y(root) !== 'visible' ? root : body  // whose overflow the window takes
+    const locked = clips(y(from)), scrolls = !locked && document.scrollingElement.scrollHeight > vh + 2
+    const seen = new Map(), style = (e) => seen.get(e) || (seen.set(e, getComputedStyle(e)), seen.get(e))
+    const name = (e) => e.localName + (e.id ? '#' + e.id : [...e.classList].slice(0, 2).map((c) => '.' + c).join(''))
+    let worst = { cut: 0, who: '' }
+    const cut = (px, who) => { if (px > worst.cut) worst = { cut: Math.round(px), who } }
+    for (const el of body.querySelectorAll('*')) {
+      const words = [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())
+      if (!words && !/^(img|video|canvas|input|textarea|select|button|iframe)$/.test(el.localName)) continue
+      if (/^(script|style|template|noscript|option)$/.test(el.localName)) continue
+      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+      let r = el.getBoundingClientRect()
+      if (r.width < 2 || r.height < 2 || r.right <= 0 || r.left >= vw) continue
+      let box = el, out = false
+      for (let p = el; p; p = p.parentElement) {
+        const s = style(p)
+        if (p !== el && p !== root && p !== from) {
+          const b = p.getBoundingClientRect()
+          if (/auto|scroll/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 1) { r = b; box = p }
+          else if (clips(s.overflowY)) {
+            const fills = p === body || (!scrolls && b.top < vh * .2 && b.height > vh * .7 && b.height <= vh + 2 && b.width > vw * .8)
+            if (r.bottom > b.bottom + 24) {
+              if (fills && box === el) cut(r.bottom - b.bottom, p === body ? 'body' : name(p))
+              out = true  // cut here: on purpose (a closed fold, a picture's frame) or already counted
+              break
+            }
+          }
+        }
+        if (s.position === 'fixed') { out = true; break }  // a toast or sheet kept off the screen
+      }
+      if (!out && locked && r.bottom > vh + 24) cut(r.bottom - vh, from === root ? 'html' : 'body')
+    }
+    parent.postMessage({ scroll: worst }, '*')
+  }
+  addEventListener('load', () => { look(); setTimeout(look, 800); setTimeout(look, 2500) })
+})()</script>"""
+
+
+def css_rules(text):
+    """(selector, declarations) of a stylesheet's plain rules, in order. What is inside @media and the like is left out."""
+    text, out, i = re.sub(r"/\*.*?\*/", "", text, flags=re.S), [], 0
+    while (at := text.find("{", i)) >= 0:
+        end, depth = at + 1, 1
+        while end < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            end += 1
+        sel = text[i:at].rsplit(";", 1)[-1].strip()
+        if not sel.startswith("@"):
+            out.append((sel, text[at + 1:end - 1]))
+        i = end
+    return out
+
+
+def scroll_lock(src):
+    """{"html" | "body": "app.css: body{overflow:hidden}"} for each whose last word on vertical overflow, over the page's
+    own stylesheets, hides it."""
+    def read(p):
+        with open(p, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    last = {}
+
+    def take(who, decls, where):
+        for d in decls.split(";"):
+            prop, _, val = d.partition(":")
+            prop, val = prop.strip().lower(), val.strip().lower()
+            if prop not in ("overflow", "overflow-y"):
+                continue
+            strong = "!important" in val
+            words = val.replace("!important", "").split()
+            if words and (strong or not last.get(who, ("", False))[1]):
+                last[who] = (words[-1], strong, f"{where}{{{prop}:{val}}}")
+    try:
+        text = re.sub(r"<!--.*?-->", "", read(os.path.join(src, PAGE)), flags=re.S)
+        for m in re.finditer(r"<style\b[^>]*>(.*?)</style\s*>|<link\b[^>]*>", text, re.I | re.S):
+            css, name = m.group(1), PAGE
+            if css is None:
+                href = re.search(r"""\bhref\s*=\s*["']?([^"'\s>]+)""", m.group(0), re.I)
+                if not href or not re.search(r"""\brel\s*=\s*["']?stylesheet""", m.group(0), re.I):
+                    continue
+                name = urllib.parse.unquote(re.split(r"[?#]", html.unescape(href.group(1)), maxsplit=1)[0])
+                p = page_file(src, os.path.normpath(name))
+                if not p:
+                    continue
+                css = read(p)
+            for sel, decls in css_rules(css):
+                for part in sel.split(","):
+                    who = {"html": "html", ":root": "html", "body": "body", "html body": "body", "html>body": "body"}.get(
+                        re.sub(r"\s*>\s*", ">", part.strip().lower()))
+                    if who:
+                        take(who, decls, f"{name}: {part.strip()}")
+        for m in re.finditer(r"""<(html|body)\b[^>]*?\sstyle\s*=\s*(["'])(.*?)\2""", text, re.I | re.S):
+            take(m.group(1).lower(), html.unescape(m.group(3)), f"{PAGE}: <{m.group(1).lower()} style>")
+    except OSError:
+        return {}
+    return {who: rule for who, (val, _, rule) in last.items() if val in ("hidden", "clip")}
+
+
+def scroll_look(folder):
+    """The page in a browser, in a phone's and a desktop's frame: [(width, px cut off, whose overflow cuts it)], empty
+    when all of it can be reached. None when no browser is here or the page didn't answer."""
+    chrome = chrome_bin()
+    if not chrome:
+        return None
+    import threading
+    left = "".join(f"<iframe src='page/' sandbox='allow-scripts allow-forms allow-popups' style='position:absolute;top:0;border:0;"
+                   f"left:{sum(x[0] for x in SCROLL_WIDTHS[:i])}px;width:{w}px;height:{h}px'></iframe>" for i, (w, h) in enumerate(SCROLL_WIDTHS))
+    frames = ("<!doctype html><body><script>const r = {}; addEventListener('message', (e) => { const i = [...document.querySelectorAll('iframe')]"
+              ".findIndex((f) => f.contentWindow === e.source); if (i >= 0 && e.data && e.data.scroll) { r[i] = e.data.scroll;"
+              " document.body.dataset.scroll = encodeURIComponent(JSON.stringify(r)) } })</script>" + left)
+
+    def resolve(rel):
+        if not rel:
+            return 200, frames, "text/html; charset=utf-8"
+        if not rel.startswith("page/"):
+            return None
+        p = page_file(folder, rel[len("page/"):])
+        if p and p == os.path.join(os.path.realpath(folder), PAGE):
+            with open(p, encoding="utf-8", errors="replace") as f:
+                return 200, f.read() + SCROLL_PROBE, "text/html; charset=utf-8"
+        return p
+    srv, token = page_server(resolve)
+    srv.handle_error = lambda *_a: None  # the browser gone mid-answer is no news
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    tmp = tempfile.mkdtemp(prefix="shepherdr-artifact-scroll-")
+    try:
+        for extra in ([], ["--no-sandbox"]):  # as shoot: once more without Chrome's own sandbox
+            dom = os.path.join(tmp, "dom")
+            with open(dom, "wb") as f:
+                p = subprocess.Popen([chrome, "--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--no-first-run",
+                                      "--no-default-browser-check", "--disable-extensions", "--mute-audio", f"--user-data-dir={tmp}/profile",
+                                      f"--window-size={sum(x[0] for x in SCROLL_WIDTHS)},{max(x[1] for x in SCROLL_WIDTHS) + 200}",
+                                      "--virtual-time-budget=4000", "--dump-dom", *extra, f"http://127.0.0.1:{srv.server_address[1]}/{token}/"],
+                                     stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.DEVNULL)
+                try:
+                    p.wait(timeout=SCROLL_WAIT)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+                    return None
+            with open(dom, encoding="utf-8", errors="replace") as f:
+                m = re.search(r'data-scroll="([^"]*)"', f.read())
+            if m:
+                got = json.loads(urllib.parse.unquote(m.group(1)))
+                if len(got) < len(SCROLL_WIDTHS):
+                    return None
+                return [(w, got[str(i)]["cut"], got[str(i)]["who"]) for i, (w, _) in enumerate(SCROLL_WIDTHS) if got[str(i)]["cut"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        shutil.rmtree(tmp, ignore_errors=True)
+    return None
+
+
+def scroll_warnings(src):
+    """What keeps the person from the end of the page, in a list of none or one. The browser's word wins; without one,
+    the CSS alone says it may be locked."""
+    cut, lock = scroll_look(src), scroll_lock(src)
+    if cut is None:
+        rule = lock.get("html") or lock.get("body")
+        return [f"The page may not scroll: {rule} locks it, and no browser could check it here. If it's longer than the screen, the person "
+                "can't reach what's below the fold. Remove that rule, or add html,body{height:auto;overflow:visible} after it."] if rule else []
+    if not cut:
+        return []
+    _, px, who = max(cut, key=lambda c: c[1])
+    at = " and ".join(f"{w}px" for w, _, _ in cut)
+    page = who in ("html", "body")
+    why = lock.get(who) or f"overflow:hidden on {'<' + who + '>' if page else who}"
+    fix = ("Remove that rule, or add html,body{height:auto;overflow:visible} after it" if page else f"Give {who} overflow-y:auto")
+    return [f"The page can't scroll: {why} locks it, so the person can't reach what's below the fold (up to {px}px cut off, at {at} wide). "
+            f"{fix}, then scroll to its end with the wheel to check."]
+
+
 # ---- commands ----------------------------------------------------------------------------
 
 def public(a):
@@ -599,10 +786,14 @@ def cmd_publish(o):
     title, task = named(art or {}, o.title or (art or {}).get("title"))
     if as_proof and not task:
         raise Fail("--proof needs the task it proves: --task SHOP-4.")
-    warnings = link_warnings(src, files)
     # The picture first, with no lock held: it takes a few seconds, and the folder's lock held through it would keep
     # every other publish waiting. The lock is taken only to save, from the list as it is then.
-    shots = shoot(src)
+    # fork: (Catch pages that can't scroll) the scroll check runs beside it, so a publish takes no longer
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(1) as beside:
+        look = beside.submit(scroll_warnings, src)
+        shots = shoot(src)
+    warnings = link_warnings(src, files) + look.result()
     try:
         if not art:
             base = re.sub(r"[^a-z0-9]+", "-", o.title.lower()).strip("-")[:24].strip("-") or "artifact"
@@ -1790,9 +1981,11 @@ def cmd_preview(o):
         print(json.dumps({"id": o.id, "version": v, "link": link}))
     else:
         print(link)
-        print("Open it in your task's browser, as the person sees it on a phone and on a desktop:\n"
-              f"  shepherdr-browser set viewport 390 844 && shepherdr-browser open '{link}' && shepherdr-browser screenshot /abs/phone.png\n"
-              f"  shepherdr-browser set viewport 1280 800 && shepherdr-browser open '{link}' && shepherdr-browser screenshot /abs/desktop.png")
+        # fork: (Catch pages that can't scroll) the end too, by the wheel: a script scrolls a page the person can't
+        end = "shepherdr-browser mouse move 200 400 && shepherdr-browser mouse wheel 100000 && shepherdr-browser screenshot"
+        print("Open it in your task's browser, as the person sees it on a phone and on a desktop, its top and its very end:\n"
+              f"  shepherdr-browser set viewport 390 844 && shepherdr-browser open '{link}' && shepherdr-browser screenshot /abs/phone.png && {end} /abs/phone-end.png\n"
+              f"  shepherdr-browser set viewport 1280 800 && shepherdr-browser open '{link}' && shepherdr-browser screenshot /abs/desktop.png && {end} /abs/desktop-end.png")
     return 0
 
 

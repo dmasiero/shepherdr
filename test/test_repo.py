@@ -687,6 +687,13 @@ class PreviewsShowInTheChat(unittest.TestCase):
                       "never the way to show it", "don't open the browser"):
             self.assertIn(words, line)
 
+    def test_the_worker_looks_at_a_pages_end_too(self):
+        """fork: (Catch pages that can't scroll) templates/worker.md's line, pinned here (no fork: comment goes in a brief)."""
+        line = next(l for l in self.read("worker.md").splitlines() if l.startswith("- Check every page you publish before ready"))
+        for words in ("at both widths scroll to the very bottom with the wheel or keys", "shepherdr-browser mouse wheel 100000", "never by a script",
+                      "screenshot the end too", "`body{overflow:hidden}`", '"can\'t scroll" warning'):
+            self.assertIn(words, line)
+
     def test_the_assistant_too(self):
         line = next(l for l in self.read("assistant.md").splitlines() if l.startswith("- Show things in the chat:"))
         for words in ("sees only what your message itself holds", "a PDF shows its first page", "never copy a file elsewhere to show it",
