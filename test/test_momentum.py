@@ -867,6 +867,18 @@ class Momentum(unittest.TestCase):
         self.do("run-now")  # and the next one is the space's
         self.assertEqual((self.run_["lead"]["task"], len(self.opened)), ("chat:momentum", 1))
 
+    def test_nor_does_another_spaces_assistant_or_a_tasks_reviewer(self):
+        """fork: (Shepherdr review) herdr-core starts them with no SHEPHERDR_BROWSER_TASK: told by their terminal's labels."""
+        from shepherdr_task import launch
+        for labels in ({"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}, {"shepherdr.role": "reviewer", "shepherdr.task": "app#1"},
+                       {"shepherdr.task": "app#1", "shepherdr.agent": "codex"}):
+            with self.mock.patch.object(launch, "caller_labels", lambda: labels):
+                for what in sorted(self.M.PERSON):
+                    with self.assertRaisesRegex(self.Fail, "Only the person", msg=f"{what} by {labels}"):
+                        self.do(what)
+        with self.mock.patch.object(launch, "caller_labels", lambda: {"shepherdr.space": "sp1"}):  # the person's own terminal in a space
+            self.assertEqual(self.do("on")["state"]["status"], "waiting")
+
     def test_an_agent_never_starts_one_either_way(self):
         self.do("on")
         with self.mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "x"}):

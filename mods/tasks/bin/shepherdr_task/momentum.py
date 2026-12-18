@@ -270,8 +270,11 @@ def cant_run(st):
 
 
 def not_an_agent(words):
-    """The person's own: refused to a task's agent and to Momentum's own lead."""
-    if os.environ.get("SHEPHERDR_BROWSER_TASK") or chat.caller_is_lead():
+    """The person's own: refused to a task's agent, to Momentum's own lead, and (Shepherdr review) to every other agent
+    Shepherdr started, a space's Assistant or a task's reviewer: those have no SHEPHERDR_BROWSER_TASK, their terminal's
+    labels tell. The person's own terminal in a space has neither label."""
+    from .launch import caller_labels
+    if os.environ.get("SHEPHERDR_BROWSER_TASK") or chat.caller_is_lead() or {"shepherdr.role", "shepherdr.task"} & set(caller_labels()):
         raise Fail(words)
 
 
