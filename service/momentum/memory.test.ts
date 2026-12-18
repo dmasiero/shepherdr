@@ -141,6 +141,14 @@ test("runs leave their progress once per task, and reading it again writes nothi
   expect(applyCall(call(2, [{ id, text: "Faster checks on the app", rank: 3 }])).focuses[2]!.progress.length).toBe(2);
 });
 
+// fork: (Shepherdr review) the memory page is open while the lead starts a piece: it has only a stand-in name until its task is there
+test("a piece that is only starting leaves no progress: not twice once it has its task, nor when it never starts", () => {
+  const id = first().focuses[0]!.id;
+  noteRuns([run("r1", [{ task: "9f3a01bc", focus: id, title: "Skip tests", status: "starting" }, { task: "77aa01bc", focus: id, title: "Never began", status: "starting" }], { ended: null })]);
+  const m = noteRuns([run("r1", [{ task: "box/APP-2", focus: id, title: "Skip tests", status: "working" }])]);
+  expect(m.focuses[0]!.progress.map((p) => [p.task, p.note])).toEqual([["box/APP-2", "Skip tests"]]);
+});
+
 test("a memory that can't be read is never written over", () => {
   mkdirSync(momentumDir(), { recursive: true });
   const file = join(momentumDir(), "memory.json");
