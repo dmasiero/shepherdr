@@ -136,11 +136,11 @@ function ago(ms: number | undefined) {
 const label = (snap: Snapshot, id: string | null | undefined) => (id ? spaceLabel(snap, id) || snap.places.find((p) => p.id === id)?.name || "" : "");
 /** a task as it is said: by its title, never its id */
 const titled = (t: Task, n = 80) => `"${cut(t.name, n)}"`;
-/** the spaces the app lists: Everything, then every space (each other machine's home space among them, shown as ~) */
+/** the spaces the app lists: Everything, Momentum, then every space (each other machine's home space among them, shown as ~) */
 function appSpaces(snap: Snapshot): Place[] {
   const ev = everything(snap);
   const mo = momentumSpace(snap); // fork: (Momentum space)
-  return [...(mo ? [mo] : []), ...(ev ? [ev] : []), ...spacesOf(snap)];
+  return [...(ev ? [ev] : []), ...(mo ? [mo] : []), ...spacesOf(snap)];
 }
 const taskOfChat = (snap: Snapshot, key: string) => (key.endsWith("/worker") ? snap.tasks.find((t) => t.id === key.slice(0, -7)) ?? null : snap.tasks.find((t) => t.agent?.chat === key) ?? null);
 const placeOfChat = (snap: Snapshot, key: string) => snap.places.find((p) => p.chat === key) ?? null;
@@ -392,8 +392,8 @@ function lookSpaces(snap: Snapshot) {
   };
   const ev = everything(snap);
   const mo = momentumSpace(snap); // fork: (Momentum space)
-  if (mo) out.push(`Momentum, where its runs are led from${counts(mo.id) ? `: ${counts(mo.id)}` : ""}.`);
   if (ev) { const n = needsCount(snap); out.push(`Everything, the root chat${n ? `: ${n} ${n === 1 ? "needs" : "need"} you in all` : ""}.`); }
+  if (mo) out.push(`Momentum, where its runs are led from${counts(mo.id) ? `: ${counts(mo.id)}` : ""}.`);
   for (const m of listOf(snap, "Active")) {
     const rows = [...m.groups.flatMap((g) => g.spaces), ...m.spaces].map((p) => `${isTilde(snap, p) ? "its home space (~)" : `#${p.name}`}${counts(p.id) ? `: ${counts(p.id)}` : ""}`);
     if (rows.length) out.push(`On ${m.machine.name}${unreachable(m.machine) ? " (can't reach it)" : ""}: ${rows.join("; ")}.`);

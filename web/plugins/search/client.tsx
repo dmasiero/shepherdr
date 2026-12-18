@@ -55,7 +55,7 @@ function fromRows(rows: MenuRow[], of: string, prefix: string, cmds: Set<string>
 }
 
 /** everything the palette can show now */
-function itemsOf(snap: Snapshot): { things: Item[]; commands: Item[]; actions: Item[] } {
+export function itemsOf(snap: Snapshot): { things: Item[]; commands: Item[]; actions: Item[] } {
   const ui = getState().ui
   // General first, then going places, as the sheet orders them; the palette itself isn't one of its rows
   const area = (a: string) => ((i) => (i < 0 ? 99 : i))(AREAS.indexOf(a))
@@ -70,7 +70,7 @@ function itemsOf(snap: Snapshot): { things: Item[]; commands: Item[]; actions: I
   const ev = everything(snap), mo = momentumSpace(snap) // fork: (Momentum space)
   // spaces whose Assistant changed last first (3.1's Jump): the ones in use now on top
   const byUse = spacesOf(snap).map((p, i) => ({ p, i })).sort((a, b) => (b.p.changedAt ?? 0) - (a.p.changedAt ?? 0) || a.i - b.i).map((x) => x.p)
-  const spaces: Item[] = [...(mo ? [mo] : []), ...(ev ? [ev] : []), ...byUse].map((p) => ({
+  const spaces: Item[] = [...(ev ? [ev] : []), ...(mo ? [mo] : []), ...byUse].map((p) => ({
     key: `space:${p.id}`, kind: 'Space', label: p.id === ev?.id ? 'Everything' : spaceName(snap, p), sub: p.id === ev?.id || p.id === mo?.id ? undefined : machineLabel(snap, p.machine) + (p.archived ? ' · archived' : ''), lead: <SpaceIcon snap={snap} id={p.id} />, run: () => go(p.id),
   }))
   // archived ones too, once something is typed; each with its key (SHOP-12), as the task's chat names it

@@ -138,6 +138,17 @@ test("the main machine has its own ~ row too, first, with the full menu; Everyth
   expect(html.slice(0, html.indexOf('data-machine='))).toContain('Everything')
 })
 
+// fork: (Momentum space)
+test("Momentum's row is right under Everything, above the machines, and gone with its plugin", () => {
+  const led = { ...snap, momentum: 'momentum', places: [place('momentum', 'mini', { name: 'Momentum' }), ...snap.places] }
+  const html = renderToStaticMarkup(<List snap={led} />)
+  const at = ['>Everything<', 'data-project="momentum"', 'data-heading="m:mini"'].map((x) => html.indexOf(x))
+  expect(at).not.toContain(-1)
+  expect(at).toEqual([...at].sort((a, b) => a - b))
+  expect(html.split('data-project="momentum"')).toHaveLength(2)
+  expect(draw()).not.toContain('Momentum')
+})
+
 test("a machine's plus opens New space with that machine picked", () => {
   // the heading's plus, found in the drawn tree and pressed
   const find = (n: ReactNode, label: string): ReactElement<{ onClick: () => void }> | undefined => {
