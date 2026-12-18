@@ -1,5 +1,6 @@
 // fork: (Momentum switch and runs) the demo's Momentum: the service's answers (service/momentum/state.ts) for a fictional
-// run, changed by the same taps. Every state can be looked at with /demo/momentum?status=running (away=0: no banner).
+// run, changed by the same taps. Every state can be looked at with /demo/momentum?status=running (away=0: started by
+// hand, no banner; on=0: with the switch off).
 import { argsOf, BUDGETS } from '../../service/momentum/state.ts'
 import type { MomentumPiece, MomentumRun, MomentumShown, MomentumState, MomentumStatus } from '../shared/momentum-switch.ts'
 
@@ -15,11 +16,11 @@ const last = (): MomentumRun => ({ id: 'run-2', started: Date.now() - 26 * 60 * 
 let state: MomentumState = { on: true, budget: 'normal', status: 'waiting', run: null, since: Date.now(), awayMinutes: 30, lastRun: 'run-2' }
 let run: MomentumRun | null = null
 
-function show(status: MomentumStatus, away = true) {
+function show(status: MomentumStatus, away = true, on = status !== 'off') {
   const now = Date.now(), live = status === 'running' || status === 'paused' || status === 'limit'
   const { awayAt: _a, kept: _k, limit: _l, ...rest } = state
-  state = { ...rest, on: status !== 'off', status, since: now, run: live ? 'run-3' : null, ...(live && away ? { awayAt: now - 55 * min } : {}), ...(status === 'limit' ? { limit: { title: 'Bigger checkout button on phones', at: now - 12 * min, why: 'Usage limit reached', plan: true, agent: 'claude' } } : {}) }
-  run = live ? { id: 'run-3', started: now - 55 * min, ended: null, why: 'away', budget: 'normal', pieces: pieces(), agentHours: 1.5, stoppedBy: null, page: null } : null
+  state = { ...rest, on, status, since: now, run: live ? 'run-3' : null, ...(live && away ? { awayAt: now - 55 * min } : {}), ...(status === 'limit' ? { limit: { title: 'Bigger checkout button on phones', at: now - 12 * min, why: 'Usage limit reached', plan: true, agent: 'claude' } } : {}) }
+  run = live ? { id: 'run-3', started: now - 55 * min, ended: null, why: away ? 'away' : 'manual', budget: 'normal', pieces: pieces(), agentHours: 1.5, stoppedBy: null, page: null } : null
   if (run && status === 'paused') run.pieces.forEach((p) => (p.status = 'paused'))
   if (run && status === 'limit') { run.pieces[0]!.status = 'limit'; run.pieces[2]!.status = 'ready' }
 }
@@ -28,15 +29,17 @@ const shown = (): MomentumShown => ({ state, run, last: last(), budgets: BUDGETS
 
 export async function momentumDemo(req: Request, url: URL): Promise<Response> {
   const want = url.searchParams.get('status')
-  if (want) show(want as MomentumStatus, url.searchParams.get('away') !== '0')
+  if (want) show(want as MomentumStatus, url.searchParams.get('away') !== '0', want !== 'off' && url.searchParams.get('on') !== '0')
   if (req.method === 'POST') {
     const body = (await req.json().catch(() => ({}))) as any
     if (!argsOf(body)) return Response.json({ error: "Momentum doesn't know that." }, { status: 400 })
     const keep = { budget: state.budget, awayMinutes: state.awayMinutes }
-    if (body.action === 'on') show('waiting')
+    const { on } = state, away = run?.why === 'away', live = !!run
+    if (body.action === 'on') { if (live) state = { ...state, on: true }; else show('waiting') }
+    if (body.action === 'run-now' && !live) { await new Promise((r) => setTimeout(r, 1500)); show('running', false, on); run = { ...run!, started: Date.now(), pieces: [], agentHours: 0 } }
     if (body.action === 'off') show('off')
-    if (body.action === 'pause') { const a = state.awayAt; show('paused'); state.awayAt = a }
-    if (body.action === 'resume' || body.action === 'start-again') show('running', false)
+    if (body.action === 'pause') { const a = state.awayAt; show('paused', away, on); state.awayAt = a }
+    if (body.action === 'resume' || body.action === 'start-again') show('running', false, on)
     if (body.action === 'keep') state = { ...state, kept: Date.now() }
     state = { ...state, ...keep, ...(body.action === 'budget' ? { budget: body.budget } : {}), ...(body.action === 'away' ? { awayMinutes: body.minutes } : {}) }
   }

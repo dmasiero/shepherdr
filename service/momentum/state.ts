@@ -17,7 +17,7 @@ export function shown(): MomentumShown {
   return { state, run: run(state.run), last: run(state.lastRun), budgets: BUDGETS };
 }
 
-const ACTIONS = new Set(["on", "off", "pause", "resume", "start-again", "budget", "away", "keep"]);
+const ACTIONS = new Set(["on", "off", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"]);
 
 /** A tap as shepherdr-task's arguments, or null for one it doesn't know. */
 export function argsOf(body: any): string[] | null {

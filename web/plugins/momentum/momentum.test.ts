@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { at, bannerWords, navWords, openPieces, pieceLine, showBanner, statusWords, when, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
+import { at, bannerWords, canRun, navWords, openPieces, pieceLine, showBanner, statusWords, when, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
 import { taskFor } from '../momentum-memory/words.ts'
 
 const NOW = new Date(2026, 11, 16, 15, 30).getTime(), min = 60_000
@@ -68,4 +68,18 @@ test("its switch is the app's own: no colour of its own", async () => {
   const css = (await Bun.file(new URL('momentum.css', import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//g, '')
   expect(css).not.toMatch(/\.tg\b[^{}]*\{/)
   expect(css).not.toMatch(/\{[^}]*#[0-9a-f]{3,8}\b/i)
+})
+
+test('Run now is offered only where nothing runs, is paused or waits for Start again', () => {
+  expect((['off', 'waiting', 'running', 'paused', 'limit'] as const).filter((x) => canRun(s(x)))).toEqual(['off', 'waiting'])
+  const limit = { title: 'x', at: NOW, why: 'Usage limit reached', plan: true }
+  expect(canRun(s('off', { limit }))).toBe(false) // switching off is no way past it
+  expect(statusWords({ state: s('off', { limit }), run: null, last: null }, NOW).text).toContain('tap Start again before the next one')
+})
+
+test('a run started by hand with the switch off says what comes after it', () => {
+  const off = { on: false }
+  expect(statusWords({ state: s('running', off), run: { ...run(), why: 'manual' }, last: null }, NOW).text).toBe('Started today at 14:30. The switch is off, so nothing starts by itself after it.')
+  expect(statusWords({ state: s('paused', off), run: run('paused'), last: null }, NOW).text).toBe('1 task stopped where it was. It carries on when you tap Resume.')
+  expect(statusWords({ state: s('off'), run: null, last: { ...run(), error: 'No room.' } }, NOW).text).toBe('Nothing starts by itself. The last run stopped early: No room.')
 })

@@ -138,6 +138,11 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - The switch is in the top bar, the same as every other switch. To its left: what it is doing and one button (Pause all,
   Resume or Start again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts,
   Files and Changes.
+- Run now, in the menu, in Settings › Momentum and in the palette ("Run Momentum now"), starts one run at once: the same
+  run as an absence starts. With the switch off it does that one run and leaves the switch off; Stop run ends it. It isn't
+  offered while a run is on or paused, or after a plan's limit, and only you can do it, never an agent. The banner doesn't
+  ask about a run you started, unless you were away long enough since to have started one (switch on). The next absence
+  after it starts a run as before.
 - Its name (the sign on a phone) opens a short menu: the same button, the budget, an Alignment Call, the memory, the last
   run and Settings › Momentum, which has the rest: what runs now and how long you must be away (15, 30 or 60 minutes).
 - Away is the same as a schedule's "when I've been away": nothing from you in Shepherdr on any of your machines. One
@@ -147,10 +152,11 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - Budget per run: Light (2 pieces, 2 agent-hours), Normal (4, 6; the default), Heavy (6, 8). Agent-hours are
   Shepherdr's own count of how long the pieces worked; it never reads your plan's usage. At the budget nothing new
   starts and the pieces at work are told to wrap up.
-- When a piece stops at its plan's limit, nothing new starts until you tap Start again. It never moves to another agent.
+- When a piece stops at its plan's limit, nothing new starts until you tap Start again, also after switching off
+  and on. It never moves to another agent.
 - Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
   or your next absence, carries on. Switching off stops them too, and ends the run.
-- From a terminal: `shepherdr-task momentum show|on|off|pause|resume|budget|away`.
+- From a terminal: `shepherdr-task momentum show|on|off|run-now|pause|resume|budget|away`.
 - Kept in Shepherdr's data folder under `momentum/`: `state.json` and `runs/<id>.json`.
 
 ## Add one

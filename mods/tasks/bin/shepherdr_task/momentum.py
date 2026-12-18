@@ -10,6 +10,9 @@ Files, under momentum_dir(): state.json (the switch) and runs/<id>.json (each ru
 is the Momentum memory page's (service/momentum/memory.ts), which takes each focus's progress from the runs' pieces
 (their "note": the words a piece handed in with).
 
+The person's Run now (why "manual") starts the same run at once, the switch on or off, and leaves the switch as it was.
+Never past a limit: `limit` stays in the state, switched off too, until Start again takes it away.
+
 Status: off | waiting | running | paused | limit.
 - limit: a piece (or the lead) stopped at its plan's limit, or its provider refused it. Nothing new starts until the
   person taps Start again, and no absence does it for them. Never another agent instead.
@@ -34,6 +37,8 @@ BUDGETS = {"light": {"pieces": 2, "hours": 2}, "normal": {"pieces": 4, "hours": 
 EFFORTS = {"focus": ("high", ("medium", "high")), "housekeeper": ("medium", ("low", "medium"))}
 AWAY = (15, 30, 60)
 CARRY_ON = "Carry on."
+RUN_NOW = "run now"            # the why of the person's own start ("away" is the other)
+BY_HAND = "Set off by: the person tapped Run now, so they may be around while it runs. Everything else is as written: the same budget, the same rules."
 WRAP_UP = ("From Momentum, not typed by the person: this run's budget of working time is used up. Wrap up now: finish or undo the "
            "step you are on, commit what is good, and hand it in with your usual ready, saying plainly what is left. Start nothing new.")
 NAME = "Momentum"
@@ -216,30 +221,32 @@ def home_space(st):
     repos = [x for x in spaces if os.path.exists(full(x, ".git"))]
     for x in kept + own + repos:
         return x["id"], os.path.expanduser(x["folder"])
-    raise Fail("Momentum needs a space on a git repository to work from. Make one, then switch it on.")
+    raise Fail("Momentum needs a space on a git repository to work from. Make one, then try again.")
 
 
-def set_schedule(st, live):
-    """Its schedule as the switch says: there and counting from now, or not firing. live False with none there: nothing."""
+def set_schedule(st, live, make=False):
+    """Its schedule as the switch says: there and counting from now, or not firing. live False with none there: nothing,
+    or with `make` (Run now, the switch off) one that never fires by itself."""
     from .automations import away_set, next_run, parse_when
     from .scheduler import ensure_scheduler
     from .store import locate, Store
-    if not live and not st.get("folder"):
+    make = make or live
+    if not make and not st.get("folder"):
         return
-    if live:
+    if make:
         st["space"], st["folder"] = home_space(st)
     with Store(locate(st["folder"])) as s:
         autos = s.data.setdefault("automations", [])
         a = next((a for a in autos if a.get("momentum")), None)
         if a is None:
-            if not live:
+            if not make:
                 return
             a = {"id": s.data.get("auto_next", 1), "title": NAME, "prompt": "", "created": now(), "momentum": True,
                  "mode": "worktree" if s.loc["kind"] == "repo" else "here", "runs": []}
             s.data["auto_next"] = a["id"] + 1
             autos.append(a)
         a["paused"] = not live
-        if live:
+        if make:
             a["space"] = st["space"]
             a.pop("space_paused", None)
             a.pop("last_error", None)
@@ -247,19 +254,43 @@ def set_schedule(st, live):
             a["next_run"] = next_run(a["every"], now())
             away_set(a)
         s.dirty = True
-    if live:
+    if make:
         ensure_scheduler(quiet=True)
 
 
+def cant_run(st):
+    """Why Run now starts nothing, in words, or None. (Running already is no refusal: there is simply no second run.)"""
+    if st.get("limit") or st["status"] == "limit":
+        what = "A plan's limit was reached" if (st.get("limit") or {}).get("plan", True) else "A provider refused a task"
+        return f"{what}: nothing new starts until you tap Start again."
+    if st["status"] == "paused":
+        return "Momentum is paused: Resume carries its run on."
+    return None
+
+
 def before_fire(why):
-    """The schedule wants a run (automations.automations_pass, its folder's list open): the new run's id, or None when
-    none starts now. Paused: this absence carries the paused ones on instead (momentum_pass, with no list open)."""
+    """The schedule wants a run (automations.automations_pass, its folder's list open), or the person does (RUN_NOW): the
+    new run's id, or None when none starts now. Paused: this absence carries the paused ones on instead (momentum_pass,
+    with no list open). The one place a run begins, under the lock: two taps at once start one."""
+    if why == RUN_NOW and os.environ.get("SHEPHERDR_BROWSER_TASK"):
+        raise Fail("Only the person starts a Momentum run, never an agent.")
     with changing() as (st, run):
-        if not st["on"] or st["status"] in ("off", "limit", "running"):
-            return None
-        if st["status"] == "paused" and run:
-            st["carryOn"] = True
-            return None
+        if why == RUN_NOW:
+            no = cant_run(st)
+            if no:
+                raise Fail(no)
+            if st["status"] == "running":
+                return None
+        else:
+            if not st["on"] or st["status"] in ("off", "limit"):
+                return None
+            if st["status"] == "running":
+                if run and run["why"] == "manual" and why == "away":
+                    st["awayAt"] = now()  # they left the run they started: the banner asks when they are back
+                return None
+            if st["status"] == "paused" and run:
+                st["carryOn"] = True
+                return None
         rid = time.strftime("%Y%m%d-%H%M%S", time.localtime(now() / 1000)) + "-" + secrets.token_hex(2)
         away = why == "away"
         st["run"] = rid
@@ -293,13 +324,45 @@ def fire_run(s, a, why, brief=None):
     rid = before_fire(why)
     if not rid:
         return None
-    a["prompt"] = lead_brief(rid, run_of(rid)["budget"])
-    t = fire(s, a, why, brief)
+    try:
+        a["prompt"] = lead_brief(rid, run_of(rid)["budget"])
+        t = fire(s, a, why, BY_HAND if why == RUN_NOW else brief)
+    except Exception as e:  # never a run that says it is running with nobody in it
+        with changing() as (st, run):
+            if run and run["id"] == rid:
+                run["error"] = str(e)
+                end_run(st, run)
+        raise
     fired(rid, s.ref(t), s.loc["folder"], (a.get("last_error") or {}).get("message"))
     return t
 
 
 # ---- what the person taps ---------------------------------------------------------------------------
+
+def run_now():
+    """The person's Run now: one run at once, as an absence starts it (fire_run). The switch stays as it is."""
+    from .machines import core_name
+    from .store import locate, Store
+    st = state()
+    no = cant_run(st)
+    if no:
+        raise Fail(no)
+    if st["status"] == "running":
+        return []
+    set_schedule_kept(st["on"], make=True)
+    with Store(locate(state()["folder"])) as s:
+        a = next(a for a in s.data["automations"] if a.get("momentum"))
+        t = fire_run(s, a, RUN_NOW)
+        if t is None:
+            return []  # another tap was first
+        lead = {"task": f"{core_name()}/{s.ref(t)}", "folder": s.loc["folder"], "title": NAME}
+        error = (a.get("last_error") or {}).get("message")
+    if error:
+        raise Fail(f"Momentum couldn't start: {error}")
+    st = state()
+    if st["status"] in ("paused", "off") or ((run_of(st["run"]) or {}).get("lead") or {}).get("task") != lead["task"]:
+        return failed_words(halt([lead]))  # paused or switched off while it was starting: it stops too
+    return []
 
 def failed_words(failed):
     return [{"title": x.get("title") or x["task"], "why": str(e)} for x, e in failed]
@@ -340,16 +403,16 @@ def carry_on(away=False, again=False):
     """Resume (the person's, or their next absence's), and after a plan's limit their Start again."""
     with changing() as (st, run):
         st.pop("carryOn", None)
-        if st["status"] != ("limit" if again else "paused") or (away and not st["on"]):
+        if not (st["status"] == "limit" or st.get("limit") if again else st["status"] == "paused") or (away and not st["on"]):
             raise Fail("There is nothing to start again." if again else "Momentum isn't paused.")
         xs = [x for x in everyone(run) if x.get("held") or (again and x.get("status") == "limit")] if run else []
-        if not xs:  # nothing was cut short: the next absence starts a new run
+        if not xs:  # nothing was cut short: the next absence, or Run now, starts a new run
             st.pop("limit", None)
             if run and any(x.get("status") in ("working", "needs") for x in everyone(run)) and not run.get("ended"):
                 put(st, "running")
                 run["stoppedBy"] = None
             else:
-                put(st, "waiting")
+                put(st, "waiting" if st["on"] else "off")
                 if run:
                     end_run(st, run)
     if xs:
@@ -373,14 +436,14 @@ def carry_on(away=False, again=False):
     else:
         bad = []
     if again:
-        set_schedule_kept()
+        set_schedule_kept(state()["on"], make=True)
     return failed_words(bad)
 
 
-def set_schedule_kept(live=True):
+def set_schedule_kept(live=True, make=False):
     """The schedule set from the switch's state, and where it is kept on it."""
     st = state()
-    set_schedule(st, live)
+    set_schedule(st, live, make)
     with changing() as (cur, _):
         for k in ("space", "folder"):
             if st.get(k):
@@ -392,13 +455,13 @@ def switch(on):
         if state()["on"]:
             return []
         set_schedule_kept()
-        with changing() as (st, _):
+        with changing() as (st, run):
             st["on"] = True
-            put(st, "waiting")
+            if not run or run.get("ended") and st["status"] != "limit":  # a run started by hand goes on as it is
+                put(st, "limit" if st.get("limit") else "waiting")
         return []
     with changing() as (st, run):
-        st["on"] = False
-        st.pop("limit", None)
+        st["on"] = False  # a limit stays: switching off and on is no way past it
         st.pop("carryOn", None)
         xs = [x for x in everyone(run) if x["status"] != "starting"] if run and not run.get("ended") else []
         put(st, "off")
@@ -618,7 +681,7 @@ def momentum_pass(report=None):
 
 # ---- the command ------------------------------------------------------------------------------------------
 
-PERSON = {"on", "off", "pause", "resume", "start-again", "budget", "away", "keep"}
+PERSON = {"on", "off", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"}
 
 
 def shown():
@@ -644,6 +707,8 @@ def cmd_momentum(args):
     failed = []
     if what in ("on", "off"):
         failed = switch(what == "on")
+    elif what == "run-now":
+        failed = run_now()
     elif what == "pause":
         failed = pause()
     elif what in ("resume", "start-again"):

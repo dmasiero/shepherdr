@@ -47,6 +47,8 @@ function subscribe(l: () => void) {
     document.removeEventListener('visibilitychange', refresh)
   }
 }
+/** the same outside a component */
+export const current = () => data
 export const useMomentum = () => useSyncExternalStore(subscribe, () => data, () => data)
 
 /** One tap: sent, then what the service says it is now. A no comes back as a notice, and nothing changes here. */

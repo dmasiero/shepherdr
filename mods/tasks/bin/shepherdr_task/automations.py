@@ -600,7 +600,7 @@ def cmd_auto(args):
             elif sub == "run-now":
                 t = fire_run(s, a, "run now") if a.get("momentum") else fire(s, a, "run now")  # fork: (Momentum switch and runs)
                 if t is None:
-                    raise Fail("Momentum starts no new run now: it is off, paused, at a plan's limit or running already.")
+                    raise Fail("Momentum is running already: it starts no second run.")
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
             elif sub == "show":
                 msg = auto_line(auto_view(s, a))

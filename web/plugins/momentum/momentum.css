@@ -21,7 +21,7 @@
 .pop:not(.sheet):has(>.mqm){width:320px}
 .mqh{display:flex;gap:8px;padding:8px;align-items:flex-start}.mqh .n{flex:1;min-width:0}.mqh b{font-weight:600}.mqh>.i{flex:none;margin-top:calc((var(--uil) - var(--ic))/2)}
 .mqh p,.mqb p{color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
-.mqa{display:flex;padding:0 8px 8px}.mqa .btn{flex:1}
+.mqa,.macts{display:flex;gap:8px}.mqa{padding:0 8px 8px}.mqa .btn{flex:1}
 .mqb{display:grid;gap:6px;padding:8px}.mqb>span:first-child{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}.mqb .mbud{display:flex}.mqb .mbud button{flex:1;text-align:center;justify-content:center}
 /* Settings › Momentum */
 .mpage>.srow:first-child{border-top:0}.mpage .mrows{margin:0 -8px 8px}
