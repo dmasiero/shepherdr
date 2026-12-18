@@ -232,6 +232,35 @@ test("paths in an id are refused, and thrown away is gone", async () => {
   expect(calls.open()).toBeNull();
 });
 
+// fork: (Shepherdr review, part two) the bin works while the service does too: what it was working on must not bring the call back
+test("thrown away while it is written down, or while the recap is made: it stays gone, and nothing is left of it", async () => {
+  let go = () => {};
+  const slow = async () => { await new Promise<void>((r) => { go = r; }); return "What I said."; };
+  const { d, calls } = room({ words: slow });
+  const post = (body: object) => calls.route(new Request("http://x/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), `/api/momentum/call/${ID}`);
+  const sent = calls.present(ID, { secs: 60 }, sound()).then(() => "kept", (e) => e.message);
+  await Bun.sleep(5);
+  expect((await post({ action: "drop" })).status).toBe(200);
+  go();
+  expect(await sent).toContain("thrown away");
+  expect(calls.open()).toBeNull();
+  expect(existsSync(join(d, "drafts", `${ID}.json`))).toBe(false);
+  expect(await (await calls.route(new Request("http://x/"), `/api/momentum/call/${ID}`)).json()).toEqual({ call: null, busy: null, error: null, saved: false });
+  // its recording was still on the way up
+  await expect(calls.present(ID, { notes: [{ s: 0, text: "x" }] }, sound())).rejects.toThrow("thrown away");
+
+  let answer = () => {};
+  const r = room({ distil: async () => { await new Promise<void>((x) => { answer = x; }); return structuredClone(ONE); } });
+  await r.calls.present(ID, { secs: 60 }, sound());
+  expect(r.calls.view(ID)!.busy).toBe("recap");
+  r.calls.drop(ID);
+  expect(r.calls.open()).toBeNull();
+  answer();
+  await Bun.sleep(5);
+  expect(r.calls.open()).toBeNull();
+  expect(readdirSync(join(r.d, "drafts"))).toEqual([]);
+});
+
 /** a stand-in voice agent: says its first message, then what the test tells it */
 function voice(onMessage: (m: any, send: (m: object) => void) => void) {
   const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r, srv) => (srv.upgrade(r) ? undefined : new Response("no")), websocket: { message(ws, m) { onMessage(JSON.parse(String(m)), (x) => ws.send(JSON.stringify(x))); } } });

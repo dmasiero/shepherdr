@@ -2,7 +2,7 @@
 // Momentum's memory. It lives beside the page, not in a view, so leaving the screen and coming back finds it as it was.
 // Until "I'm done" the call is on this device (sound.ts); from then on the service holds it (service/momentum/call.ts).
 import { useSyncExternalStore } from 'react'
-import { getState, holdReload, notice, setUI, subscribe as onApp } from '@client/kernel.ts'
+import { getState, holdReload, notice, setDraft, setUI, subscribe as onApp } from '@client/kernel.ts'
 import { keepAwake } from '@client/awake.ts'
 import { isDictating } from '@client/dictate.tsx'
 import { keyOf, place, type Placed } from '@shared/momentum.ts'
@@ -24,6 +24,8 @@ export interface Flow {
   mode: 'spoken' | 'written'
   saved: { focuses: { id: string; space: string | null; text: string }[]; changes: Change[] } | null
 }
+/** the box's words (client.tsx) */
+export const BOX = 'momentum-call'
 const MODE = 'shepherdr.mcall.mode'
 const OPEN = 'shepherdr.mcall.open'
 const keepIn = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* a private window */ } }
@@ -38,6 +40,8 @@ export const flowNow = () => flow
 
 let store: SoundStore | null = null
 const device = () => (store ??= deviceStore())
+/** tests give their own */
+export const keepOn = (s: SoundStore) => void (store = s)
 let recorder: Recorder | null = null
 export const micSample = () => recorder?.sample() ?? { level: 0, who: null }
 export const secsNow = () => recorder?.secs() ?? flow.kept?.secs ?? 0
@@ -107,28 +111,33 @@ async function look() {
 async function deliver() {
   const k = flow.kept
   if (!k || flow.busy) return
+  // fork: (Shepherdr review, part two) thrown away meanwhile: nothing of it comes back, and a new call is left alone
+  const mine = () => flow.kept?.id === k.id || flow.draft?.id === k.id
   set({ busy: 'sending', error: null, step: 'reading' })
   try {
     for (;;) {
       // sent before, and only the answer was lost: never sent or written down twice
       const r = await ask<{ call: Draft | null; busy?: string | null; saved?: boolean }>(at(k.id))
+      if (!mine()) return
       if (r.busy === 'words') { await wait(1000); continue }
       let d = r.call
       if (!d && !r.saved) {
         const form = new FormData()
         form.set('meta', JSON.stringify({ at: k.at, secs: Math.round(k.secs), notes: k.notes }))
         for (const p of await device().sound(k.id)) form.append('sound', p, 'sound')
+        if (!mine()) return
         d = (await ask<{ call: Draft }>(`${at(k.id)}/present`, { method: 'POST', body: form })).call
       }
       await device().drop(k.id).catch(() => undefined)
+      if (!mine()) return
       recorder = null
       if (d) got(d)
       else set(fresh())
       return void look()
     }
   } catch (e) {
-    set({ error: `${words(e)}${e instanceof Answer ? '' : ' Your recording is kept on this device.'}` })
-  } finally { set({ busy: null }) }
+    if (mine()) set({ error: `${words(e)}${e instanceof Answer ? '' : ' Your recording is kept on this device.'}` })
+  } finally { if (mine()) set({ busy: null }) }
 }
 
 /* ---------- talking ---------- */
@@ -203,7 +212,7 @@ function act(body: object, step: Step) {
   set({ busy: 'reply', error: null, step })
   const was = made
   void post(d.id, body).then((r) => { if (flow.draft?.id === d.id) got(r.call, step === 'wrap' ? 'wrap' : undefined) }, (e) => { if (flow.draft?.id === d.id) set({ error: words(e) }) })
-    .finally(() => { set({ busy: null }); if (flow.error || was !== made) void look() })
+    .finally(() => { if (flow.draft?.id !== d.id) return; set({ busy: null }); if (flow.error || was !== made) void look() })
 }
 export function reply(text: string) {
   const t = text.trim(), d = flow.draft
@@ -270,14 +279,18 @@ export async function end(asIs = false) {
 }
 /** the whole call thrown away, here and on the service */
 export async function throwAway() {
-  const id = flow.draft?.id, k = flow.kept
+  const d = flow.draft, k = flow.kept
   try {
     await recorder?.stop()
+    // fork: (Shepherdr review, part two) the service first, also when the recording is only on its way there; one that can't be
+    // reached matters only while it may have it
+    if (d) await post(d.id, { action: 'drop' })
+    else if (k?.done) await post(k.id, { action: 'drop' }).catch((e) => { if (flow.busy || e instanceof Answer) throw e })
     if (k) await device().drop(k.id)
-    if (id) await post(id, { action: 'drop' })
   } catch (e) { return void notice(words(e), { tone: 'error' }) }
   recorder = null
-  flow = fresh()
+  setDraft(BOX, '')
+  set(fresh())
   setUI({ mcall: false })
   notice('The call is thrown away')
 }

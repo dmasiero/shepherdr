@@ -79,6 +79,9 @@ export class AlignmentCalls {
   /** changes to a list made while Claude works on it: done again on what it gives back, so neither undoes the other */
   private meanwhile = new Map<string, ((l: Focuses) => Focuses)[]>();
   private watching = new Map<string, Set<() => void>>();
+  /** fork: (Shepherdr review, part two) the calls thrown away: what still comes of one (its recording on the way, its words, its
+   *  recap) is let go */
+  private thrown = new Set<string>();
   constructor(private deps: CallDeps) {}
 
   private dir = () => (this.deps.dir ?? momentumDir)();
@@ -115,7 +118,7 @@ export class AlignmentCalls {
     this.busy.set(id, what);
     this.errors.delete(id);
     try { return await f(); }
-    catch (e: any) { this.errors.set(id, String(e?.message ?? e)); throw e; }
+    catch (e: any) { if (!this.thrown.has(id)) this.errors.set(id, String(e?.message ?? e)); throw e; }
     finally { this.busy.delete(id); }
   }
 
@@ -124,9 +127,11 @@ export class AlignmentCalls {
   async present(id: string, meta: { at?: unknown; secs?: unknown; notes?: unknown }, pieces: Blob[]): Promise<CallView> {
     if (!ID.test(id)) throw new No("Not a call.");
     if (this.read("calls", id)) throw new No("That call is saved already.", 409);
+    if (this.thrown.has(id)) throw new No("That call was thrown away.", 410);
     if (!this.draft(id)) await this.run(id, "words", async () => {
       const notes = (Array.isArray(meta.notes) ? meta.notes : []).map((n: any) => ({ s: Math.max(0, Number(n?.s) || 0), text: clip(n?.text, 8000) })).filter((n) => n.text).slice(0, 500);
       const transcript = pieces.length ? await this.deps.words(pieces, this.deps.spaces()) : "";
+      if (this.thrown.has(id)) throw new No("That call was thrown away.", 410);
       if (!transcript && !notes.length) throw new No("No words were heard in it. Was the microphone on?");
       const at = Number(meta.at);
       this.write("drafts", id, { id, at: at > 0 ? at : Date.now(), secs: Math.max(0, Math.round(Number(meta.secs) || 0)), notes, transcript,
@@ -286,9 +291,10 @@ export class AlignmentCalls {
       return { saved: { ...call, applied: true }, focuses, changes: d.changes };
     });
   }
-  /** the person threw the call away */
+  /** the person threw the call away: also while its words, its recap or an answer are on their way (they come to nothing) */
   drop(id: string) {
-    if (this.busy.has(id)) throw new No("It's still working on that.", 409);
+    if (this.busy.get(id) === "saving") throw new No("It's being saved already.", 409);
+    this.thrown.add(id);
     if (this.draft(id)) rmSync(this.file("drafts", id), { force: true });
     this.errors.delete(id);
     this.spoken.delete(id);

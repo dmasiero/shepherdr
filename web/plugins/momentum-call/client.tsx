@@ -11,7 +11,7 @@ import { useReorder, useStill } from '@client/reorder.tsx'
 import type { IconName } from '@client/icons.ts'
 import { keyOf, titleOf } from '@shared/momentum.ts'
 import { isEverything, isMomentum } from '@shared/view.ts'
-import { addNote, again, done, end, going, hold, leave, micSample, more, move, open, pause, record, reply, setMode, talk, throwAway, useFlow, useSecs, watch, wrapUp, type Flow } from './flow.ts'
+import { addNote, again, BOX, done, end, going, hold, leave, micSample, more, move, open, pause, record, reply, setMode, talk, throwAway, useFlow, useSecs, watch, wrapUp, type Flow } from './flow.ts'
 import { mmss, saying, type Change, type Entry } from './steps.ts'
 import './call.css'
 
@@ -20,7 +20,7 @@ const spoken = (f: Flow) => f.mode === 'spoken' && has('voice')
 
 /** the box: words, Enter on a keyboard or the round button on a phone; its words stay through a reload */
 function Box({ hint, send, children, disabled }: { hint: string; send: (t: string) => unknown; children?: ReactNode; disabled?: boolean }) {
-  const [text, setText] = useDraft('momentum-call')
+  const [text, setText] = useDraft(BOX)
   const phone = useUI((u) => u.phone)
   const ref = useRef<HTMLTextAreaElement>(null)
   useGrow(ref, text)
@@ -232,7 +232,7 @@ function Saved({ f }: { f: Flow }) {
 
 function Foot({ f }: { f: Flow }) {
   const talking = useUI((u) => u.call)
-  const [text, setText] = useDraft('momentum-call')
+  const [text, setText] = useDraft(BOX)
   if (f.step === 'before') return <Box hint="Or type instead" send={addNote} />
   if (f.step === 'present') {
     const on = f.mic === 'on'
