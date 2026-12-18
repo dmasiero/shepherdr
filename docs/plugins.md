@@ -93,7 +93,7 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 
 - One window with two pages: **Memory** (the big picture, the ranked focuses, your calls) and **Last run** (a run's pieces
   by focus, then the Housekeeper's, its budget and why it stopped). The palette has both; Momentum's menu and its page in Settings open them.
-- Every line says where it came from: which call, when, or edited by you. The arrows change the order, the pen the words;
+- Every line says where it came from: which call, when, or edited by you. The grip puts them in another order (drag it, or its arrow keys or menu), the pen changes the words;
   a focus can be marked as done or taken off, and put back.
 - A call updates the memory, it never replaces it. The same focus said again is moved or reworded, not doubled, and what
   you changed after a call is never undone by that call.

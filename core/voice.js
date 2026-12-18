@@ -128,12 +128,12 @@ export const TOOLS = [
   }, ["action", "confirmed"]),
   // SHEP-173: Shepherdr ends the call (hangUpGuard), only right after the person said yes to ending it
   // fork: (Alignment Call) the wrap-up's own tool (service/momentum/call.ts listChange); any other call refuses it
-  tool("focus_list", "Only on an Alignment Call: change the list on the person's screen, as they just said. Answers with the list now.", {
-    do: { type: "string", enum: ["move", "add", "remove", "reword"], description: "One change a call." },
-    focus: { type: "string", description: "Which one, by its words. Not for add." },
-    to: { type: "integer", description: "move, add: its place, 1 is the top." },
-    text: { type: "string", description: "add, reword: a short line." },
-    space: { type: "string", description: "add: its space, if named." },
+  tool("focus_list", "Only on an Alignment Call: change the list on screen as they said. Answers with the list.", {
+    do: { type: "string", enum: ["move", "add", "remove", "reword"], description: "One change." },
+    focus: { type: "string", description: "Which one, by its words." },
+    to: { type: "integer", description: "move, add: its place, 1 the top." },
+    text: { type: "string", description: "add, reword." },
+    space: { type: "string" },
   }, ["do"], "auto"),
   tool("hang_up", "End the call. Only right after the person said yes to \"Are you sure you want to end the call?\" on this call: never after a send, a task or a quiet moment.", {}, [], "auto"),
 ];
