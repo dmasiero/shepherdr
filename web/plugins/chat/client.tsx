@@ -36,7 +36,7 @@ import { expandPicked, useMentions } from './mentions.tsx'
 import { modelTyped, useSlash } from './slash.tsx'
 import { dropped, pasted } from './paste.ts'
 import { addPaste, dropPaste, isLongMessage, isLongPaste, joined, peekOf, setPastes, sizeOf, usePastes, type Paste } from './fold.ts'
-import { fineOnly, touch } from './clip.ts'
+import { ANY_FILE, appleTouch, fineOnly, touch } from './clip.ts'
 import { landLaunchShare, putAway, useLanded, watchLastChat } from './share.ts'
 import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
@@ -1478,14 +1478,18 @@ function Box({ thread, placeholder, replies = true }: { thread: Thread; placehol
   )
 }
 
-/** +: on a desktop it opens files; on a phone or tablet a menu first: Photos, Files. Photos opens Android's
- *  photo picker straight away, newest first, and one tap on a picture attaches it (one at a time: picking several needs an
- *  Add tap more, measured on Android 15); Files takes several pictures at once. fork: Scan, a third row, opens the
- *  scanner (scan/scanner.tsx), which hands its PDF to `onFiles` like a picked file; on a desktop + is a menu of Files
- *  and Scan only where a camera is plugged in, else it opens files as before */
+/** +: on a desktop it opens files; on an Android phone or tablet a menu first: Photos, Files. Photos opens Android's
+ *  photo picker straight away, newest first. fork: (Pick several photos at once) it takes several pictures, which costs
+ *  one Add tap there (measured on Android 15). On an iPhone or iPad Photos opens Apple's own menu first (Photo Library,
+ *  Take Photo, Choose Files): WebKit shows it for every input that takes pictures and no page can skip it
+ *  (WKFileUploadPanel); Files goes straight to the file browser (ANY_FILE).
+ *  fork: Scan, a third row, opens the scanner (scan/scanner.tsx), which hands its PDF to `onFiles` like a
+ *  picked file; on a desktop + is a menu of Files and Scan only where a camera is plugged in, else it opens files as
+ *  before */
 export function AddButtons({ finger, onFiles, where }: { finger: boolean; onFiles: (f: File[]) => void; where?: string }) {
   const pickFile = useRef<HTMLInputElement>(null)
   const pickPhoto = useRef<HTMLInputElement>(null)
+  const accept = useMemo(() => (appleTouch() ? ANY_FILE : undefined), [])
   const camera = useHasCamera(!finger)
   const take = (e: { target: HTMLInputElement }) => {
     onFiles([...(e.target.files ?? [])])
@@ -1509,8 +1513,8 @@ export function AddButtons({ finger, onFiles, where }: { finger: boolean; onFile
   return (
     <>
       <IB icon="plus" label={finger || camera ? 'Add' : 'Add files'} onClick={plus} />
-      <input ref={pickFile} type="file" multiple hidden onChange={take} />
-      {finger && <input ref={pickPhoto} type="file" accept="image/*" hidden data-photo="" onChange={take} />}
+      <input ref={pickFile} type="file" multiple accept={accept} hidden onChange={take} />
+      {finger && <input ref={pickPhoto} type="file" accept="image/*" multiple hidden data-photo="" onChange={take} />}
     </>
   )
 }

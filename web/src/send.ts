@@ -25,8 +25,26 @@ export const localOf = (id: string | undefined, path?: string) => (id ? local.ge
 const setBox = (key: string, fn: (fs: UIFile[]) => UIFile[]) => setUI((ui) => ({ files: { ...ui.files, [key]: fn(ui.files[key] ?? []) } }))
 type UIFile = ReturnType<typeof getState>['ui']['files'][string][number]
 
+// fork: (Pick several photos at once) a few go up at a time, the rest wait their turn: with twenty 10 MB pictures sharing one
+// phone's link, each one's time limit (uploadTimeout, GIVE_UP) would run out before any was through
+export const UPLOADS_AT_ONCE = 3
+let going = 0
+const line: (() => void)[] = []
+async function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  if (going >= UPLOADS_AT_ONCE) await new Promise<void>((go) => line.push(go))
+  else going++
+  try {
+    return await fn()
+  } finally {
+    // the place goes straight to the next in line, or is free again
+    const next = line.shift()
+    if (next) next()
+    else going--
+  }
+}
+
 function upload(key: string, chat: string, id: string, f: File) {
-  const up = retrying(() => postFile(chat, f), Date.now())
+  const up = inTurn(() => retrying(() => postFile(chat, f), Date.now()))
   uploads.set(id, up)
   up.then(
     (path) => {
