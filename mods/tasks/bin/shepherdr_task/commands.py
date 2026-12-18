@@ -1820,16 +1820,20 @@ def cmd_stop(args):
         live = workers(s, t)
         if not live:
             raise Fail(f"{s.name(t)} has no agent at work; there is nothing to stop. `shepherdr-task resume {s.ref(t)}` starts it again.")
-        out = []
-        for k in live:
-            r = run(["hc", "interrupt", k["address"], "--json"])
-            try:
-                got = json.loads(r.stdout) if r.stdout.strip() else {}
-            except ValueError:
-                got = {}
-            out.append({"address": k["address"], "ok": r.returncode == 0, **({"outcome": got.get("outcome")} if isinstance(got, dict) and got.get("outcome") else {})})
-        if not any(x["ok"] for x in out):
-            raise Fail(f"Couldn't stop {s.name(t)}'s agent ({live[-1]['address']}): {(r.stderr or r.stdout).strip() or 'hc interrupt failed'}")
+    # fork: (Momentum switch and runs) with no list held open: hc waits for the agent to drop what it does (seconds), and
+    # several stopped at once (Pause all) would wait for each other
+    out = []
+    for k in live:
+        r = run(["hc", "interrupt", k["address"], "--json"])
+        try:
+            got = json.loads(r.stdout) if r.stdout.strip() else {}
+        except ValueError:
+            got = {}
+        out.append({"address": k["address"], "ok": r.returncode == 0, **({"outcome": got.get("outcome")} if isinstance(got, dict) and got.get("outcome") else {})})
+    if not any(x["ok"] for x in out):
+        raise Fail(f"Couldn't stop {s.name(t)}'s agent ({live[-1]['address']}): {(r.stderr or r.stdout).strip() or 'hc interrupt failed'}")
+    with open_store(args) as s:
+        t = s.find(args.id)
         if t["state"] == "running":
             t["stopped_by"], t["stopped_why"], t["stopped_at"] = "you", BY_YOU, now()
             # its agents' turns now: a later one is the person's next message, and it carries on (agents.carried_on)
@@ -1862,7 +1866,7 @@ def cmd_reply(args):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
             s.dirty = True
-        sent, started = tell(s, t, str(text), args, person=True)
+        sent, started = tell(s, t, str(text), args, person=not getattr(args, "auto", False))  # fork: --auto (Momentum switch and runs)
         if clear_stopped(t):
             s.dirty = True
         v = view(s, t)

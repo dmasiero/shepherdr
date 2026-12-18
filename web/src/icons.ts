@@ -10,6 +10,7 @@ export const IC = {
   "screen": "<rect x=\"2.5\" y=\"3.5\" width=\"15\" height=\"10\" rx=\"1.5\"/><path d=\"M7 16.5h6M10 13.5v3\"/>",
   "cursor": "<path d=\"M5 3.5l10 5-4.3 1.2L9.5 14z\" fill=\"currentColor\"/>",
   "reload": "<path d=\"M15.5 10a5.5 5.5 0 11-1.7-4M15.5 3.5v3h-3\"/>",
+  "momentum": "<path d=\"M4.5 5.5 9 10l-4.5 4.5M10.5 5.5 15 10l-4.5 4.5\"/>", // fork: (Momentum switch and runs)
   "feedback": "<path d=\"M4 4.5h12a1 1 0 011 1v7a1 1 0 01-1 1H9l-3.5 3v-3H4a1 1 0 01-1-1v-7a1 1 0 011-1z\"/><path d=\"M10 6.8v3.2M10 11.9v.1\"/>",
   "micoff": "<rect x=\"7.5\" y=\"2.5\" width=\"5\" height=\"9\" rx=\"2.5\"/><path d=\"M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5\"/><path d=\"M3.5 3.5l13 13\"/>",
   "send": "<path d=\"M10 16V4M5 9l5-5 5 5\"/>",

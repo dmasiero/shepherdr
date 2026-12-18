@@ -16,6 +16,7 @@ from . import analytics, rename
 from .base import ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
 from .when import parse_at, parse_monthly, monthly_next, monthly_words, MONTH_HOW  # fork: (SHEP-133) monthly
 from .away import due as away_due, last_seen, parse_away, span, away_trigger  # fork: (Away trigger for schedules)
+from .momentum import fire_run, momentum_pass  # fork: (Momentum switch and runs)
 from .settings import bare, check_automatic_agent, check_effort, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
 from .sessions import session_of
@@ -573,6 +574,8 @@ def cmd_auto(args):
                 msg += f"\nWarning: {a['warning']}"
         else:
             a = find_auto(s, args.id)
+            if a.get("momentum") and sub not in ("show", "run-now"):  # fork: (Momentum switch and runs) its switch's own
+                raise Fail("This schedule is Momentum's own: its switch changes it (the Momentum panel).")
             if sub == "edit":
                 set_auto_fields(s, a, args)
                 msg = f"{quoted(a['title'])} saved: {trigger_words(a)}."
@@ -595,7 +598,9 @@ def cmd_auto(args):
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."
             elif sub == "run-now":
-                t = fire(s, a, "run now")
+                t = fire_run(s, a, "run now") if a.get("momentum") else fire(s, a, "run now")  # fork: (Momentum switch and runs)
+                if t is None:
+                    raise Fail("Momentum starts no new run now: it is off, paused, at a plan's limit or running already.")
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
             elif sub == "show":
                 msg = auto_line(auto_view(s, a))
@@ -971,7 +976,9 @@ def automations_pass(s, seen, report, feeds=None, last_own=None):
         if not on:
             continue
         for why, brief in whys:
-            t = fire(s, a, why, brief)
+            t = fire_run(s, a, why, brief) if a.get("momentum") else fire(s, a, why, brief)  # fork: (Momentum switch and runs)
+            if t is None:
+                continue
             report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
         # fork: (SHEP-133) a monthly one past its "until" too
@@ -1125,6 +1132,10 @@ def cmd_scheduler(args):
             one_pass(report)
         except Exception as e:  # one bad list never stops the rest
             print(f"{time.strftime('%H:%M:%S')} error: {e}", flush=True)
+        try:
+            momentum_pass(report)  # fork: (Momentum switch and runs) after the round: it speaks to tasks, so no list is open
+        except Exception as e:  # never stops the scheduler
+            print(f"{time.strftime('%H:%M:%S')} momentum: {e}", flush=True)
         for f in report["fired"]:
             print(f"{time.strftime('%H:%M:%S')} {f['automation']} -> {f['task']} ({f['why']})", flush=True)
         for f in report["started"]:

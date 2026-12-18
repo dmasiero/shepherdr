@@ -3,7 +3,7 @@
 // (search, pinned ones on top); one opens in the pane as the real page it is, with its version, Mark up (the speech
 // bubble) and a menu. The same tile shows a page in a chat and a task's proof on its review card.
 import { useEffect, useRef, useState } from 'react'
-import { PaneFrame } from '@client/App.tsx'
+import { PaneFrame, PhoneBar } from '@client/App.tsx'
 import { renameDialog } from '@client/list.tsx'
 import { backFromArtifact, definePlugin, getState, notice, openArtifact, openLink, setUI, togglePane, tryAct, useSnap, useUI } from '@client/kernel.ts'
 import { confirm, openDialog, openMenu } from '@client/overlay.tsx'
@@ -299,6 +299,7 @@ function ArtifactsPane() {
     <PaneFrame
       head={(sc) => (
         <Hd title={`Artifacts${every ? '' : ` in ${spaceLabel(snap, ui.at)}`}`} pad={ui.phone ? 12 : 4} scrolled={sc}>
+          <PhoneBar />{/* fork: (Momentum switch and runs) */}
           <IB icon="search" label="Search artifacts" pressed={ui.artq !== null} onClick={() => setUI({ artq: ui.artq === null ? '' : null })} />
           {!ui.phone && <IB icon="x" label="Close" onClick={() => togglePane(null)} />}
         </Hd>

@@ -23,6 +23,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | onebox | yes | One box for the tiles (an experiment): with two or more task chats side by side, one message box under the space's chat writes to whichever you choose ([below](#one-box-for-the-tiles)) | Every tile has its own box |
+| momentum | yes | Momentum (an experiment): a switch in the top bar. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no page in Settings. A run already on goes on: switch Momentum off first |
 | momentum-memory | yes | Momentum's memory and its runs' reports ([below](#momentums-memory)) | No memory page, no run report; runs and calls go on |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
@@ -91,7 +92,7 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 ## Momentum's memory
 
 - One window with two pages: **Memory** (the big picture, the ranked focuses, your calls) and **Last run** (a run's pieces
-  by focus, then the Housekeeper's, its budget and why it stopped). The palette has both; Momentum's panel opens them.
+  by focus, then the Housekeeper's, its budget and why it stopped). The palette has both; Momentum's menu and its page in Settings open them.
 - Every line says where it came from: which call, when, or edited by you. The arrows change the order, the pen the words;
   a focus can be marked as done or taken off, and put back.
 - A call updates the memory, it never replaces it. The same focus said again is moved or reworded, not doubled, and what
@@ -127,9 +128,29 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 | `chatCards`, `chatTail`, `chatBody` | Cards put in a chat from a task's status, what follows the messages, what takes the chat's place |
 | `aboveBox`, `boxButtons`, `drawer` | Above the message box, inside its bar, and under the column |
 | `sideHead`, `middle`, `overlays`, `topBars` | The list's top row, the whole middle column, whole-screen layers, thin lines at the top |
-| `settings` | Sections of the settings window, for everything, a space, or both |
+| `phoneBar` | First in the top bar of a phone's Tasks, Artifacts, Files and Changes (an open task, file or artifact has none) |
+| `settings` | Sections of the settings window, for everything, a space, or both; `after` names the page it sits right after |
 | `commands` | What the palette lists and the shortcuts run: each with its default keys ([shortcuts.md](shortcuts.md)) |
 | `keys` | Raw key handlers that run before the commands' shortcuts |
+
+## Momentum
+
+- The switch is in the top bar, green when on. To its left: what it is doing and one button (Pause all, Resume or Start
+  again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts, Files and Changes.
+- Its name (the sign on a phone) opens a short menu: the same button, the budget, an Alignment Call, the memory, the last
+  run and Settings › Momentum, which has the rest: what runs now and how long you must be away (15, 30 or 60 minutes).
+- Away is the same as a schedule's "when I've been away": nothing from you in Shepherdr on any of your machines. One
+  run per absence.
+- A run is one lead task and the pieces it starts, as ordinary tasks in their own spaces. They end Ready; nothing is
+  merged.
+- Budget per run: Light (2 pieces, 2 agent-hours), Normal (4, 6). Heavy (6, 12) is held back. Agent-hours are
+  Shepherdr's own count of how long the pieces worked; it never reads your plan's usage. At the budget nothing new
+  starts and the pieces at work are told to wrap up.
+- When a piece stops at its plan's limit, nothing new starts until you tap Start again. It never moves to another agent.
+- Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
+  or your next absence, carries on. Switching off stops them too, and ends the run.
+- From a terminal: `shepherdr-task momentum show|on|off|pause|resume|budget|away`.
+- Kept in Shepherdr's data folder under `momentum/`: `state.json` and `runs/<id>.json`.
 
 ## Add one
 

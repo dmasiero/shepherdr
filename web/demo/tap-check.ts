@@ -152,6 +152,9 @@ export const SCENES: Scene[] = [
   { name: 'settings: machines', steps: ['phone-list', 'text:Settings', '.win .nav .row >> nth=3'] },
   { name: 'settings: more', steps: ['phone-list', 'text:Settings', '.win .nav .row >> nth=4'] },
   { name: 'feedback', steps: ['phone-list', 'text:Feedback'] },
+  // fork: (Momentum switch and runs) its switch is in the bars above; its menu, and its page in Settings
+  { name: 'momentum', steps: ['.mom .apm, .mom .apn'] },
+  { name: 'settings: momentum', steps: ['.mom .apm, .mom .apn', 'text:Momentum settings'] },
 ]
 
 /** a microphone that hums, so the recorder opens without a real one */

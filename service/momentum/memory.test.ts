@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Memory, Run, SaidCall } from "../../web/shared/momentum.ts";
-import { momentumDir } from "./dir.ts";
+import { momentumDir } from "../paths.ts";
 import { applyCall, editFocus, editItem, listRuns, memoryRoute, noteRuns, rankFocuses, readMemory, momentumData } from "./memory.ts";
 
 const was = process.env.SHEPHERDR_TASK_STORE;

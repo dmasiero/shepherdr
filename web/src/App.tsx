@@ -128,6 +128,12 @@ function PaneColumn() {
   )
 }
 
+/** fork: (Momentum switch and runs) what a plugin keeps in the top bar of every page of a phone (a desktop has the chat's
+ *  beside them) */
+export function PhoneBar() {
+  return useUI((u) => u.phone) ? registry.phoneBar.map((b, i) => <b.View key={i} />) : null
+}
+
 /** what a pane is made of: its header, what scrolls, what stays at its foot, and a terminal drawer under it */
 export function PaneFrame({ head, children, foot, drawer, scrollKey, flush }: { head: (scrolled: boolean) => ReactNode; children: ReactNode; foot?: ReactNode; drawer?: ReactNode; scrollKey?: string; flush?: boolean }) {
   const scroll = useRef<HTMLDivElement>(null)

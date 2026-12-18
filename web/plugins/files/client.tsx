@@ -3,7 +3,7 @@
 // folder to put them there, drag a file or folder onto another folder to move it, and Download from a right click
 // (a long press on a phone): a file as it is, a folder as a zip. Only inside the space's folder (service/files.ts).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { PaneFrame } from '@client/App.tsx'
+import { PaneFrame, PhoneBar } from '@client/App.tsx'
 import { definePlugin, dismissNotice, notice, setUI, togglePane, useSnap, useUI } from '@client/kernel.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { Btn, cx, Empty, Hd, I, IB } from '@client/ui.tsx'
@@ -300,7 +300,7 @@ function FilesPane() {
   const close = !ui.phone && <IB icon="x" label="Close" onClick={() => togglePane(null)} />
   if (every)
     return (
-      <PaneFrame head={(sc) => <Hd title="Files" pad={ui.phone ? 12 : 4} scrolled={sc}>{close}</Hd>}>
+      <PaneFrame head={(sc) => <Hd title="Files" pad={ui.phone ? 12 : 4} scrolled={sc}><PhoneBar />{close}</Hd>}>
         <Empty>Pick a space to see its folder.</Empty>
       </PaneFrame>
     )
@@ -324,6 +324,7 @@ function FilesPane() {
       scrollKey={`files:${space}`}
       head={(sc) => (
         <Hd title={`Files in ${spaceLabel(snap!, space)}`} sub={((f) => (f.machine ? `${f.machine} · ${f.short}` : f.short))(folderOf(snap!, sp!))} pad={ui.phone ? 12 : 4} scrolled={sc}>
+          <PhoneBar />{/* fork: (Momentum switch and runs) */}
           <IB icon="plus" label="Upload files" onClick={() => pickFiles(space, '')} />
           <IB icon="reload" label="Refresh" onClick={() => reload(space, '')} />
           {close}

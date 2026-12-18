@@ -3,7 +3,7 @@
 // flags (docs/agents-and-terms.md): `claude -p` under the person's own sign-in, no tools, nothing kept as a session, only
 // when the person taps. A refusal (a plan limit, signed out) is said as it is; nothing tries again by itself.
 import { mkdirSync } from "node:fs";
-import { momentumDir } from "./dir.ts";
+import { momentumDir } from "../paths.ts";
 import { spawn } from "../spawn.ts";
 import type { Memory } from "../../web/shared/momentum.ts";
 

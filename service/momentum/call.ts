@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { writable } from "../paths.ts";
-import { momentumDir } from "./dir.ts";
+import { momentumDir } from "../paths.ts";
 import { applyCall, editItem, readMemory } from "./memory.ts";
 import type { Memory, SaidCall } from "../../web/shared/momentum.ts";
 import type { Ask, Distilled } from "./distil.ts";

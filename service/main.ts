@@ -37,7 +37,7 @@ import type { Snapshot } from "../web/shared/types.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, resumeOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats } from "./chats.ts";
-import { act, findMachines, hc as hcRun } from "./actions.ts";
+import { act, findMachines, hc as hcRun, shepherdrTask } from "./actions.ts"; // fork: shepherdrTask (Momentum switch and runs)
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -46,6 +46,7 @@ import { Asks } from "./asks.ts";
 import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
 import { worktree } from "./worktree.ts";
+import { momentumRoute } from "./momentum/state.ts"; // fork: (Momentum switch and runs)
 import * as files from "./files.ts";
 import { memoryRoute, momentumData } from "./momentum/memory.ts"; // fork: Momentum
 import * as SPm from "../core/spaces.js";
@@ -1254,6 +1255,7 @@ const server = Bun.serve<{ who: string }>({
       }
       if (path === "/api/push/test") return json(await push.test(endpoint));
     }
+    if (path === "/api/momentum") return momentumRoute(req, shepherdrTask); // fork: (Momentum switch and runs)
     if (path === "/api/worktree") {
       // a task's worktree, or a space's own folder (space=<id>: only what isn't committed there)
       const t = compat.taskOf(url.searchParams.get("task") ?? "");

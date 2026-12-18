@@ -43,6 +43,8 @@ async function momentumDemo(req: Request, path: string): Promise<Response> {
   }
   return Response.json({ memory: momentum.memory, calls: momentum.calls })
 }
+// fork: (Momentum switch and runs) its switch in the demo's hands: momentum.ts; /demo/momentum?status=<one> shows a state
+import { momentumDemo as switchDemo } from './momentum.ts'
 
 // fork: what "@~/" lists in the demo's message box (SHEP-50): each folder under a fictional home
 const DEMO_HOME: Record<string, string[]> = {
@@ -364,6 +366,7 @@ Bun.serve<Sock['data'], never>({
       return server.upgrade(req, { data: { mode: c === 'empty' || c === 'down' || c === 'more' || c === 'long' || c === 'one' || c === 'five' || c === 'heavy' ? c : 'normal', watch: [], app } }) ? undefined : new Response('no', { status: 400 })
     }
     if (/^\/api\/momentum\/(memory|runs)(\/|$)/.test(path)) return momentumDemo(req, path)
+    if (path === '/api/momentum' || path === '/demo/momentum') return switchDemo(req, url)
     if (path === '/api/screen/shot') return new Response(Bun.file(shotFile(url.searchParams.get('key') ?? '')), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } })
     // a background shell's last lines (chat/jobs.tsx)
     if (path === '/api/activity' && url.searchParams.get('what') === 'job') return Response.json({ output: `  VITE v6.0.0  ready in 412 ms\n\n  ➜  Local:   http://127.0.0.1:5173/\n  page reload src/checkout.css (${new Date().toLocaleTimeString()})` })

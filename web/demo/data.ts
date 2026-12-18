@@ -425,7 +425,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     chat('SHOP-19/worker', [brief('Product page reviews', 'Show the three newest reviews under each product, with their stars. A product with none says "No reviews yet."', 'sent', NOW - min)], opus),
     // queued: no agent yet, its brief waits to be sent
     chat('BLOG-9/worker', [brief('Dark mode for code blocks', 'Adds a dark theme to the code blocks on the blog. It follows the reader\'s system setting; no switch on the page.', 'waiting')], undefined),
-    chat('SHOP-16/worker', [a('Updating three packages. None are breaking changes.', { at: NOW - 2 * min })], opus, { working: true, live: { id: 'live', at: NOW, rows: [], steps: 0 }, doing: 'Updating 3 packages' }),
+    chat('SHOP-16/worker', [a('Updating three packages. None are breaking changes.', { at: NOW - 2 * min })], { ...opus, effort: 'medium' }, { working: true, live: { id: 'live', at: NOW, rows: [], steps: 0 }, doing: 'Updating 3 packages' }),
     chat('vm:GARDEN-3/worker', [a('Reminders are built. Writing the tests now, about 20 minutes left.')], gpt, { working: true, live: { id: 'live', at: NOW, rows: [], steps: 0 }, doing: 'Writing tests' }),
   ].map((c) => [c.key, c]),
 )

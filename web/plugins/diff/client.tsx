@@ -3,7 +3,7 @@
 // folder, file by file; tap a file for its lines. Read only: nothing is staged, committed or edited here. The service
 // reads git on the task's or space's machine (service/worktree.ts, GET /api/worktree).
 import { useCallback, useEffect, useState } from 'react'
-import { PaneFrame } from '@client/App.tsx'
+import { PaneFrame, PhoneBar } from '@client/App.tsx'
 import { definePlugin, getState, setUI, togglePane, useSnap, useUI } from '@client/kernel.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { cx, Empty, Hd, I, IB, Row } from '@client/ui.tsx'
@@ -141,6 +141,7 @@ function DiffPane() {
     <PaneFrame scrollKey={`diff:${src ? srcKey(src) : ''}`}
       head={(sc) => (
         <Hd title="Changes" pad={ui.phone ? 12 : 4} scrolled={sc}>
+          <PhoneBar />{/* fork: (Momentum switch and runs) */}
           <IB icon="reload" label="Refresh" onClick={list.again} />
           {close}
         </Hd>

@@ -3,7 +3,7 @@
 // Start task dialog for one not started yet, and a task's menu. Now lists every task everywhere unless its filter says
 // otherwise (SHEP-331): a filter button in the header, the choices that are on as chips under it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { PaneFrame, placeholderOf, showList } from '@client/App.tsx'
+import { PaneFrame, PhoneBar, placeholderOf, showList } from '@client/App.tsx'
 import { newSpaceDialog, renameDialog } from '@client/list.tsx'
 import { closeTask, definePlugin, getState, go, has, type Command, maximize, sideHidden, minimize, notice, openTask, registry, setUI, togglePane, tryAct, act, attempt, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
@@ -221,7 +221,8 @@ export function taskRows(t: Task, where: 'row' | 'thread'): MenuRow[] | null {
 
 /* ---------- a task not started yet ---------- */
 
-function TaskAgentSummary({ t, className }: { t: Task; className?: string }) {
+/** exported, fork: (Momentum switch and runs) the panel's rows */
+export function TaskAgentSummary({ t, className }: { t: Task; className?: string }) {
   const agent = useStore((s) => s.chats[taskChat(t)]?.agent)
   const cat = useCatalog(t.on)
   const pick = reportedPick(agent ?? t.agent?.settings) ?? t.plannedAgent
@@ -808,6 +809,7 @@ function TaskSlot({ id, drawer }: { id: string | null; drawer?: boolean }) {
     <PaneFrame
       head={(sc) => (
         <Hd title={`Tasks${inSp}`} pad={ui.phone ? 12 : 4} scrolled={sc}>
+          <PhoneBar />{/* fork: (Momentum switch and runs) */}
           {now && <FilterButton />}
           {!ui.phone && <IB icon="x" label="Close" data-tile-close="" onClick={() => closeTask(null)} />}
         </Hd>

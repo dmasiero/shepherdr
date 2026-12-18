@@ -93,6 +93,9 @@ export interface SettingsSection {
   scope: 'all' | 'space' | 'both'
   /** `place`: the space whose settings these are, or 'all' */
   View: FC<{ place: string }>
+  /** fork: (Momentum switch and runs) the page it sits right after (none: before About), and its word in a phone's list */
+  after?: string
+  Value?: FC
 }
 
 export interface Registry {
@@ -160,6 +163,9 @@ export interface Registry {
   drawer: { when: (ui: UI, thread: Thread) => boolean; View: FC<{ thread: Thread }> }[]
   /** the list's brand row, before Search */
   sideHead: FC[]
+  /** fork: (Momentum switch and runs) first in the top bar of a phone's Tasks, Artifacts, Files and Changes (an open
+   *  task's, file's or artifact's has none) */
+  phoneBar: { order: number; View: FC }[]
   /** takes the whole middle column (an artifact expanded to the middle) */
   middle: { when: (ui: UI) => boolean; View: FC }[]
   /** whole-screen layers */
@@ -179,7 +185,7 @@ export interface Registry {
 export const registry: Registry = {
   views: {},
   header: [], taskHeader: [], panes: [], bar: [], spaceMenu: [], taskMenu: [], messageParts: [], messageEdge: [], messageQuick: [],
-  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxButtons: [], drawer: [], sideHead: [], overlays: [], topBars: [], settings: [],
+  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxButtons: [], drawer: [], sideHead: [], phoneBar: [], overlays: [], topBars: [], settings: [],
   keys: [], commands: [], voiceWake: null, middle: [],
 }
 
@@ -202,7 +208,7 @@ export function installPlugins(plugins: ClientPlugin[], enabled: string[], user:
     else p.setup(registry)
   }
   const byOrder = (a: { order: number }, b: { order: number }) => a.order - b.order
-  for (const k of ['header', 'taskHeader', 'bar', 'spaceMenu', 'taskMenu', 'messageParts', 'messageEdge', 'messageQuick', 'messageMenu', 'chatTail', 'aboveBox', 'boxButtons', 'settings', 'keys'] as const)
+  for (const k of ['header', 'taskHeader', 'bar', 'spaceMenu', 'taskMenu', 'messageParts', 'messageEdge', 'messageQuick', 'messageMenu', 'chatTail', 'aboveBox', 'boxButtons', 'phoneBar', 'settings', 'keys'] as const)
     (registry[k] as { order: number }[]).sort(byOrder)
 }
 
