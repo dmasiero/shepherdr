@@ -143,7 +143,7 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   run per absence.
 - A run is one lead task and the pieces it starts, as ordinary tasks in their own spaces. They end Ready; nothing is
   merged.
-- Budget per run: Light (2 pieces, 2 agent-hours), Normal (4, 6). Heavy (6, 12) is held back. Agent-hours are
+- Budget per run: Light (2 pieces, 2 agent-hours), Normal (4, 6; the default), Heavy (6, 8). Agent-hours are
   Shepherdr's own count of how long the pieces worked; it never reads your plan's usage. At the budget nothing new
   starts and the pieces at work are told to wrap up.
 - When a piece stops at its plan's limit, nothing new starts until you tap Start again. It never moves to another agent.

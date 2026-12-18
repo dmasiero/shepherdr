@@ -4,7 +4,7 @@
 // and the memory are their own plugins', run by command, and a row whose command isn't there hides.
 import './momentum.css'
 import { useEffect } from 'react'
-import { definePlugin, notice, openArtifact, openSettings, openTask, registry, setUI, useSnap, useUI, type Command, type Thread } from '@client/kernel.ts'
+import { definePlugin, openArtifact, openSettings, openTask, registry, setUI, useSnap, useUI, type Command, type Thread } from '@client/kernel.ts'
 import { available } from '@client/commands.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { SRow } from '@client/settings.tsx'
@@ -89,12 +89,11 @@ function Pill() {
 }
 
 const BUDGETS: [Budget, string][] = [['light', 'Light'], ['normal', 'Normal'], ['heavy', 'Heavy']]
-/** one held back stays in sight, dimmed: a tap says why */
 function BudgetSeg({ now }: { now: MomentumShown }) {
   const { busy } = useMomentum()
   return (
     <div className="seg mbud" role="group" aria-label="Budget">
-      {BUDGETS.map(([k, name]) => <button type="button" key={k} aria-pressed={now.state.budget === k} aria-disabled={!!now.held[k]} disabled={!!busy} onClick={() => (now.held[k] ? notice(`${name} is ${now.held[k]}`) : k !== now.state.budget && void tap('budget', { budget: k }))}>{name}</button>)}
+      {BUDGETS.map(([k, name]) => <button type="button" key={k} aria-pressed={now.state.budget === k} disabled={!!busy} onClick={() => k !== now.state.budget && void tap('budget', { budget: k })}>{name}</button>)}
     </div>
   )
 }
@@ -194,7 +193,7 @@ function Page() {
       <SRow wrap label={<>Starts after<small>Without you in Shepherdr, on any device</small></>}><Seg label="Starts after" values={Object.keys(AWAY) as Away[]} value={(Object.keys(AWAY) as Away[]).find((k) => AWAY[k] === (s.awayMinutes ?? 30)) ?? '30 min'} onChange={(v) => void tap('away', { minutes: AWAY[v] })} /></SRow>
       <h3>Budget</h3>
       <SRow wrap label={<>How much a run may do<small>{upTo(now)}{live && run ? `. This run so far: ${run.pieces.length} ${run.pieces.length === 1 ? 'piece' : 'pieces'}, ${Math.round(run.agentHours * 10) / 10} hours` : ''}</small></>}><BudgetSeg now={now} /></SRow>
-      <p className="hint">Momentum’s own count. It can’t see your plan.{BUDGETS.filter(([k]) => now.held[k]).map(([k, name]) => ` ${name} is ${now.held[k]}.`)}</p>
+      <p className="hint">Momentum’s own count. It can’t see your plan.</p>
       <h3>What it works on</h3>
       <SRow label={<>Alignment<small>Your focuses, from your calls. They go first</small></>}><span className="val">High effort,<br />Medium for long pieces</span></SRow>
       <SRow label={<>Housekeeper<small>Fills the rest of a run: reviews code, cleans up, looks for bugs and security gaps</small></>}><span className="val">Medium effort,<br />Low for small fixes</span></SRow>

@@ -52,7 +52,6 @@ export interface MomentumShown {
   run: MomentumRun | null
   last: MomentumRun | null
   budgets: Record<Budget, { pieces: number; hours: number }>
-  held: Partial<Record<Budget, string>>
   /** tasks a tap couldn't reach, each with why */
   failed?: { title: string; why: string }[]
 }
