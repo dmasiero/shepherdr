@@ -461,7 +461,14 @@ def page_server(resolve, on_request=None):
             return self.send(206 if part else 200, body, ctype,
                              {"accept-ranges": "bytes", **({"content-range": f"bytes {start}-{end}/{size}"} if part else {})})
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    # fork: (No error when publishing videos) a browser drops a video's request midway to ask for another part of it: no
+    # news, and no traceback. Any other error is still printed.
+    class Srv(http.server.ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+                super().handle_error(request, client_address)
+
+    srv = Srv(("127.0.0.1", 0), H)
     srv.daemon_threads = True
     return srv, token
 
@@ -690,7 +697,6 @@ def scroll_look(folder):
                 return 200, f.read() + SCROLL_PROBE, "text/html; charset=utf-8"
         return p
     srv, token = page_server(resolve)
-    srv.handle_error = lambda *_a: None  # the browser gone mid-answer is no news
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     tmp = tempfile.mkdtemp(prefix="shepherdr-artifact-scroll-")
     try:

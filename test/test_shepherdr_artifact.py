@@ -9,9 +9,12 @@ import io
 import json
 import os
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 import urllib.error
@@ -254,6 +257,50 @@ class CantScroll(Base):
                      lock + "<p>Short</p><div style='position:fixed;top:120%'>A sheet kept off the screen</div>",
                      f"<div style='max-height:0;overflow:hidden'>{self.LONG}</div>" + self.LONG):  # a closed fold
             self.assertEqual(self.look(body, chrome=True), [], body[:120])
+
+
+class HungUp(Base):
+    """fork: (No error when publishing videos) a browser drops a video's request midway to ask for another part of it, and
+    a publish that went well printed a BrokenPipeError traceback above its "Published" line."""
+
+    def served(self, resolve, talk):
+        """What a page server prints on stderr while talk(port, path) runs, every answer ended."""
+        said = io.StringIO()
+        srv, token = A.page_server(resolve)
+        srv.daemon_threads = False  # server_close waits for the answers under way
+        with mock.patch.object(sys, "stderr", said):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                talk(srv.server_address[1], f"/{token}/clip.mp4")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+        return said.getvalue()
+
+    def test_a_browser_that_hangs_up_mid_video_is_no_error(self):
+        clip = os.path.join(self.dir, "clip.mp4")
+        with open(clip, "wb") as f:
+            f.truncate(64 << 20)  # more than the socket's buffers hold: the answer is still being written
+        got = []
+
+        def talk(port, path):
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+                s.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: bytes=0-\r\n\r\n".encode())
+                got.append(s.recv(1000))
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # closed at once, as a browser does
+        self.assertEqual(self.served(lambda _rel: clip, talk), "")
+        self.assertIn(b" 206 ", got[0])
+
+    def test_a_real_error_is_still_printed(self):
+        def broken(_rel):
+            raise PermissionError("can't read the clip")
+
+        def talk(port, path):
+            with self.assertRaises(OSError):
+                urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10)
+        said = self.served(broken, talk)
+        self.assertIn("Traceback", said)
+        self.assertIn("PermissionError: can't read the clip", said)
 
 
 class ProofAndFlags(Base):
