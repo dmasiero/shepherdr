@@ -49,6 +49,7 @@ MOST_BETWEEN_MS = 2 * 60 * 1000  # a longer gap between two looks (asleep, resta
 QUIET_MS = 30 * 60 * 1000      # nothing at work and a lead that only waits: the run is over after this
 CALL_S = 90
 PROVIDER_STOPS = ("Rate limited", "Signed out", "Provider refused it")
+CARRY_ON_MS = 10 * 60 * 1000   # fork: (Shepherdr review, part two) how long an absence goes on trying to carry a paused run on, once a minute
 STARTED_MS = (2 * CALL_S + 30) * 1000  # momentum piece adds and starts in this; one still "starting" after it was cut off
 
 
@@ -633,10 +634,18 @@ def momentum_pass(report=None):
     """Looks at the run: how each piece stands, the time they worked, the budget, a plan's limit, its end."""
     st = state()
     if st.get("carryOn"):
+        # fork: (Shepherdr review, part two) not one was reached (a link down for a moment): tried again, or the pause would last the whole absence
+        tries = st["carryOn"] if isinstance(st["carryOn"], dict) else {}
+        if now() - tries.get("tried", 0) < LOOK_AWAY_MS:
+            return
         try:
             carry_on(away=True)
         except Fail as e:
             print(f"{time.strftime('%H:%M:%S')} momentum: {e}", flush=True)
+            with changing() as (cur, run):
+                since = tries.get("since", now())
+                if cur["status"] == "paused" and cur["on"] and run and now() - since < CARRY_ON_MS:
+                    cur["carryOn"] = {"since": since, "tried": now()}
         return
     run = run_of(st["run"])
     if st["status"] not in ("running", "limit") or not run or run.get("ended"):
