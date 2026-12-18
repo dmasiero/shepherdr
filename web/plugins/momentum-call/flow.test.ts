@@ -4,9 +4,12 @@ import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { AlignmentCalls, type CallDeps } from '../../../service/momentum/call.ts'
-import { getDraft, setDraft, setUI } from '@client/kernel.ts'
-import { addNote, again, BOX, done, flowNow, keepOn, reply, throwAway, wrapUp } from './flow.ts'
+import { getDraft, installPlugins, setDraft, setUI } from '@client/kernel.ts'
+import { Reading } from './client.tsx'
+import { addNote, again, BOX, done, flowNow, keepOn, reply, setMode, throwAway, wrapUp } from './flow.ts'
 import type { Kept, SoundStore } from './sound.ts'
 
 const real = globalThis.fetch
@@ -92,4 +95,34 @@ test('Try again sends that answer, once', async () => {
   expect(calls.open()!.wrapup.filter((w) => w.who === 'you').map((w) => w.text)).toEqual(['Uploads before search'])
   expect(posts.filter((p) => p.includes('Uploads')).length).toBe(1)
   expect(getDraft(BOX)).toBe('')
+})
+
+test('the recap is written without asking; "Hear it instead" is for this call only', async () => {
+  const g = globalThis as any, was = g.localStorage
+  // a device that chose Spoken when it was still asked
+  g.localStorage = { getItem: (k: string) => (k === 'shepherdr.mcall.mode' ? 'spoken' : null), setItem() {}, removeItem() {} }
+  installPlugins([], ['voice'])
+  try {
+    let go = () => {}
+    service({ distil: async () => { await new Promise<void>((r) => { go = r }); return structuredClone(ONE) } })
+    // what the call before left behind must not count
+    addNote('An older one')
+    await throwAway()
+    for (const call of ['first', 'next']) {
+      setUI({ mcall: true })
+      addNote(`The ${call} one`)
+      await done()
+      const waiting = renderToStaticMarkup(createElement(Reading, { f: flowNow() }))
+      expect(waiting).toContain('Reading what you said')
+      expect(waiting).not.toContain('<button')
+      go()
+      await until(() => flowNow().step === 'recap')
+      expect(flowNow().mode).toBe('written')
+      setMode('spoken')
+      await throwAway()
+    }
+  } finally {
+    installPlugins([], [])
+    if (was === undefined) delete g.localStorage; else g.localStorage = was
+  }
 })

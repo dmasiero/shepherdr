@@ -21,16 +21,16 @@ export interface Flow {
   error: string | null
   draft: Draft | null
   busy: 'sending' | 'reply' | 'saving' | null
+  /** the recap is written, every call; "Hear it instead" has it read out and the wrap-up as a voice call, for this call only */
   mode: 'spoken' | 'written'
   saved: { focuses: { id: string; space: string | null; text: string }[]; changes: Change[] } | null
 }
 /** the box's words (client.tsx) */
 export const BOX = 'momentum-call'
-const MODE = 'shepherdr.mcall.mode'
 const OPEN = 'shepherdr.mcall.open'
 const keepIn = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* a private window */ } }
 const readIn = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
-const fresh = (): Flow => ({ step: 'before', kept: null, mic: 'off', trouble: null, error: null, draft: null, busy: null, saved: null, mode: readIn(MODE) === 'written' ? 'written' : 'spoken' })
+const fresh = (): Flow => ({ step: 'before', kept: null, mic: 'off', trouble: null, error: null, draft: null, busy: null, saved: null, mode: 'written' })
 
 let flow: Flow = fresh()
 const listeners = new Set<() => void>()
@@ -211,7 +211,7 @@ export function more() {
 
 /* ---------- the recap and the wrap-up ---------- */
 
-export function setMode(mode: Flow['mode']) { keepIn(MODE, mode); set({ mode }) }
+export function setMode(mode: Flow['mode']) { set({ mode }) }
 export function again() {
   if (flow.kept) return void deliver()
   const d = flow.draft

@@ -81,20 +81,14 @@ function Present({ f }: { f: Flow }) {
   )
 }
 
-const MODES = [['spoken', 'Spoken'], ['written', 'Written']] as const
-function Reading({ f }: { f: Flow }) {
+/** exported for its test */
+export function Reading({ f }: { f: Flow }) {
   if (f.error) return <Say title="That didn’t work"><Problem text={f.error} /></Say>
   const secs = f.kept?.secs ?? f.draft?.secs ?? 0
   return (
     <div className="mcstart">
       <Dots />
       <h2>{secs < 90 ? 'Reading what you said' : `Reading your ${Math.round(secs / 60)} minutes`}</h2>
-      {has('voice') && (
-        <>
-          <p>How do you want the recap?</p>
-          <div className="seg" role="group" aria-label="The recap">{MODES.map(([m, t]) => <button type="button" key={m} aria-pressed={f.mode === m} onClick={() => setMode(m)}>{t}</button>)}</div>
-        </>
-      )}
     </div>
   )
 }
