@@ -62,6 +62,7 @@ test("one kept for another key isn't used: a new one", async () => {
 });
 
 test("the spec: seven client tools (look, open, send, act, screen the fallback, the Alignment Call's focus_list, hang_up), a version that follows its words, and a file without the key", () => {
+  // fork: focus_list, the Alignment Call's list
   expect(TOOLS.map((t) => t.name)).toEqual(["look", "open", "send", "screen", "act", "focus_list", "hang_up"]);
   for (const t of TOOLS) { expect(t.type).toBe("client"); expect(t.expects_response).toBe(true); expect(t.response_timeout_secs).toBeLessThanOrEqual(120); }
   expect(TOOLS.find((t) => t.name === "act").parameters.required).toContain("confirmed");
