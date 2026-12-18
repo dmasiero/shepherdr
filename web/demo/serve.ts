@@ -46,8 +46,9 @@ async function momentumDemo(req: Request, path: string): Promise<Response> {
 // fork: (Momentum switch and runs) its switch in the demo's hands: momentum.ts; /demo/momentum?status=<one> shows a state
 import { momentumDemo as switchDemo, momentumNow } from './momentum.ts'
 // fork: (Momentum space) and what the space shows of it: its row, its chat, its Tasks
-let spaceWas = ''
+let spaceWas = '', stageWas: string | null = null
 function momentumSpace(stage: string | null) {
+  stageWas = stage
   const now = momentumNow(stage), key = JSON.stringify({ ...now, messages: now.messages.map((m) => m.id) })
   if (key === spaceWas) return
   spaceWas = key
@@ -86,6 +87,7 @@ function resetDemo() {
   for (const mode of ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'heavy'] as const) state[mode] = structuredClone(snapshot(mode))
   for (const key of Object.keys(chats)) delete chats[key]
   Object.assign(chats, structuredClone(seed))
+  if (spaceWas) { spaceWas = ''; momentumSpace(stageWas) } // the switch keeps its state over a reload: the space too
   momentum = freshMomentum()
   n = 1000
 }
