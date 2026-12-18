@@ -1,0 +1,46 @@
+/* fork: (Momentum) the memory page and a run's report, in a window like Settings */
+.mm-pg:focus{outline:0}
+.mm .mm-pg{padding-bottom:32px;overflow-wrap:anywhere}
+.app.phone .win.mm{background:var(--canvas)}
+.mm-top{position:sticky;top:0;z-index:1;background:var(--canvas);padding-top:env(safe-area-inset-top)}
+.app.phone .mm .mm-pg{padding-bottom:calc(32px + env(safe-area-inset-bottom))}
+.win .mm-h{display:flex;align-items:center;gap:8px;font-size:18px;line-height:26px;margin:24px 0 4px}
+.win .pg>.mm-h:first-of-type{margin-top:4px}
+.mm-h .r{margin-left:auto;font-weight:400}
+.mm-big{color:var(--sub);font-size:16px;line-height:25px;white-space:pre-line}
+.mm-line,.mm-row{display:flex;align-items:flex-start;gap:10px;padding:12px 0}
+.mm-line{padding:4px 0 8px}
+.mm-row{border-top:1px solid var(--line)}
+.mm-line>.n,.mm-row>.n{flex:1;min-width:0}
+.mm-row b{display:block;font-weight:600}
+.mm-row>.i,.mm-piece>:not(.n){margin-top:calc((var(--uil) - var(--ic))/2)}
+.mm-why{display:block;color:var(--sub);font-size:14px;line-height:20px;white-space:pre-line}
+.app.tap .mm-why{font-size:15px;line-height:22px}
+.mm-src{margin-top:2px;color:var(--muted);font-size:13px;line-height:19px}
+.mm-src .mm-tag{margin-right:8px}
+.mm-last{color:inherit}.mm-last:hover{color:var(--fg)}
+.mm-words{margin-top:2px;color:var(--sub);font-size:14px;line-height:21px;white-space:pre-line}
+.mm-ud{display:flex;flex:none;margin-top:calc((var(--uil) - var(--ib))/2)}
+.mm-ud .ib:disabled,.mm-acts .ib:disabled{opacity:.3;cursor:default}
+.mm-rk{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;margin-top:calc((var(--uil) - 20px)/2);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);color:var(--sub);font-size:12px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+.mm-tag{display:inline-block;padding:0 7px;border-radius:6px;background:var(--control);color:var(--sub);font-size:12px;line-height:20px;font-weight:500}
+.mm-prog{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:6px;color:var(--sub);font-size:13px;line-height:18px}
+.mm-prog span:not(.mm-tag){display:inline-flex;align-items:center;gap:4px}.mm-prog .i{width:15px;height:15px}
+.mm-form{display:grid;gap:8px}
+.inp.mm-area{height:auto;padding:8px 12px;line-height:var(--uil);font-family:inherit;color:inherit;resize:none}
+.mm-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.mm-save{display:flex;gap:8px;margin-left:auto}
+.mm-sp{padding:12px 0 4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.mm-nil{padding:4px 0 12px;color:var(--muted);font-size:14px;line-height:20px}.mm-nil.in{padding-left:30px}
+.mm-none{display:grid;justify-items:center;gap:16px;padding:48px 0}
+.mm-grp{margin:12px 0 4px -8px;width:calc(100% + 16px)}.mm-grp .cnt{margin-left:4px}
+.mm-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.app.phone .mm-sum{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mm-sum div{padding:10px 12px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2)}
+.mm-sum b{display:block;font-size:20px;line-height:26px;font-weight:600}.mm-sum span{color:var(--muted);font-size:13px;line-height:18px}
+.mm-fg{border-top:1px solid var(--line);padding:12px 0 4px}
+.mm-fh{display:flex;align-items:flex-start;gap:10px;font-weight:600}.mm-fh>.i{margin:calc((var(--uil) - var(--ic))/2) calc((20px - var(--ic))/2) 0}.mm-fh .mm-tag{margin-left:4px}
+.mm-piece{display:flex;align-items:flex-start;gap:10px;width:100%;padding:10px 0 10px 30px;color:var(--fg);text-align:left}
+.mm-piece .n{flex:1;min-width:0}.mm-piece small{display:block;color:var(--muted);font-size:14px;line-height:20px}
+button.mm-piece:hover .n{color:var(--sub)}
+.mm-hk .mm-piece{padding-left:0;border-top:1px solid var(--line)}
+.mm-runs{margin:0 -8px}

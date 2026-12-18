@@ -68,7 +68,9 @@ export interface Command {
   words?: string
   /** it can run now (a task is open, a pane is there): otherwise its shortcut passes and the palette leaves it out */
   when?: () => boolean
-  run: () => void
+  /** `arg`: what it opens, where another plugin runs it (fork: Momentum's momentum.run.open <a run's id>); none from a
+   *  shortcut or the palette */
+  run: (arg?: string) => void
   /** its shortcut works while a terminal has the keys too: only the palette and your own terminal */
   terminal?: boolean
   /** by its shortcut only, not a row of the palette (Space 1–9) */
@@ -263,6 +265,8 @@ export interface UI {
   /** repo: on Everywhere's Tasks page, the repo whose task settings it shows (Config.repos key, SHEP-335); none: Everywhere's */
   settings: { scope: string; sec: string | null; repo?: string | null } | null
   search: boolean
+  /** fork: (Momentum) its window: the memory, or a run's report (run null: the last one). A step of its own, so Back closes it */
+  momentum?: { view: 'memory' | 'run'; run: string | null } | null
   /** Now's groups folded or opened by hand, by name */
   open: Record<string, boolean>
   /** groups of spaces folded shut */
@@ -402,7 +406,7 @@ export const getState = () => state
 
 /** what makes a step in the browser's history: Back closes a task, a pane, the settings */
 const ART_ROUTE = ['at', 'pane', 'task', 'art', 'max'] as const
-const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'tiles', 'art', 'max', 'artWide', 'scrFull', 'settings', 'drawer', 'search']
+const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'tiles', 'art', 'max', 'artWide', 'scrFull', 'settings', 'drawer', 'search', 'momentum']
 
 export function setUI(patch: Partial<UI> | ((ui: UI) => Partial<UI>)) {
   const ui = state.ui
@@ -481,8 +485,8 @@ if (typeof window !== 'undefined')
 
 /* ---------- the address bar and Back ---------- */
 
-type Step = Pick<UI, 'at' | 'pane' | 'task' | 'tiles' | 'art' | 'max' | 'artWide' | 'scrFull' | 'settings' | 'drawer' | 'search'>
-const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, tiles: ui.tiles, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, settings: ui.settings, drawer: ui.drawer, search: ui.search })
+type Step = Pick<UI, 'at' | 'pane' | 'task' | 'tiles' | 'art' | 'max' | 'artWide' | 'scrFull' | 'settings' | 'drawer' | 'search' | 'momentum'>
+const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, tiles: ui.tiles, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, settings: ui.settings, drawer: ui.drawer, search: ui.search, momentum: ui.momentum ?? null })
 
 function urlOf(s: Step) {
   const q = new URLSearchParams()
@@ -510,7 +514,7 @@ function writeUrl(replace: boolean) {
   if (deeper) history.pushState({ shep: 2, step }, '', urlOf(step))
   else history.replaceState({ shep: 2, step }, '', urlOf(step))
 }
-const depth = (s: Step) => (s.drawer || s.search ? 1 : 0) + (s.settings ? 1 + (s.settings.sec ? 1 : 0) : 0) + (s.pane ? 1 : 0) + (s.tiles.length || (s.task || s.art ? 1 : 0)) + (s.max ? 1 : 0) + (s.artWide ? 1 : 0) + (s.scrFull && s.pane === 'screen' ? 1 : 0)
+const depth = (s: Step) => (s.drawer || s.search ? 1 : 0) + (s.momentum ? 1 : 0) + (s.settings ? 1 + (s.settings.sec ? 1 : 0) : 0) + (s.pane ? 1 : 0) + (s.tiles.length || (s.task || s.art ? 1 : 0)) + (s.max ? 1 : 0) + (s.artWide ? 1 : 0) + (s.scrFull && s.pane === 'screen' ? 1 : 0)
 
 if (typeof window !== 'undefined') {
   // The chat and terminal position themselves when a history entry comes back.
@@ -551,6 +555,7 @@ export function openLink(href: string, step = false) {
   try {
     setUI({
       settings: null,
+      momentum: null, // fork: Momentum's window
       drawer: false,
       search: false,
       ...(place ? { at: place } : {}),
@@ -920,7 +925,7 @@ export function go(place: string) {
 /** open a task in the pane (one not started yet opens its Start dialog instead: the tasks plugin decides); a task
  *  maximized in the middle stays there */
 export function openTask(id: string) {
-  const shut = { artWide: false, drawer: false, search: false, settings: null, jump: null, chatLink: null }
+  const shut = { artWide: false, drawer: false, search: false, settings: null, momentum: null, jump: null, chatLink: null }
   // the one already in the middle stays there, not shown twice
   if (getState().ui.max === id) return setUI(shut)
   setUI({ ...shut, task: id, pane: 'tasks', art: null })
@@ -945,7 +950,7 @@ function artifactBackFrom(ui: UI, id: string): ArtifactBack | null {
 }
 
 export function openArtifact(id: string, v: number | null = null) {
-  setUI((ui) => ({ art: id, artV: v, artBack: artifactBackFrom(ui, id), pane: 'artifacts', task: null, artWide: false, drawer: false, search: false, settings: null }))
+  setUI((ui) => ({ art: id, artV: v, artBack: artifactBackFrom(ui, id), pane: 'artifacts', task: null, artWide: false, drawer: false, search: false, settings: null, momentum: null }))
 }
 
 export function backFromArtifact() {

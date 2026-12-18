@@ -36,6 +36,13 @@ test('demo chat adds a task and a reminder to the expected places', async () => 
     for (let i = 0; i < 30 && snapshots.at(-1)?.tasks.some((t: any) => t.name === 'Check labels'); i++) await Bun.sleep(20)
     expect(snapshots.at(-1).tasks.some((t: any) => t.name === 'Check labels')).toBe(false)
     expect(Object.values(snapshots.at(-1).automations).flat().some((a: any) => a.name === 'Pay the VAT')).toBe(false)
+    // fork: (Momentum) its memory changes by the service's rules and starts over with the day
+    const mem = async (init?: RequestInit) => ((await (await fetch(`${url}/api/momentum/memory`, init)).json()) as any).memory
+    const ids = (await mem()).focuses.map((f: any) => f.id)
+    expect((await mem({ method: 'PATCH', body: JSON.stringify({ rank: [ids[1], ids[0]] }) })).focuses[0].id).toBe(ids[1])
+    expect(((await (await fetch(`${url}/api/momentum/runs`)).json()) as any).runs.length).toBe(2)
+    await fetch(`${url}/`, { headers: { accept: 'text/html' } })
+    expect((await mem()).focuses[0].id).toBe(ids[0])
     ws.close()
   } finally { child.kill(); await child.exited }
 })

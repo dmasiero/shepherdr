@@ -25,6 +25,8 @@ export const SOURCES: Record<string, { about: string; arg?: "task" | "task-or-sp
   models: { about: "every agent's models, efforts, speeds and permission modes, as the picker lists them", serves: ["action:role-info"] },
   hosts: { about: "machines on the person's network that can be added", serves: ["action:machine-hosts"] },
   folders: { about: "a machine's folders (path: the folder; id: the machine)", arg: "machine", rest: true, serves: [] },
+  // fork: (Momentum) the memory page and the runs' reports
+  momentum: { about: "Momentum's memory: the big picture, the ranked focuses with where each came from and what runs did for it, the calls' recaps, and each run's report (path bigPicture, focuses, calls or runs)", serves: ["api:momentum"] },
   me: { about: "Shepherdr's version, the app's link, plugins off", serves: ["api:me"] },
 };
 

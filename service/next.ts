@@ -25,6 +25,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "tiles", name: "Task tiles" },
   // fork: One box for the tiles, an experiment (web/plugins/onebox): its own switch, so the tiles can stay without it
   { id: "onebox", name: "One box for the tiles" },
+  // fork: Momentum's memory and run reports (web/plugins/momentum-memory)
+  { id: "momentum-memory", name: "Momentum memory" },
   { id: "search", name: "Search", always: true }, { id: "alerts", name: "Alerts", always: true },
   { id: "files", name: "Files", offByDefault: true },
   { id: "diff", name: "Diff viewer", offByDefault: true },

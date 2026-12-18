@@ -246,6 +246,7 @@ export function App() {
       const u = getState().ui
       if (u.search) setUI({ search: false })
       else if (u.settings) setUI({ settings: null })
+      else if (u.momentum) setUI({ momentum: null }) // fork: Momentum's window
       else if (u.drawer) setUI({ drawer: false })
     }
     addEventListener('keydown', key)

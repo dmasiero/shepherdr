@@ -47,6 +47,7 @@ import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
 import { worktree } from "./worktree.ts";
 import * as files from "./files.ts";
+import { memoryRoute, momentumData } from "./momentum/memory.ts"; // fork: Momentum
 import * as SPm from "../core/spaces.js";
 import { createScreens, SCREEN_PASSWORD } from "./screens.ts";
 import { voiceCall, callToResume, callsOn, handOff, type ChatView } from "./voice.ts";
@@ -759,6 +760,8 @@ const voiceIO: VoiceIO = {
         const home = (await exec(hub, ["sh", "-c", 'printf %s "$HOME"'], machine).catch(() => ({ stdout: "" }))).stdout;
         return folders(hub, machine, path || "~", home);
       }
+      // fork: (Momentum) what its memory page and run reports show
+      case "momentum": if (!pluginOn("momentum-memory")) throw new Error("Momentum memory is off in Settings › Plugins."); return momentumData();
       case "me": return { machine: hereName(), link: ownLink(), version: VERSION, off: offPlugins() };
       // personal analytics, as `shepherdr-task analytics` sums them up (service/analytics.ts)
       case "insights": return action({ type: "analytics", do: "show", days: path === "day" ? 1 : path === "week" ? 7 : 30 });
@@ -1133,6 +1136,9 @@ const server = Bun.serve<{ who: string }>({
     // an artifact's page, its files and its picture (service/artifacts.ts artifactRoute)
     const art = path.startsWith("/api/artifacts/") ? await artifactRoute(req, url) : null;
     if (art) return art;
+    // fork: (Momentum) the memory and the runs' reports (service/momentum/memory.ts)
+    const memory = path.startsWith("/api/momentum/") && pluginOn("momentum-memory") ? await memoryRoute(req, path) : null;
+    if (memory) return memory;
     // MCP Apps views (service/mcp-apps.ts): a call's data, its view's HTML and sandbox, and the view's own calls
     const app = path.startsWith("/api/mcp-apps/") ? (pluginOn("mcp-apps") ? await mcpAppsRoute(req, path, DATA, mcpRemote, localPages, viewOrigins) : new Response("MCP Apps is off", { status: 404 })) : null;
     if (app) return app;

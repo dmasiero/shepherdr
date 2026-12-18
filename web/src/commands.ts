@@ -86,7 +86,7 @@ let pending: { chord: string; at: number } | null = null
 const SEQ_MS = 1500
 
 /** something drawn over the app takes the keys: a dialog, a menu, the palette, the settings window */
-const covered = () => !!getState().ui.search || !!getState().ui.settings || hasLayer()
+const covered = () => !!getState().ui.search || !!getState().ui.settings || !!getState().ui.momentum /* fork: Momentum's window */ || hasLayer()
 
 /** a key press: runs the command it is a shortcut for, if any may fire here. True when it was one (the caller stops
  *  the browser's own). */
