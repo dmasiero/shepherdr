@@ -275,6 +275,62 @@ class Momentum(unittest.TestCase):
     def fail_(self):
         raise self.Fail("no room")
 
+    # ---- fork: (Shepherdr review) a start that goes wrong half way
+    def slow_(self, verb):
+        """That command does its work, but its answer comes too late (call()'s time limit)."""
+        was = self.call
+
+        def late(m, a):
+            v = was(m, a)
+            if a[0] == verb:
+                raise self.M.NoAnswer("shepherdr-task didn't answer.")
+            return v
+        return self.mock.patch.object(self.M, "call", late)
+
+    def test_a_start_that_answered_too_late_still_counts(self):
+        self.do("budget", "light")
+        self.running()
+        with self.slow_("start"), self.assertRaisesRegex(self.Fail, "still counts"):
+            self.piece()
+        self.assertEqual([p["task"] for p in self.run_["pieces"]], ["mini/W-1"])  # its agent is at work
+        self.round(self.clock + 10 * MIN)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual((self.run_["pieces"][0]["status"], self.run_["pieces"][0]["hours"] > 0), ("working", True))
+        self.piece()
+        with self.assertRaisesRegex(self.Fail, "budget is 2 pieces"):
+            self.piece()
+        self.do("pause")
+        self.assertEqual({x[1] for x in self.spoken("stop")}, {"W-1", "W-2"})
+
+    def test_a_start_that_answered_too_late_and_never_began_gives_its_place_back(self):
+        self.running()
+        was = self.call
+
+        def late(m, a):
+            if a[0] == "start":
+                raise self.M.NoAnswer("shepherdr-task didn't answer.")
+            return was(m, a)
+        with self.mock.patch.object(self.M, "call", late), self.assertRaises(self.Fail):
+            self.piece()
+        self.round(self.clock + 10 * MIN)  # still To do on its list
+        self.assertEqual(self.run_["pieces"], [])
+
+    def test_a_piece_whose_command_was_cut_off_never_holds_the_run_open(self):
+        self.running()
+        was = self.call
+        for verb in ("add", "start"):
+            def cut(m, a):
+                if a[0] == verb:
+                    raise KeyboardInterrupt  # its agent's CLI gave up on the command and ended it
+                return was(m, a)
+            with self.mock.patch.object(self.M, "call", cut), self.assertRaises(KeyboardInterrupt):
+                self.piece()
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["starting", "starting"])
+        self.report()
+        for i in range(1, 12):
+            self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.run_["pieces"]), ("waiting", []))
+
     # ---- pause and resume
     def test_pause_stops_each_at_once_and_resume_carries_on_those(self):
         self.running()

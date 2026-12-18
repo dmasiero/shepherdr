@@ -49,6 +49,11 @@ MOST_BETWEEN_MS = 2 * 60 * 1000  # a longer gap between two looks (asleep, resta
 QUIET_MS = 30 * 60 * 1000      # nothing at work and a lead that only waits: the run is over after this
 CALL_S = 90
 PROVIDER_STOPS = ("Rate limited", "Signed out", "Provider refused it")
+STARTED_MS = (2 * CALL_S + 30) * 1000  # momentum piece adds and starts in this; one still "starting" after it was cut off
+
+
+class NoAnswer(Fail):
+    """A command that gave no answer in time: it may have done its work all the same."""
 
 
 # ---- files ---------------------------------------------------------------------------------------
@@ -132,7 +137,7 @@ def call(machine, argv):
         r = subprocess.run([sys.executable, ENTRY, *(["--on", machine] if machine else []), *argv, "--json"], stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=CALL_S)
     except subprocess.TimeoutExpired:
-        raise Fail(f"{machine or 'shepherdr-task'} didn't answer.")
+        raise NoAnswer(f"{machine or 'shepherdr-task'} didn't answer.")
     d = None
     for line in reversed(r.stdout.splitlines()):
         if line.startswith("{"):
@@ -360,13 +365,19 @@ def halt(xs, only_queued=False):
     return [(x, e) for x, e in done if isinstance(e, Fail)]
 
 
+def cut_off(p, at):
+    """fork: (Shepherdr review) a piece still "starting" long after its command could have ended: the command was killed half way (an
+    agent's CLI ends one that takes too long), so nobody says any more how it went. Only one that has its task is there."""
+    return p["status"] == "starting" and not chat.is_chat(p) and "/" in p["task"] and at - (p.get("askedAt") or at) > STARTED_MS
+
+
 def pause():
     with changing() as (st, run):
         if st["status"] != "running" or not run:
             raise Fail("Momentum isn't running anything now.")
         put(st, "paused")
         run["stoppedBy"] = "paused"
-        xs = [x for x in everyone(run) if x["status"] != "starting"]  # one just starting is stopped by piece()
+        xs = [x for x in everyone(run) if x["status"] != "starting" or cut_off(x, now())]  # one just starting is stopped by piece()
     return failed_words(halt(xs))
 
 
@@ -434,7 +445,7 @@ def switch(on):
     with changing() as (st, run):
         st["on"] = False  # a limit stays: switching off and on is no way past it
         st.pop("carryOn", None)
-        xs = [x for x in everyone(run) if x["status"] != "starting"] if run and not run.get("ended") else []
+        xs = [x for x in everyone(run) if x["status"] != "starting" or cut_off(x, now())] if run and not run.get("ended") else []
         put(st, "off")
         if run and chat.is_chat(run.get("lead")) and run["lead"]["status"] == "starting":
             run["lead"]["status"] = "stopped"  # none was started yet: none will be (chat.start)
@@ -521,14 +532,14 @@ def piece(args):
             raise Fail(f"Not started: {why}. Let the ones at work finish, then write the report.")
         run["pieces"].append({"task": slot, "title": args.title, "space": args.space_name or args.space, "kind": args.kind, "focus": args.focus or None,
                               "agent": None, "model": args.model or None, "effort": effort, "status": "starting", "hours": 0, "workedMs": 0,
-                              "folder": folder})
+                              "folder": folder, "slot": slot, "askedAt": now()})
         rid = run["id"]
 
     def record(fields):
         with changing() as (_, run):
             if run and run["id"] == rid:
                 for i, p in enumerate(run["pieces"]):
-                    if p["task"] == slot:
+                    if p.get("slot") == slot:
                         if fields is None:
                             run["pieces"].pop(i)
                         else:
@@ -542,16 +553,22 @@ def piece(args):
         record(None)
         raise
     ref = v["ref"]
+    named = {"task": f"{args.on or core_name()}/{ref}", "machine": args.on, "folder": v["folder"]}
+    record(named)  # known by its task from here on: a start cut off half way is found again (momentum_pass)
     me = os.environ.get("HC_TERMINAL_ID")
     try:
         v = call(args.on, ["start", ref, "--folder", v["folder"], "--space", args.space, *(["--parent", me] if me and not args.on else [])])
+    except NoAnswer as e:
+        record({"status": "working", "lookedAt": now(), "late": True})  # its agent may be at work: it counts until a look says otherwise
+        raise Fail(f"{ref} was added, but its start gave no answer ({e}). It still counts against the budget: look at the run's file in a few "
+                   "minutes before you start it again.")
     except Fail as e:
         record(None)
         raise Fail(f"{ref} was added but couldn't start: {e}")
     last = (v.get("agents") or [{}])[-1]
     argv = last.get("argv") or []
     model = args.model or next((argv[i + 1] for i, w in enumerate(argv[:-1]) if w in ("--model", "-m")), None)
-    got = {"task": f"{args.on or core_name()}/{ref}", "machine": args.on, "folder": v["folder"], "agent": last.get("agent") or args.agent or None, "model": model,
+    got = {**named, "folder": v["folder"], "agent": last.get("agent") or args.agent or None, "model": model,
            "status": "queued" if v.get("queued") else "working", "lookedAt": now()}
     after = record(got)
     if after in ("paused", "off", "limit"):
@@ -632,6 +649,16 @@ def momentum_pass(report=None):
                 if str(v).startswith("No task"):
                     p["status"] = "done"  # removed by the person
                 continue
+            # fork: (Shepherdr review) still To do: nothing starts it by itself any more (queues.not_started_words)
+            if v.get("state") == "todo" and p is not run.get("lead"):
+                if p.get("held"):
+                    pass  # taken back by halt(): it stays as it was marked
+                elif not p.get("late"):
+                    p["status"] = "stopped"  # the person took it back
+                elif at - (p.get("askedAt") or 0) > STARTED_MS:
+                    run["pieces"].remove(p)  # its start never came through: its place is free again
+                continue
+            p.pop("late", None)
             was, p["status"] = p["status"], status_in(v)
             if v.get("terminal"):
                 p["terminal"] = v["terminal"]
@@ -659,6 +686,12 @@ def momentum_pass(report=None):
             run["wrapped"] = at
             run["stoppedBy"] = run["stoppedBy"] or "budget"
             wrap = [p for p in run["pieces"] if p["status"] == "working"]
+        for p in [p for p in run["pieces"] if p["status"] == "starting"]:  # fork: (Shepherdr review) its command was cut off
+            p.setdefault("askedAt", at)
+            if cut_off(p, at):
+                p.update(status="working", lookedAt=at, late=True)  # the next look tells
+            elif at - p["askedAt"] > STARTED_MS:
+                run["pieces"].remove(p)  # not even its task was there
         if st["status"] == "limit":
             hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
         # over: the lead has handed in (or stopped) and no piece is at work or about to be
