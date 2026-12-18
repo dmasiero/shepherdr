@@ -135,8 +135,9 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 
 ## Momentum
 
-- The switch is in the top bar, green when on. To its left: what it is doing and one button (Pause all, Resume or Start
-  again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts, Files and Changes.
+- The switch is in the top bar, the same as every other switch. To its left: what it is doing and one button (Pause all,
+  Resume or Start again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts,
+  Files and Changes.
 - Its name (the sign on a phone) opens a short menu: the same button, the budget, an Alignment Call, the memory, the last
   run and Settings › Momentum, which has the rest: what runs now and how long you must be away (15, 30 or 60 minutes).
 - Away is the same as a schedule's "when I've been away": nothing from you in Shepherdr on any of your machines. One

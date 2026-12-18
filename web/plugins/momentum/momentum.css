@@ -1,8 +1,5 @@
-/* fork: (Momentum switch and runs) the switch in the top bar, as Autopilot's was: a quiet pill, green when on */
+/* fork: (Momentum switch and runs) the switch in the top bar, in a quiet pill. The switch is the app's own (.tg in ds.css): no colour of its own here */
 .mtg{display:inline-flex;flex:none}
-.mtg .tg[aria-checked="true"]{background:#30a46c}.mtg .tg[aria-checked="true"] i{background:#fff}
-@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .mtg .tg[aria-checked="true"]{background:#3dd68c}}
-:root[data-theme="dark"] .mtg .tg[aria-checked="true"],:root[data-theme="night"] .mtg .tg[aria-checked="true"]{background:#3dd68c}
 .mom{display:flex;align-items:center;flex:none;height:32px;padding:2px 4px 2px 6px;margin-right:8px;border-radius:999px;background:var(--control);font-size:13px}
 .mom .apw{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 6px;margin-right:4px;border-radius:999px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}.mom .apw .i{width:15px;height:15px}
 .mom .apw:hover,.mom .apn:hover{color:var(--fg)}
