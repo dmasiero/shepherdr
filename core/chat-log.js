@@ -770,6 +770,9 @@ export class Conversation {
     this.waits = new Set();
     this.waiting = false;
     this.bg = [];
+    // fork: (Finished task stuck on Working) tasks whose end was logged, the newest 500: an end can come before the
+    // line that announces the job's start (a REPL script's), and a task id is never used again.
+    this.gone = new Set();
     this.stops = new Map();
     // Claude Code's own helpers (Agent/Task calls) by call id: { desc, done }. One launched to
     // run on its own is done when its task-notification comes.
@@ -992,6 +995,8 @@ export class Conversation {
   // so, or one moved there mid-run, gets its task id.
   backgrounded(id, task) {
     const j = this.bg.find((x) => x.id === id);
+    // fork: (Finished task stuck on Working) its end was logged first: no job any more
+    if (this.gone.has(task)) { this.ended(id, task); return; }
     if (j) { j.task = task; return; }
     const s = this.calls.get(id);
     if (s?.shell) this.bg = [...this.bg.slice(-20), { id, task, ...s.shell, at: s.at ?? Date.now() }];
@@ -999,6 +1004,11 @@ export class Conversation {
 
   // A background job ended (by its call id or its task id): a shell, a watcher, a helper.
   ended(id, task) {
+    // fork: (Finished task stuck on Working)
+    if (task) {
+      this.gone.add(task);
+      if (this.gone.size > 500) this.gone.delete(this.gone.values().next().value);
+    }
     if (id) { const h = this.helpers.get(id); if (h) h.done = true; }
     // #1101: a background agent's end note may name it by its task id alone.
     if (task) for (const h of this.helpers.values()) if (h.task === task) h.done = true;

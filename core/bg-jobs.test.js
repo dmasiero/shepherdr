@@ -130,3 +130,22 @@ test("#1101: a background agent whose end note names it by its task id alone end
   const end = "<task-notification>\n<task-id>ab29f</task-id>\n<output-file>/tmp/x/tasks/ab29f.output</output-file>\n<status>completed</status>\n<summary>Agent \"Look around\" finished</summary>\n</task-notification>";
   expect((await conv([...start, enqueue(end)])).running()).toEqual([]);
 });
+
+// fork: (Finished task stuck on Working) a command a REPL script moved to the background is announced once the script ends
+test("a job whose end was logged before its start is no job; one that really runs is", async () => {
+  const c = await conv([
+    enqueue(note("t1", "b111", "failed")),
+    call("t1", "Bash", { command: "bun serve.ts", description: "Serve the demo" }),
+    result("t1", "", { backgroundTaskId: "b111" }),
+    call("t2", "Bash", { command: "bun serve.ts 2", description: "Serve it again" }),
+    result("t2", "", { backgroundTaskId: "b222" }),
+  ]);
+  expect(c.bg.map((j) => j.task)).toEqual(["b222"]);
+  // a helper launched to run on its own, its end told by its task id alone
+  const h = await conv([
+    enqueue("<task-notification>\n<task-id>ab29f</task-id>\n<status>completed</status>\n</task-notification>"),
+    call("a1", "Agent", { description: "Look around", prompt: "x", run_in_background: true }).replace(at, new Date().toISOString()),
+    result("a1", "Async agent launched successfully. agentId: ab29f (internal ID)", { isAsync: true, status: "async_launched", agentId: "ab29f" }),
+  ]);
+  expect(h.running()).toEqual([]);
+});
