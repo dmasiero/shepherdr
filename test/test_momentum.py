@@ -27,10 +27,13 @@ class Momentum(unittest.TestCase):
                "SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"), "SHEPHERDR_BROWSER_TASK": ""}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(momentum, "now", lambda: self.clock),
                   mock.patch.object(momentum, "call", self.call), mock.patch.object(machines, "core_name", lambda: "mini"),
-                  mock.patch.object(scheduler, "ensure_scheduler", lambda quiet=False: {}), mock.patch.object(launch, "_at_home", lambda f: f == "~"),
-                  mock.patch.object(launch, "core_spaces", lambda: [{"id": "home", "folder": "~"}, {"id": "sp1", "folder": self.folder}])):
+                  mock.patch.object(scheduler, "ensure_scheduler", lambda quiet=False: {}), mock.patch.object(launch, "_at_home", lambda f: f == "~")):
             p.start()
             self.addCleanup(p.stop)
+        self.spaces_ = mock.patch.object(momentum, "all_spaces", lambda: [{"id": "far", "folder": "/srv/app", "machine": "vm", "name": "far"},
+                                                                  {"id": "home", "folder": "~"}, {"id": "sp1", "folder": self.folder, "name": "app"}])
+        self.spaces_.start()
+        self.addCleanup(self.mock.patch.stopall)
 
     # ---- the world its commands reach
     def call(self, machine, argv):
@@ -132,8 +135,7 @@ class Momentum(unittest.TestCase):
                 self.auto(sub, id="Momentum")
 
     def test_it_needs_a_space_on_a_repository_and_stays_off_without_one(self):
-        from shepherdr_task import launch
-        with self.mock.patch.object(launch, "core_spaces", lambda: [{"id": "home", "folder": "~"}]):
+        with self.mock.patch.object(self.M, "all_spaces", lambda: [{"id": "home", "folder": "~"}, {"id": "far", "folder": self.folder, "machine": "vm"}]):
             with self.assertRaisesRegex(self.Fail, "needs a space on a git repository"):
                 self.do("on")
         self.assertEqual(self.st, "off")
@@ -182,7 +184,7 @@ class Momentum(unittest.TestCase):
         for i in range(61, 95):
             self.round(at + i * MIN)
         self.assertEqual((self.run_["stoppedBy"], self.st), ("budget", "running"))
-        self.assertEqual(self.spoken("reply"), [("reply", a, self.M.WRAP_UP)])
+        self.assertEqual([x[1:5] for x in self.said if x[1] == "reply"], [("reply", a, self.M.WRAP_UP, "--auto")])  # never as the person's own message
         self.assertIn("not typed by the person", self.M.WRAP_UP)
         with self.assertRaisesRegex(self.Fail, "budget"):
             self.piece()
@@ -321,6 +323,28 @@ class Momentum(unittest.TestCase):
         self.assertEqual((st["status"], st["run"], st["lastRun"], "awayAt" in st), ("waiting", None, rid, False))
         self.assertEqual((self.M.run_of(rid)["page"], bool(self.M.run_of(rid)["ended"])), ("page-1", True))
 
+    def test_a_lead_that_only_waits_keeps_its_run_for_its_report(self):
+        rid = self.running()
+        a = self.piece()["task"].split("/")[1]
+        self.tasks[a].update(state="ready", status="ready")
+        self.round(self.clock + MIN)
+        self.tasks[self.run_["lead"]["task"].split("/")[1]].update(status="needs")
+        self.round(self.clock + MIN)
+        self.assertEqual(self.st, "running")
+        self.do("page", "page-2")
+        self.assertEqual(self.run_["page"], "page-2")
+        self.round(self.clock + 31 * MIN)
+        self.assertEqual((self.st, self.M.run_of(rid)["page"]), ("waiting", "page-2"))
+        self.do("page", "page-3")  # written just after
+        self.assertEqual(self.M.run_of(rid)["page"], "page-3")
+
+    def test_a_lead_that_died_ends_the_run_and_says_why(self):
+        rid = self.running()
+        self.round(self.clock + MIN)
+        self.tasks[self.run_["lead"]["task"].split("/")[1]].update(status="needs", stopped_by="error", stopped_why="Its agent is no longer running.")
+        self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.M.run_of(rid)["error"]), ("waiting", "Its agent is no longer running."))
+
     def test_run_now_is_manual_and_never_twice(self):
         with self.assertRaises(self.Fail):
             self.auto("run-now", id="Momentum")
@@ -330,11 +354,24 @@ class Momentum(unittest.TestCase):
         with self.assertRaisesRegex(self.Fail, "no new run now"):
             self.auto("run-now", id="Momentum")
 
+    def test_the_spaces_are_the_apps_own_list_not_the_older_one(self):
+        self.spaces_.stop()
+        from shepherdr_task import base
+        state = os.path.join(self.tmp, "state")
+        d = os.path.join(state, "herdr-core", base.SESSION)
+        os.makedirs(d)
+        docs = {"herdr-app": {"value": {"spaces": [{"id": "old", "folder": "/old"}]}}, "shepherdr": {"value": {"spaces": [{"id": "new", "folder": "/new"}]}}}
+        with open(os.path.join(d, "docs.json"), "w") as f:
+            json.dump(docs, f)
+        with self.mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+            self.assertEqual([x["id"] for x in self.M.all_spaces()], ["new"])
+
     # ---- the lead's brief
     def test_the_brief_puts_the_memory_first_and_names_the_budget(self):
         from shepherdr_task.momentum_brief import lead_brief
         b = lead_brief("r1", "normal")
         self.assertLess(b.index("memory.json"), b.index("Housekeeper"))
+        self.assertIn("- far: --space far --folder /srv/app --on vm", b)
         for words in ("at most 4 pieces and 6 agent-hours", "momentum piece", "never merge", "on another agent", "momentum page", "read a plan's usage"):
             self.assertIn(words, b)
         # what is only the person's machine's stays out of the code

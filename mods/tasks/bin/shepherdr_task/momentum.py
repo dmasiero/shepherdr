@@ -40,6 +40,7 @@ WRAP_UP = ("From Momentum, not typed by the person: this run's budget of working
 NAME = "Momentum"
 LOOK_AWAY_MS = 60 * 1000       # how often a piece on another machine is looked at
 MOST_BETWEEN_MS = 2 * 60 * 1000  # a longer gap between two looks (asleep, restarted) counts as this much work at most
+QUIET_MS = 30 * 60 * 1000      # nothing at work and a lead that only waits: the run is over after this
 CALL_S = 90
 PROVIDER_STOPS = ("Rate limited", "Signed out", "Provider refused it")
 
@@ -193,12 +194,23 @@ def same(a, b):
 
 # ---- the schedule the switch owns --------------------------------------------------------------------
 
+def all_spaces():
+    """Every space as the app lists them now, other machines' too: [{id, name, folder, machine or None}]. The app's own
+    list (the shared "shepherdr" document, service/spaces.ts), read as a file; launch.core_spaces reads the older
+    "herdr-app" one, which misses the spaces made since."""
+    from .base import SESSION
+    from .launch import core_spaces
+    path = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "herdr-core", SESSION, "docs.json")
+    own = (((_read(path) or {}).get("shepherdr") or {}).get("value") or {}).get("spaces") or core_spaces()
+    return [x for x in own if isinstance(x, dict) and x.get("id") and x.get("folder")]
+
+
 def home_space(st):
     """(space id, folder) its lead works in: the one it had, else the space on Shepherdr's own checkout (the lead's tools
     and journal are Shepherdr's), else the first space on a git repository. Never the home folder: Claude Code asks
     about trust there at every start, and nobody is there to answer."""
-    from .launch import _at_home, core_spaces
-    spaces = [x for x in core_spaces() if not _at_home(x["folder"]) and os.path.isdir(os.path.expanduser(x["folder"]))]
+    from .launch import _at_home
+    spaces = [x for x in all_spaces() if not x.get("machine") and not _at_home(x["folder"]) and os.path.isdir(os.path.expanduser(x["folder"]))]
     full = lambda x, *p: os.path.join(os.path.expanduser(x["folder"]), *p)  # noqa: E731
     kept = [x for x in spaces if x["id"] == st.get("space")]
     own = [x for x in spaces if os.path.isdir(full(x, "mods", "tasks", "bin", "shepherdr_task"))]
@@ -515,14 +527,20 @@ def left_words():
     if not run:
         return ""
     b = BUDGETS[run["budget"]]
-    return f"{b['pieces'] - len(run['pieces'])} more pieces and {max(0, round(b['hours'] - run['agentHours'], 1)):g} agent-hours left"
+    n = b["pieces"] - len(run["pieces"])
+    return f"{n} more {'piece' if n == 1 else 'pieces'} and {max(0, round(b['hours'] - run['agentHours'], 1)):g} agent-hours left"
 
 
 def set_page(artifact):
     with changing() as (st, run):
-        if not run:
+        if run:
+            run["page"] = artifact
+            return
+        last = run_of(st.get("lastRun"))  # over already (switched off as the lead wrote it)
+        if not last:
             raise Fail("No run is on.")
-        run["page"] = artifact
+        last["page"] = artifact
+        _write(run_path(last["id"]), last)
 
 
 # ---- each round (the scheduler, every 15 s) --------------------------------------------------------------
@@ -584,11 +602,19 @@ def momentum_pass(report=None):
             hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
         # over: the lead has handed in (or stopped) and no piece is at work or about to be
         busy = [p for p in run["pieces"] if p["status"] in ("working", "starting") or (p["status"] == "queued" and not p.get("held"))]
-        if not busy and (run.get("lead") or {}).get("status") not in ("working", "queued", None):
+        lead = (run.get("lead") or {}).get("status")
+        # a lead that only waits (its turn ended as its last piece did) still has its report to write: given a while
+        if busy or lead != "needs":
+            run.pop("quietSince", None)
+        elif not run.get("quietSince"):
+            run["quietSince"] = at
+        if not busy and (lead in ("ready", "done", "stopped", "paused", "limit") or at - run.get("quietSince", at) > QUIET_MS):
+            if run["lead"]["status"] == "stopped":
+                run["error"] = next((str(v.get("stopped_why")) for x, v in looks if same(x, run["lead"]) and isinstance(v, dict) and v.get("stopped_why")), "its agent stopped")
             end_run(st, run)
     if hold:
         halt(hold, only_queued=True)
-    for x, e in each(wrap, lambda x: tell_task(x, "reply", WRAP_UP)):
+    for x, e in each(wrap, lambda x: tell_task(x, "reply", WRAP_UP, "--auto")):
         if isinstance(e, Fail):
             print(f"{time.strftime('%H:%M:%S')} momentum: {x['title']}: {e}", flush=True)
 

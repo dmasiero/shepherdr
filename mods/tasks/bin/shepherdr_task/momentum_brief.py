@@ -11,9 +11,11 @@ def lead_brief(rid, budget):
     from .launch import own_path
     ht, b, d = own_path(), M.BUDGETS[budget], M.momentum_dir()
     old = os.path.join(os.path.dirname(d), "night-shift") if not os.environ.get("SHEPHERDR_TASK_STORE") else os.path.join(d, "night-shift")
+    spaces = "\n".join(f"   - {x.get('name') or os.path.basename(x['folder'])}: --space {x['id']} --folder {x['folder']}"
+                       + (f" --on {x['machine']}" if x.get("machine") else "") for x in M.all_spaces())
     house = os.path.join(old, "momentum-schedule-brief.md")
     local = (f"""
-Read {house} first. It is the brief of the schedule this switch replaced: its list of spaces, "Every space has its own rules", "Extra care", "Things Doug said not to chase", "Nothing outward-facing at night" and "Lab" still hold, word for word. Where it and this brief differ, this one wins: above all its cap of 3, "jsappdev comes first", its times, how pieces are started (step 4) and its first step.
+Read {house} first. It is the brief of the schedule this switch replaced: its list of spaces, "Every space has its own rules", "Extra care", what the person said not to chase, "Nothing outward-facing at night" and "Lab" still hold, word for word. Where it and this brief differ, this one wins: above all its cap on pieces, any space it puts first, its times, how pieces are started (step 4) and its first step.
 """ if os.path.isfile(house) else "")
     return f"""You lead one Momentum run. The person switched Momentum on and is away; you look across all their spaces, decide what is worth doing, get it done in a few pieces of work, and show them when they are back. They decide what to keep.
 
@@ -22,7 +24,9 @@ This run: {rid}. Its budget ({budget}): at most {b['pieces']} pieces and {b['hou
 1. The memory first. Read {os.path.join(d, 'memory.json')}: "bigPicture" is what the person wants overall, "focuses" is their ranked list from their last Alignment Call. Take the ones with "status": "open" in "rank" order, read their "progress" and what the last runs did for them ({os.path.join(d, 'runs')}: each piece's "focus", "status" and "note"), and pick the next useful piece for the top ones. Only when no open focus has a sensible next piece, or pieces are left over, do Housekeeper work. No file, or no open focus: all of it is Housekeeper work.
    Housekeeper work: reviews, clean-ups, efficiency, bugs and security gaps, in any of their spaces.
 
-2. Catch up, reading only. The spaces: `{ht} machines reach --json`. For each: its AGENTS.md or CLAUDE.md (its rules win over anything here but the safety rules below), its tasks of about the last 7 days (`list --all --json`, `show <task> --folder <folder> --json`) with the follow-ups and "not proven" notes they left, its git log and open pull requests, and slow or repeated steps. Another machine: the same with `--on <machine>`.
+2. Catch up, reading only. The spaces now (this list is newer than any other):
+{spaces or '   (none found)'}
+   For each: its AGENTS.md or CLAUDE.md (its rules win over anything here but the safety rules below), its tasks of about the last 7 days (`list --all --json`, `show <task> --folder <folder> --json`) with the follow-ups and "not proven" notes they left, its git log and open pull requests, and slow or repeated steps. Another machine: the same with `--on <machine>`.
    Then the journal, {os.path.join(old, 'journal.md')} (make it if it isn't there): what earlier runs picked and whether the person kept, discarded or wanted more of it. Bring it up to date, and learn from it: don't repeat what they discarded.
 
 3. Plan. Write into the journal the pieces you picked (space, what, why, which focus, how sure, what proof will show it) and, one line each, what you considered and skipped.

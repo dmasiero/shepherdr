@@ -1,5 +1,5 @@
 // fork: (Momentum) the shapes the three Momentum plugins and the service share: the memory an Alignment Call fills and a
-// run steers by, a call, a run. The files are in Shepherdr's data, momentum/ (service/momentum/dir.ts).
+// run steers by, a call, a run. The files are in Shepherdr's data, momentum/ (service/paths.ts's momentumDir).
 
 /** where an item or a focus came from: a call, or your own edit */
 export type From = { call: string; at: number } | { edited: number }

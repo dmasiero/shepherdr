@@ -8,7 +8,7 @@ const piece = (task: string, title: string, space: string, kind: MomentumPiece['
 const pieces = () => [
   piece('mac-mini/SHOP-15', 'Bigger checkout button on phones', 'shop', 'focus', 'f-checkout', 'high', 0.6),
   piece('mac-mini/SHOP-19', 'Product page reviews', 'shop', 'focus', 'f-search', 'high', 0.4),
-  piece('vm/GARDEN-3', 'Plant reminders', 'garden-app', 'housekeeper', null, 'medium', 0.5),
+  piece('mac-mini/SHOP-16', 'Dependency check', 'shop', 'housekeeper', null, 'medium', 0.5),
 ]
 const last = (): MomentumRun => ({ id: 'run-2', started: Date.now() - 26 * 60 * min, ended: Date.now() - 21 * 60 * min, why: 'away', budget: 'normal', pieces: pieces().map((p) => ({ ...p, status: 'ready' })), agentHours: 4.6, stoppedBy: null, page: 'a-picks' })
 

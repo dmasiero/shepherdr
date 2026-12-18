@@ -366,6 +366,7 @@ def main():
     c = cmd("reply", cmd_reply, "the person's message to a task: to its agent, or (none left, or the task is Done) its agent starts "
                                 "again on its own session with it")
     c.add_argument("text", nargs="?", help="the message (default: what is piped in)")
+    c.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)  # fork: (Momentum switch and runs) Shepherdr's own, not the person's
     agent_opts(c)
     c.add_argument("--space")
     cmd("archive", cmd_archive, "take a task out of its list without deleting it (the person's call; unarchive brings it back)")

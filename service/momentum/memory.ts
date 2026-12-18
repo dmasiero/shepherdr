@@ -11,8 +11,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { CallRow, Focus, From, Item, Memory, Run, SaidCall, SaidItem } from "../../web/shared/momentum.ts";
 import { titleOf, whyOf } from "../../web/shared/momentum.ts";
-import { writable } from "../paths.ts";
-import { momentumDir } from "./dir.ts";
+import { momentumDir, writable } from "../paths.ts";
 
 const TEXT_MAX = 4000, KEPT_PROGRESS = 100;
 const STATUS = ["open", "done", "dropped"] as const;

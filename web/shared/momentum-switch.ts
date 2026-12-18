@@ -104,7 +104,7 @@ export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state'
   if (s.status === 'waiting')
     return {
       title: 'Waiting for you to be away',
-      text: `Starts after ${awayWords(s.awayMinutes)} without you.${last?.error ? ` The last run couldn't start: ${last.error}` : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
+      text: `Starts after ${awayWords(s.awayMinutes)} without you.${last?.error ? ` The last run stopped early: ${last.error.replace(/\.$/, '')}.` : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
     }
   if (s.status === 'running') return { title: 'Running now', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.` }
   if (s.status === 'paused') {
