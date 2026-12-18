@@ -23,6 +23,8 @@ const listeners = new Set<() => void>()
 /** fork: (Alignment Call) parts that need the screen on for a while (a recording), whatever the setting says */
 let needs = 0
 const wanted = () => on || needs > 0
+/** fork: (Shepherdr review, part two) a part needs it now: the person is talking to it, hands off */
+export const needed = () => needs > 0
 /** the screen stays on until the returned release is called */
 export function keepAwake(): () => void {
   needs++
