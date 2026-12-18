@@ -465,6 +465,9 @@ def set_budget(name):
         st["budget"] = name
         if run and not run.get("ended"):
             run["budget"] = name
+            if run.get("wrapped") and run["agentHours"] < BUDGETS[name]["hours"]:  # fork: (Shepherdr review) used up no more: it wraps up at this one's end
+                run.pop("wrapped")
+                run["stoppedBy"] = None if run.get("stoppedBy") == "budget" else run.get("stoppedBy")
 
 
 def set_away(minutes):
@@ -692,7 +695,7 @@ def momentum_pass(report=None):
                 p.update(status="working", lookedAt=at, late=True)  # the next look tells
             elif at - p["askedAt"] > STARTED_MS:
                 run["pieces"].remove(p)  # not even its task was there
-        if st["status"] == "limit":
+        if st["status"] == "limit" or run.get("wrapped"):  # or its hours are used: one still queued starts no more
             hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
         # over: the lead has handed in (or stopped) and no piece is at work or about to be
         busy = [p for p in run["pieces"] if p["status"] in ("working", "starting") or (p["status"] == "queued" and not p.get("held"))]

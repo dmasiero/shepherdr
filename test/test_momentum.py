@@ -331,6 +331,34 @@ class Momentum(unittest.TestCase):
             self.round(self.clock + MIN)
         self.assertEqual((self.st, self.run_["pieces"]), ("waiting", []))
 
+    def test_one_still_queued_when_the_hours_are_used_doesnt_start_any_more(self):
+        self.do("budget", "light")
+        self.running()
+        self.piece()
+        b = self.piece()["task"].split("/")[1]
+        self.tasks[b].update(state="queued", status="queued")
+        at = self.clock
+        for i in range(1, 125):
+            self.round(at + i * MIN)
+        self.assertEqual(self.run_["stoppedBy"], "budget")
+        self.assertEqual([x[1] for x in self.spoken("reopen")], [b])
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["working", "paused"])
+
+    def test_a_bigger_budget_picked_meanwhile_wraps_up_at_its_own_end(self):
+        self.do("budget", "light")
+        self.running()
+        self.piece(), self.piece()
+        at = self.clock
+        for i in range(1, 62):
+            self.round(at + i * MIN)
+        self.assertEqual((self.run_["stoppedBy"], len(self.spoken("reply"))), ("budget", 2))
+        self.do("budget", "normal")
+        self.assertIsNone(self.run_["stoppedBy"])  # it isn't used up any more
+        self.piece()
+        for i in range(62, 200):
+            self.round(at + i * MIN)
+        self.assertEqual((self.run_["stoppedBy"], len(self.spoken("reply"))), ("budget", 5))
+
     # ---- pause and resume
     def test_pause_stops_each_at_once_and_resume_carries_on_those(self):
         self.running()
