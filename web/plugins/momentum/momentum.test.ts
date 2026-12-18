@@ -63,3 +63,9 @@ test('a run whose budget is used says so', () => {
   expect(statusWords({ state: s('running'), run: { ...run('working'), stoppedBy: 'budget' }, last: null }, NOW).text).toContain('Its budget is used')
   expect(statusWords({ state: s('running'), run: run('working'), last: null }, NOW).text).not.toContain('budget')
 })
+
+test("its switch is the app's own: no colour of its own", async () => {
+  const css = (await Bun.file(new URL('momentum.css', import.meta.url)).text()).replace(/\/\*[\s\S]*?\*\//g, '')
+  expect(css).not.toMatch(/\.tg\b[^{}]*\{/)
+  expect(css).not.toMatch(/\{[^}]*#[0-9a-f]{3,8}\b/i)
+})

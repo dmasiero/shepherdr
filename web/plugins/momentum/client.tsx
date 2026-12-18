@@ -44,7 +44,7 @@ function ActBtn({ s, small }: { s: MomentumStatus; small?: boolean }) {
   return a ? <Btn small={small} kind={s === 'running' ? 'str' : 'pri'} disabled={!!busy} onClick={a.run}><I n={a.icon} c="s16" />{busy === a.busy ? a.name : a.label}</Btn> : null
 }
 
-/** the switch itself: green when on, as Autopilot's was; every other switch keeps its colour */
+/** the switch itself, the same as every other switch in the app */
 function Switch({ now }: { now: MomentumShown }) {
   const { busy } = useMomentum()
   const flip = (on: boolean) => {
