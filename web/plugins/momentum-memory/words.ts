@@ -65,8 +65,11 @@ export function pieceLine(p: Piece, state: PieceState): string {
   return [STATE_WORD[state], p.effort && `${cap(p.effort)} effort`, typeof p.hours === 'number' && p.hours > 0 && hours(p.hours)].filter(Boolean).join(' · ')
 }
 
-/** two focuses trade places: the order to ask for */
-export const traded = (a: Focus, b: Focus): string[] => (a.rank < b.rank ? [b.id, a.id] : [a.id, b.id])
+/** these focuses in this order, in the places they hold between them, as the service puts them (memory.ts reorder) */
+export function ranked(focuses: Focus[], ids: string[]): Focus[] {
+  const places = focuses.filter((f) => ids.includes(f.id)).map((f) => f.rank).sort((a, b) => a - b)
+  return focuses.map((f) => (ids.includes(f.id) ? { ...f, rank: places[ids.filter((id) => focuses.some((x) => x.id === id)).indexOf(f.id)]! } : f)).sort((a, b) => a.rank - b.rank)
+}
 
 /* ---------- a run ---------- */
 

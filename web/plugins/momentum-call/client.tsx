@@ -7,11 +7,12 @@ import { confirm } from '@client/overlay.tsx'
 import { callSample } from '../voice/call.ts'
 import { Btn, cx, Hd, I, IB, useGrow, useScrolled } from '@client/ui.tsx'
 import { Wave } from '@client/wave.tsx'
+import { useReorder, useStill } from '@client/reorder.tsx'
 import type { IconName } from '@client/icons.ts'
-import { titleOf } from '@shared/momentum.ts'
+import { keyOf, titleOf } from '@shared/momentum.ts'
 import { isEverything, isMomentum } from '@shared/view.ts'
-import { addNote, again, done, end, going, leave, micSample, more, move, open, pause, record, reply, setMode, talk, throwAway, useFlow, useSecs, watch, wrapUp, type Flow } from './flow.ts'
-import { mmss, saying, type Change } from './steps.ts'
+import { addNote, again, done, end, going, hold, leave, micSample, more, move, open, pause, record, reply, setMode, talk, throwAway, useFlow, useSecs, watch, wrapUp, type Flow } from './flow.ts'
+import { mmss, saying, type Change, type Entry } from './steps.ts'
 import './call.css'
 
 /** out loud, where this app has a voice at all */
@@ -135,49 +136,75 @@ function Spoken({ id, recap }: { id: string; recap: string[] }) {
     </>
   )
 }
-function Written({ f }: { f: Flow }) {
+function Written({ f: live }: { f: Flow }) {
+  const [f, still] = useStill(live)
   const d = f.draft!
   return (
     <div className="msgs mcmsgs">
       <div className="b">
         <div className="md">
           {d.recap.map((p, i) => <p key={i}>{p}</p>)}
-          {!!d.focuses.length && <ol>{d.focuses.map((x, i) => <li key={i}>{titleOf(x.text)}</li>)}</ol>}
         </div>
       </div>
+      {!!d.focuses.length && <Order list={d.focuses} still={still} />}
     </div>
   )
 }
 
-function Rank({ list, can }: { list: { space: string | null; text: string }[]; can?: boolean }) {
+const Words = ({ x }: { x: { space: string | null; text: string } }) => <span className="n">{titleOf(x.text)} {x.space && <span className="sp2">{x.space}</span>}</span>
+/** the list as it was saved: to read */
+function Rank({ list }: { list: { space: string | null; text: string }[] }) {
   return (
     <>
       {list.map((x, i) => (
         <div className="mcfo" key={`${i} ${x.text}`}>
           <span className="mcrk">{i + 1}</span>
-          <span className="n">{titleOf(x.text)} {x.space && <span className="sp2">{x.space}</span>}</span>
-          {can && <span className="mcud"><IB icon="up" label={`Move up: ${x.text}`} disabled={!i} onClick={() => move(i, -1)} /><IB icon="down" label={`Move down: ${x.text}`} disabled={i === list.length - 1} onClick={() => move(i, 1)} /></span>}
+          <Words x={x} />
         </div>
       ))}
     </>
   )
 }
-function Wrap({ f }: { f: Flow }) {
+/** the live list, to put in order by hand. still: what is around it waits while a row is under a finger */
+function Order({ list, still }: { list: Entry[]; still: (on: boolean) => void }) {
+  const ids = list.map(keyOf)
+  const r = useReorder({ ids, move, whole: true, hold: (on) => { hold(on); still(on) } })
+  return (
+    <div className="card mcnow" role="group" aria-label="Your focuses, most important first">
+      <span className="t">Right now{list.length > 1 && <span className="mchint">Drag to reorder</span>}</span>
+      {list.length ? (
+        <div className="mcord" ref={r.box}>
+          {list.map((x, i) => (
+            <div className="mcfo" key={ids[i]} {...r.row(ids[i]!)}>
+              <span className="mcrk">{r.at(i) + 1}</span>
+              <Words x={x} />
+              {r.grip(ids[i]!, titleOf(x.text))}
+            </div>
+          ))}
+        </div>
+      ) : <span className="s">No focuses yet. Say what should be on the list.</span>}
+      {r.live}
+    </div>
+  )
+}
+/** what was said, then the one live list under the newest words: new words come in above it, so it is always in sight */
+function Wrap({ f: live }: { f: Flow }) {
+  const [f, still] = useStill(live)
   const d = f.draft!
-  const foot = useRef<HTMLDivElement>(null)
-  const n = d.wrapup.length
-  useEffect(() => { foot.current?.scrollIntoView({ block: 'nearest' }) }, [n, f.busy, f.error])
+  const box = useRef<HTMLDivElement>(null)
+  const lines = d.wrapup.filter((w) => !w.hand)
+  // down to the list's end, but never past the newest words
+  useEffect(() => {
+    const sc = box.current?.closest('.scroll'), said = [...(box.current?.querySelectorAll(':scope > .b') ?? [])].at(-1)
+    if (sc) sc.scrollTop = Math.min(sc.scrollHeight, said ? said.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 8 : Infinity)
+  }, [lines.length, d.focuses.length, f.busy, f.error])
   if (f.busy === 'saving') return <div className="mcstart"><Dots /><h2>Saving what you settled</h2></div>
   return (
-    <div className="msgs mcmsgs">
-      <div className="card mcnow">
-        <span className="t">Right now</span>
-        {d.focuses.length ? <Rank list={d.focuses} can={!f.busy} /> : <span className="s">No focuses yet. Say what should be on the list.</span>}
-      </div>
-      {d.wrapup.map((w, i) => <div key={i} className={cx('b', w.who === 'you' && 'mine', i > 0 && 'gap')}>{w.text}</div>)}
+    <div className="msgs mcmsgs" ref={box}>
+      {lines.map((w, i) => <div key={i} className={cx('b', w.who === 'you' && 'mine', i > 0 && 'gap')}>{w.text}</div>)}
       {(f.busy === 'reply' || d.busy === 'reply') && <div className="b gap" aria-label="Thinking"><I n="working" c="s16" /></div>}
       {f.error && <Problem text={f.error} />}
-      <div ref={foot} />
+      <Order list={d.focuses} still={still} />
     </div>
   )
 }

@@ -61,8 +61,8 @@ test("one kept for another key isn't used: a new one", async () => {
   expect(await ensureAgent(f.io)).toBe("agent_new");
 });
 
-test("the spec: six client tools (look, open, send, act, screen the fallback, hang_up), a version that follows its words, and a file without the key", () => {
-  expect(TOOLS.map((t) => t.name)).toEqual(["look", "open", "send", "screen", "act", "hang_up"]);
+test("the spec: seven client tools (look, open, send, act, screen the fallback, the Alignment Call's focus_list, hang_up), a version that follows its words, and a file without the key", () => {
+  expect(TOOLS.map((t) => t.name)).toEqual(["look", "open", "send", "screen", "act", "focus_list", "hang_up"]);
   for (const t of TOOLS) { expect(t.type).toBe("client"); expect(t.expects_response).toBe(true); expect(t.response_timeout_secs).toBeLessThanOrEqual(120); }
   expect(TOOLS.find((t) => t.name === "act").parameters.required).toContain("confirmed");
   expect(SPEC).toBe(specTag(agentSpec()));
@@ -78,7 +78,7 @@ test("SHEP-67: ends the call itself after a yes, waits quietly through silence, 
   const c = agentSpec().conversation_config;
   // ElevenLabs' skip_turn, listed with ours (a separate built_in_tools field beside inline tools is dropped); SHEP-173:
   // no end_call of ElevenLabs': our hang_up, which Shepherdr allows only after the person's yes
-  expect(c.agent.prompt.tools.map((t) => t.name)).toEqual(["look", "open", "send", "screen", "act", "hang_up", "skip_turn", "language_detection"]);
+  expect(c.agent.prompt.tools.map((t) => t.name)).toEqual(["look", "open", "send", "screen", "act", "focus_list", "hang_up", "skip_turn", "language_detection"]);
   expect(SYSTEM_TOOLS.map((t) => [t.type, t.params.system_tool_type])).toEqual([["system", "skip_turn"], ["system", "language_detection"]]);
   expect(c.agent.prompt.tools.find((t) => t.name === "hang_up").type).toBe("client");
   expect(c.agent.prompt.built_in_tools).toBeUndefined();
@@ -161,7 +161,7 @@ test("SHEP-105: one Shepherdr voice for everything, never tied to the chat it st
 test("SHEP-113: a word before a slow tool, a filler for a slow reply, a sound while a tool runs, the ask first", () => {
   const c = agentSpec().conversation_config;
   // ElevenLabs' pre-tool speech: always before look, send and act; ElevenLabs decides for the quick open and screen
-  expect(Object.fromEntries(TOOLS.map((t) => [t.name, t.pre_tool_speech]))).toEqual({ look: "force", open: "auto", send: "force", screen: "auto", act: "force", hang_up: "auto" });
+  expect(Object.fromEntries(TOOLS.map((t) => [t.name, t.pre_tool_speech]))).toEqual({ look: "force", open: "auto", send: "force", screen: "auto", act: "force", focus_list: "auto", hang_up: "auto" });
   for (const t of TOOLS) { expect(t.force_pre_tool_speech).toBeUndefined(); expect(t.tool_call_sound).toBe("typing"); expect(t.tool_call_sound_behavior).toBe("auto"); }
   // a slow model: a short filler of its own after 3 s (within ElevenLabs' 0.5..8)
   const soft = c.turn.soft_timeout_config;

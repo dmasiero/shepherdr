@@ -7,11 +7,12 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { definePlugin, getState, notice, openArtifact, registry, setUI, useSnap, useUI } from '@client/kernel.ts'
 import { available } from '@client/commands.ts'
 import { confirm } from '@client/overlay.tsx'
+import { useReorder, useStill } from '@client/reorder.tsx'
 import { Btn, cx, Empty, I, IB, Row, Seg, useGrow } from '@client/ui.tsx'
 import { open } from '@plugins/tasks/client.tsx'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { openFocuses, textOf, titleOf, whyOf, type CallRow, type Focus, type Item, type Memory, type Piece, type Run } from '@shared/momentum.ts'
-import { budgetName, byFocus, cap, dayOf, hours, leftWords, pieceLine, pieceState, runWhen, sourceOf, standing, stopWords, taskFor, traded } from './words.ts'
+import { budgetName, byFocus, cap, dayOf, hours, leftWords, pieceLine, pieceState, runWhen, sourceOf, standing, stopWords, ranked, taskFor } from './words.ts'
 
 /* ---------- what the service has ---------- */
 
@@ -70,13 +71,8 @@ function change(body: unknown, now?: (m: Memory) => Memory): Promise<boolean> {
   return sent.then((ok) => (ok || void refresh(), ok))
 }
 
-/** the same two focuses, the other way round */
-function swap(a: Focus, b: Focus) {
-  void change({ rank: traded(a, b) }, (m) => ({
-    ...m,
-    focuses: m.focuses.map((f) => (f.id === a.id ? { ...f, rank: b.rank } : f.id === b.id ? { ...f, rank: a.rank } : f)).sort((x, y) => x.rank - y.rank),
-  }))
-}
+/** the focuses shown together, in the order you put them in */
+const rank = (ids: string[]) => void change({ rank: ids }, (m) => ({ ...m, focuses: ranked(m.focuses, ids) }))
 
 async function mark(f: Focus, status: Focus['status']) {
   const ok = await change({ focus: f.id, status })
@@ -153,20 +149,24 @@ function Progress({ f, runs }: { f: Focus; runs: Run[] }) {
   )
 }
 
-function FocusRow({ f, n, up, down, edit, setEdit, runs }: { f: Focus; n: number; up?: Focus; down?: Focus; edit: string | null; setEdit: (id: string | null) => void; runs: Run[] }) {
-  const phone = useUI((u) => u.phone)
+/** focuses shown together, dragged by their grips: the whole list, or one space's; each keeps to the places they hold */
+function FocusList({ list, all, still, ...rest }: { list: Focus[]; all: Focus[]; still: (on: boolean) => void; edit: string | null; setEdit: (id: string | null) => void; runs: Run[] }) {
+  const r = useReorder({ ids: list.map((f) => f.id), move: (_, ids) => rank(ids), hold: still })
+  return (
+    <div className="mm-list" ref={r.box}>
+      {list.map((f, i) => <FocusRow key={f.id} f={f} n={all.indexOf(list[r.at(i)]!) + 1} row={r.row(f.id)} grip={r.grip(f.id, titleOf(f.text))} {...rest} />)}
+      {r.live}
+    </div>
+  )
+}
+
+function FocusRow({ f, n, row, grip, edit, setEdit, runs }: { f: Focus; n: number; row: ReturnType<ReturnType<typeof useReorder>['row']>; grip: ReactNode; edit: string | null; setEdit: (id: string | null) => void; runs: Run[] }) {
   const [title, setTitle] = useState('')
   const [why, setWhy] = useState('')
   const [busy, setBusy] = useState(false)
-  const moves = (
-    <>
-      <IB icon="up" label={`Move up: ${titleOf(f.text)}`} disabled={!up} onClick={() => up && swap(f, up)} />
-      <IB icon="down" label={`Move down: ${titleOf(f.text)}`} disabled={!down} onClick={() => down && swap(f, down)} />
-    </>
-  )
   if (edit !== f.id)
     return (
-      <div className="mm-row">
+      <div className="mm-row" {...row}>
         <Rank n={n} />
         <div className="n">
           <b>{titleOf(f.text)}</b>
@@ -175,7 +175,7 @@ function FocusRow({ f, n, up, down, edit, setEdit, runs }: { f: Focus; n: number
           <div className="mm-src">{sourceOf(f)}</div>
         </div>
         <span className="mm-ud">
-          {!phone && moves}
+          {grip}
           <IB icon="pen" label={`Edit: ${titleOf(f.text)}`} onClick={() => { setTitle(titleOf(f.text)); setWhy(whyOf(f.text)); setEdit(f.id) }} />
         </span>
       </div>
@@ -187,13 +187,12 @@ function FocusRow({ f, n, up, down, edit, setEdit, runs }: { f: Focus; n: number
     if (ok) setEdit(null)
   }
   return (
-    <div className="mm-row">
+    <div className="mm-row" data-row={f.id}>
       <Rank n={n} />
       <div className="n mm-form">
         <input className="inp" aria-label="Focus" value={title} onChange={(e) => setTitle(e.target.value)} />
         <Area label="Why" rows={2} value={why} onChange={setWhy} />
         <div className="mm-acts">
-          {phone && moves}
           <Btn disabled={busy} onClick={() => void save('done')}>Mark as done</Btn>
           <Btn kind="danger" disabled={busy} onClick={() => void save('dropped')}>Take it off</Btn>
           <span className="mm-save">
@@ -237,7 +236,7 @@ function Call({ c }: { c: CallRow }) {
 const TABS = ['Ranked', 'By space'] as const
 
 export function MemoryPage() {
-  const { memory: m, calls, runs } = useData()
+  const [{ memory: m, calls, runs }, still] = useStill(useData())
   const [tab, setTab] = useState<(typeof TABS)[number]>('Ranked')
   const [edit, setEdit] = useState<string | null>(null)
   const [over, setOver] = useState(false)
@@ -252,8 +251,7 @@ export function MemoryPage() {
         {callCmd && <Btn kind="pri" onClick={() => { setUI({ momentum: null }); callCmd.run() }}><I n="mic" c="s16" />Start an Alignment Call</Btn>}
       </div>
     )
-  // moved among the ones shown together: the whole list, or one space's
-  const rows = (list: Focus[]) => list.map((f, i) => <FocusRow key={f.id} f={f} n={focuses.indexOf(f) + 1} up={list[i - 1]} down={list[i + 1]} edit={edit} setEdit={setEdit} runs={runs ?? []} />)
+  const rows = (list: Focus[]) => <FocusList list={list} all={focuses} still={still} edit={edit} setEdit={setEdit} runs={runs ?? []} />
   const spaces = [...new Set(focuses.map((f) => f.space))]
   return (
     <>

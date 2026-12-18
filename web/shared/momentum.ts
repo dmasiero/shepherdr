@@ -91,6 +91,22 @@ export interface Run {
   page?: string | null
 }
 
+/** one focus moved by hand: which, and what it now sits between (null: nothing, the top or the end). Said by its
+ *  neighbours, not by a number, so it still means the same on a list that changed meanwhile. */
+export interface Placed { key: string; after: string | null; before: string | null }
+/** what a call's focus is named by: its id, or its words while it has none */
+export const keyOf = (f: { id?: string; text: string }) => f.id || f.text
+/** the list with that one moved; done twice, it is the same list. One that is gone moves nothing. */
+export function place<T extends { id?: string; text: string }>(list: T[], m: Placed): T[] {
+  const was = list.findIndex((f) => keyOf(f) === m.key)
+  if (was < 0) return list
+  const rest = list.filter((_, i) => i !== was)
+  const at = (k: string | null) => (k === null ? -1 : rest.findIndex((f) => keyOf(f) === k))
+  const a = at(m.after), b = at(m.before)
+  const to = a >= 0 ? a + 1 : b >= 0 ? b : m.after === null ? 0 : m.before === null ? rest.length : Math.min(was, rest.length)
+  return [...rest.slice(0, to), list[was]!, ...rest.slice(to)]
+}
+
 /** a focus's text is its title, then (from the second line on) why */
 export const titleOf = (text: string) => text.trim().split('\n')[0]!.trim()
 export const whyOf = (text: string) => text.trim().split('\n').slice(1).join('\n').trim()

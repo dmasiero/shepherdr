@@ -1371,7 +1371,7 @@ const server = Bun.serve<{ who: string }>({
       }
       if (d.voice) d.bridge = voiceCall(hub, { io: voiceIO, hear: hearIO, where: { client: "web", call: d.voice.key, machine: me?.host ?? null },
         who: String(d.who ?? ""), from: d.from ?? null,
-        ...(d.voice.wrap ? { talk: { opening: () => calls.wrapOpening(d.voice.wrap), said: (who, text) => calls.heard(d.voice.wrap, who, text) } } : {}) }, page); // fork: (Alignment Call)
+        ...(d.voice.wrap ? { talk: { opening: () => calls.wrapOpening(d.voice.wrap), said: (who, text) => calls.heard(d.voice.wrap, who, text), list: (p) => calls.listChange(d.voice.wrap, p), follow: (tell) => calls.follow(d.voice.wrap, tell), now: () => calls.listNow(d.voice.wrap) } } : {}) }, page); // fork: (Alignment Call)
       else if (d.term) d.bridge = terminalBridge(hub, d.term, page, !!d.own);
       else if (d.screen) d.bridge = screens.screenRelay(d.screen, page);
       else if (d.desktop) d.bridge = screens.desktopRelay(d.desktop, { send: (b: Uint8Array) => { ws.sendBinary(b); }, close: () => ws.close(), buffered: () => ws.getBufferedAmount() });

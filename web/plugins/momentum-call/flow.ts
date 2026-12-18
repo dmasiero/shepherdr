@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react'
 import { getState, holdReload, notice, setUI, subscribe as onApp } from '@client/kernel.ts'
 import { keepAwake } from '@client/awake.ts'
 import { isDictating } from '@client/dictate.tsx'
+import { keyOf, place, type Placed } from '@shared/momentum.ts'
 import { everything } from '@shared/view.ts'
 import { sayTyped, startCall } from '../voice/call.ts'
 import { endCall } from '../voice/client.tsx'
@@ -70,7 +71,12 @@ const post = <T = { call: Draft }>(id: string, body: object) => ask<T>(at(id), {
 const words = (e: unknown) => (e instanceof Error && e.message ? e.message : 'That did not work.')
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-function got(d: Draft, step: Step = stepOf(d)) { set({ draft: d, step, error: d.error, kept: null }) }
+/** your moves on their way to the service, done again on whatever comes back meanwhile; how many there were */
+let moves: Placed[] = []
+let made = 0
+let sent: Promise<unknown> = Promise.resolve()
+const withMoves = (d: Draft): Draft => (moves.length ? { ...d, focuses: moves.reduce((l, m) => place(l, m), d.focuses) } : d)
+function got(d: Draft, step: Step = stepOf(d)) { set({ draft: withMoves(d), step, error: d.error, kept: null }) }
 
 /** looks again until the service is done with what it does */
 let looking = false
@@ -82,8 +88,12 @@ async function look() {
       const id = flow.draft?.id
       if (!id || flow.step === 'saved') return
       let r: { call: Draft | null; saved?: boolean }
+      await sent
+      const was = made
       try { r = await ask(at(id)) } catch { await wait(2000); if (!getState().ui.mcall) return; continue }
       if (flow.draft?.id !== id || flow.busy === 'saving') return
+      // you moved one since it was asked: what it says is older
+      if (was !== made) continue
       if (!r.call) return r.saved ? set({ ...fresh(), step: 'saved', saved: { focuses: flow.draft.focuses.map((f) => ({ ...f })), changes: flow.draft.changes } }) : set(fresh())
       // a wrap-up already on screen stays there
       got(r.call, flow.step === 'wrap' ? 'wrap' : stepOf(r.call))
@@ -191,8 +201,9 @@ function act(body: object, step: Step) {
   const d = flow.draft
   if (!d || flow.busy) return
   set({ busy: 'reply', error: null, step })
+  const was = made
   void post(d.id, body).then((r) => { if (flow.draft?.id === d.id) got(r.call, step === 'wrap' ? 'wrap' : undefined) }, (e) => { if (flow.draft?.id === d.id) set({ error: words(e) }) })
-    .finally(() => { set({ busy: null }); if (flow.error) void look() })
+    .finally(() => { set({ busy: null }); if (flow.error || was !== made) void look() })
 }
 export function reply(text: string) {
   const t = text.trim(), d = flow.draft
@@ -203,13 +214,26 @@ export function reply(text: string) {
   act({ action: 'reply', text: t }, 'wrap')
   return true
 }
-export function move(i: number, by: -1 | 1) {
-  const d = flow.draft
-  if (!d || flow.busy || !d.focuses[i + by]) return
-  const order = d.focuses.map((_, n) => n)
-  ;[order[i], order[i + by]] = [order[i + by]!, order[i]!]
-  set({ draft: { ...d, focuses: order.map((n) => d.focuses[n]!) } })
-  void post(d.id, { action: 'order', order }).catch((e) => { notice(words(e), { tone: 'error' }); void look() })
+/** a focus has another place (`order`: the list as you see it now): so at once, also while an answer is on its way */
+export function move(key: string, order: string[]) {
+  const d = flow.draft, i = order.indexOf(key)
+  if (!d || i < 0 || flow.busy === 'saving') return
+  if (!d.focuses.some((f) => keyOf(f) === key)) return void notice('That one just came off the list.')
+  const m: Placed = { key, after: order[i - 1] ?? null, before: order[i + 1] ?? null }
+  made++
+  moves = [...moves, m]
+  set({ draft: withMoves(d) })
+  sent = sent.then(() => post(d.id, { action: 'move', ...m })).then(() => null, (e) => words(e))
+    .then((bad) => { moves = moves.filter((x) => x !== m); if (bad) { notice(bad, { tone: 'error' }); void look() } })
+}
+/** a row is under your finger: a call that ends meanwhile (its voice hung up) waits for where you put it */
+let held = false
+let after: (() => void) | null = null
+export function hold(on: boolean) {
+  held = on
+  if (on || !after) return
+  setTimeout(after)
+  after = null
 }
 export function wrapUp(voice: boolean) {
   set({ step: 'wrap', error: null })
@@ -233,12 +257,14 @@ export async function end(asIs = false) {
   const d = flow.draft
   if (!d || flow.busy) return
   if (getState().ui.call) endCall()
+  if (held) { after = () => void end(asIs); return }
   set({ busy: 'saving', error: null, step: 'wrap' })
   try {
+    await sent
     const r = await post<{ focuses: NonNullable<Flow['saved']>['focuses']; changes: Change[] }>(d.id, { action: 'end', asIs })
     set({ ...fresh(), step: 'saved', saved: { focuses: r.focuses, changes: r.changes } })
   } catch (e) {
-    set({ busy: null, error: words(e), draft: { ...d, ending: true } })
+    set({ busy: null, error: words(e), draft: { ...(flow.draft ?? d), ending: true } })
     if (!(e instanceof Answer)) void look()
   }
 }
