@@ -13070,6 +13070,25 @@ class AwaySchedules(unittest.TestCase):
         away.last_seen(cache, self.t0 + 10000 + away.LOOK_MS, True, ask)
         self.assertEqual(len(asked), 2)
 
+    def test_a_machine_that_cant_be_asked_is_not_forgotten(self):
+        """fork: (Shepherdr review, part two) the person is in the app another machine serves; one round that machine can't be asked. What
+        it said two minutes before still counts: nothing fires while they are there."""
+        from shepherdr_task import away
+        H, t0 = self.H, self.t0
+        a = {"every": {"kind": "away", "minutes": 30}, "away_since": t0 - 5 * H}
+        answers = [(t0, []), (None, ["main"]), (t0 + 3 * 60000, [])]
+        cache, fires = {}, []
+        for i in range(3):
+            at = t0 + 10000 + i * away.LOOK_MS
+            fires.append(away.due(a, away.last_seen(cache, at, True, lambda others: answers[i]), at))
+        self.assertEqual(fires, [False, False, False])
+        self.assertEqual(cache["_away"]["t"], t0 + 3 * 60000)
+        # it stays out of reach: the absence counts from the last time they were seen there, not from before
+        gone = lambda others: (None, ["main"])
+        for minutes, fired in ((32, False), (33, True)):
+            at = t0 + minutes * 60000
+            self.assertIs(away.due(a, away.last_seen(cache, at, True, gone), at), fired)
+
     def test_last_answers_for_another_machine(self):
         self.A.record("message.sent", at=self.t0, chat="c1", how="typed")
         out = self.io.StringIO()

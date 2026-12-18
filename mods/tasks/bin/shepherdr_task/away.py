@@ -85,14 +85,16 @@ def newest_own(ask_others=True):
 
 def last_seen(cache, now_ms, wanted, ask=None):
     """The newest own event for this round, or None when no schedule wants it. Other machines are asked at most every
-    LOOK_MS (kept in the scheduler's .seen.json as cache["_away"]); this machine's own record is read every round."""
+    LOOK_MS (kept in the scheduler's .seen.json as cache["_away"]); this machine's own record is read every round.
+    A machine that can't be asked this time takes nothing back (Shepherdr review, part two): what it said last still counts, or a link
+    down for a moment would start a run while the person is in the app."""
     if not wanted:
         return None
     from . import analytics
     held = cache.get("_away") if isinstance(cache.get("_away"), dict) else {}
     if now_ms - (held.get("at") or 0) >= LOOK_MS:
         t, unreached = (ask or newest_own)(True)
-        held = {"at": now_ms, "t": t, "unreached": unreached}
+        held = {"at": now_ms, "t": max([x for x in (held.get("t"), t) if isinstance(x, (int, float))], default=None), "unreached": unreached}
         cache["_away"] = held
     here = analytics.last_own(now_ms)
     return max([x for x in (held.get("t"), here) if isinstance(x, (int, float))], default=None)
