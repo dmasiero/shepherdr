@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Memory, Run, SaidCall } from "../../web/shared/momentum.ts";
 import { momentumDir } from "./dir.ts";
-import { applyCall, editFocus, editItem, listRuns, memoryRoute, noteRuns, rankFocuses, readMemory } from "./memory.ts";
+import { applyCall, editFocus, editItem, listRuns, memoryRoute, noteRuns, rankFocuses, readMemory, momentumData } from "./memory.ts";
 
 const was = process.env.SHEPHERDR_TASK_STORE;
 let store = "";
@@ -170,6 +170,14 @@ test("a lock left by a writer that died is taken over", async () => {
   writeFileSync(join(momentumDir(), "memory.json.lock"), `${dead.pid} old`);
   expect(first().focuses.length).toBe(3);
   expect(readdirSync(momentumDir())).toEqual(["memory.json"]);
+});
+
+test("a voice call reads what the pages show: the focuses, the calls and the runs", () => {
+  first();
+  const d = momentumData();
+  expect(d.focuses.map((f) => f.rank)).toEqual([1, 2, 3]);
+  expect(d.focuses).toEqual(readMemory().focuses);
+  expect([d.calls, d.runs]).toEqual([[], []]);
 });
 
 test("the API: the memory with your calls, a change, the runs, one run", async () => {

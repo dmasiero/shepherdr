@@ -152,6 +152,15 @@ test("what is read on demand: the source is read for the task meant, and drilled
   expect(failed).toEqual({ result: "GitHub didn't answer.", error: true });
 });
 
+// fork: (Momentum) a call can be asked what the focuses are and what the last run did
+test("Momentum's memory is read on demand: the focuses in order, and a run's pieces", async () => {
+  const x = io({ read: async (source) => ({ source, focuses: [{ id: "f1", text: "A checkout that works", rank: 1, status: "open" }], runs: [{ id: "r1", pieces: [{ task: "vm/SHOP-1", title: "Bigger button", status: "ready" }] }] }) });
+  const f = await voiceTool("look", { what: "data", path: "momentum/focuses" }, web, x);
+  expect(f.error).toBeUndefined();
+  expect(f.result).toContain('text: "A checkout that works"; rank: 1');
+  expect((await voiceTool("look", { what: "data", path: "momentum/runs/r1/pieces" }, web, x)).result).toContain("Bigger button");
+});
+
 test("usage insights, summed up: kinds, time on screens, actions, asks", () => {
   const ev = [
     { kind: "view", view: "task", tab: "chat", ms: 120_000, at: now - 1000, from: "web" },

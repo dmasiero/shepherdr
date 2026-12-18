@@ -47,7 +47,7 @@ import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
 import { worktree } from "./worktree.ts";
 import * as files from "./files.ts";
-import { memoryRoute } from "./momentum/memory.ts"; // fork: Momentum
+import { memoryRoute, momentumData } from "./momentum/memory.ts"; // fork: Momentum
 import * as SPm from "../core/spaces.js";
 import { createScreens, SCREEN_PASSWORD } from "./screens.ts";
 import { voiceCall, callToResume, callsOn, handOff, type ChatView } from "./voice.ts";
@@ -760,6 +760,8 @@ const voiceIO: VoiceIO = {
         const home = (await exec(hub, ["sh", "-c", 'printf %s "$HOME"'], machine).catch(() => ({ stdout: "" }))).stdout;
         return folders(hub, machine, path || "~", home);
       }
+      // fork: (Momentum) what its memory page and run reports show
+      case "momentum": if (!pluginOn("momentum-memory")) throw new Error("Momentum memory is off in Settings › Plugins."); return momentumData();
       case "me": return { machine: hereName(), link: ownLink(), version: VERSION, off: offPlugins() };
       // personal analytics, as `shepherdr-task analytics` sums them up (service/analytics.ts)
       case "insights": return action({ type: "analytics", do: "show", days: path === "day" ? 1 : path === "week" ? 7 : 30 });

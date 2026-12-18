@@ -290,6 +290,12 @@ export const readCall = (id: string): any => record("calls", id);
 
 const SHOWN_RUNS = 30;
 
+/** All the pages show, for a voice call's look (voice-data.ts SOURCES): the memory, your calls and the runs. */
+export function momentumData() {
+  const { bigPicture, focuses, updated } = noteRuns(listRuns());
+  return { updatedAt: updated, bigPicture, focuses, calls: listCalls(), runs: listRuns().slice(0, SHOWN_RUNS) };
+}
+
 /** The memory page's part of the API; null: not one of its paths. */
 export async function memoryRoute(req: Request, path: string): Promise<Response | null> {
   const m = /^\/api\/momentum\/(memory|runs)(?:\/(.+))?$/.exec(path);
