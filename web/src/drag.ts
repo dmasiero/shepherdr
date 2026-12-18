@@ -15,8 +15,12 @@ export interface Press {
   id: string
   siblings: string[]
   /** a machine's rows are its own and its projects' (data-machine); a project's its own (data-project), a pinned row's
-   *  its own (data-pin) */
-  level: 'machine' | 'project' | 'section'
+   *  its own (data-pin); a plain list's (data-row), which scrolls no further than the list itself (fork: reorder.tsx) */
+  level: 'machine' | 'project' | 'section' | 'row'
+  /** fork: a finger drags it at once, no hold: it went down on a grip, which never scrolls (touch-action: none) */
+  now?: boolean
+  /** fork: the slot it would land in now (both by place in siblings), each time that changes */
+  slot?: (from: number, to: number) => void
   /** the new order, once it lands somewhere else; inside flushSync, so the rows are in it when it settles */
   drop: (ids: string[]) => void
   /** a space: the group it is in (data-drop on its rows and heading), whether it may go into another, and going there
@@ -70,7 +74,7 @@ export function press(e: ReactPointerEvent<HTMLElement>, o: Press) {
   const x0 = e.clientX
   const y0 = e.clientY
   const movable = o.siblings.length > 1 || !!o.into
-  let held = mouse
+  let held = mouse || !!o.now
   /** held, then moved: no menu as it goes up */
   let strayed = false
   touching = !mouse
@@ -88,7 +92,7 @@ export function press(e: ReactPointerEvent<HTMLElement>, o: Press) {
   /** another group it is over, where it may go: its heading lit, and the row it goes before */
   let over: { group: string; before?: string; lit: HTMLElement[] } | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
-  if (!mouse)
+  if (!held)
     timer = setTimeout(() => {
       held = true
       if (o.hold) o.hold(el)
@@ -148,9 +152,11 @@ export function press(e: ReactPointerEvent<HTMLElement>, o: Press) {
       return
     }
     dy = Math.min(Math.max(y - y0, blocks[0].top - me.top), blocks.at(-1)!.bottom - me.bottom)
+    const was = to
     // it passes a row once its top edge (going up) or bottom edge (going down) is past that row's middle
     const others = blocks.filter((_, i) => i !== from)
     to = others.filter((b, k) => (b.top + b.bottom) / 2 < (k < from ? me.top : me.bottom) + dy).length
+    if (to !== was) o.slot?.(from, to)
     const room = me.bottom - me.top + gap
     for (const x of me.els) x.style.transform = `translateY(${dy}px)`
     for (const [k, b] of others.entries()) {
@@ -197,6 +203,8 @@ export function press(e: ReactPointerEvent<HTMLElement>, o: Press) {
     const r = scroller.getBoundingClientRect()
     const by = last.y < r.top + EDGE ? last.y - (r.top + EDGE) : last.y > r.bottom - EDGE ? last.y - (r.bottom - EDGE) : 0
     if (!by) return
+    // fork: a plain list: not past its own first or last row
+    if (o.level === 'row' && (by < 0 ? blocks[0].top - scrolled() >= r.top : blocks.at(-1)!.bottom - scrolled() <= r.bottom)) return
     const was = scroller.scrollTop
     scroller.scrollTop += Math.sign(by) * Math.min(STEP, Math.ceil(Math.abs(by) / 3))
     if (scroller.scrollTop === was) return
@@ -215,7 +223,7 @@ export function press(e: ReactPointerEvent<HTMLElement>, o: Press) {
     // a finger that moves before the hold scrolls the list
     if (!held) return far > 8 && end()
     if (far > 8) strayed = true
-    if (movable && far > (mouse ? 4 : 8) && begin()) follow(ev.clientX, ev.clientY)
+    if (movable && far > (mouse || o.now ? 4 : 8) && begin()) follow(ev.clientX, ev.clientY)
   }
   // once held, the finger drags the row instead of scrolling the list
   const touch = (ev: TouchEvent) => (held || active) && ev.cancelable && ev.preventDefault()

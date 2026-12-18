@@ -10,10 +10,15 @@ import { createHash } from "node:crypto";
 import { writable } from "../paths.ts";
 import { momentumDir } from "../paths.ts";
 import { applyCall, editItem, readMemory } from "./memory.ts";
-import type { Memory, SaidCall } from "../../web/shared/momentum.ts";
+import { keyOf, place, titleOf, type Memory, type Placed, type SaidCall } from "../../web/shared/momentum.ts";
 import type { Ask, Distilled } from "./distil.ts";
 
-export type Line = { who: "you" | "momentum"; text: string };
+/** hand: not said, but a focus moved by hand on the screen (its id): kept where it happened, so what was said before it
+ *  doesn't undo it. The page doesn't show these as words. */
+export type Line = { who: "you" | "momentum"; text: string; hand?: string };
+type Focuses = Distilled["focuses"];
+/** what the voice's focus_list tool asks for (core/voice.js) */
+export type ListChange = { do?: unknown; focus?: unknown; to?: unknown; text?: unknown; space?: unknown };
 export type Busy = "words" | "recap" | "reply" | "saving";
 export type Draft = { id: string; at: number; secs: number; notes: { s: number; text: string }[]; transcript: string;
   recap: string[]; say: string; suggest: string[]; bigPicture: Distilled["bigPicture"]; over: string[]; focuses: Distilled["focuses"]; changes: Distilled["changes"];
@@ -38,12 +43,40 @@ export type CallDeps = {
 
 const ID = /^[a-z0-9][a-z0-9-]{5,63}$/;
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v.trim().slice(0, n) : "");
+const fresh = () => crypto.randomUUID().slice(0, 8);
+const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const numbered = (l: Focuses) => l.map((f, i) => `${i + 1}. ${titleOf(f.text)}${f.space ? ` (${f.space})` : ""}`).join("\n");
+/** every focus gets an id to be moved by, the same one from answer to answer (by its words when Claude left it out);
+ *  one the memory doesn't know gets its own when the call is saved */
+function named(next: Focuses, was: Focuses): Focuses {
+  const used = new Set<string>();
+  return next.map((f) => {
+    let id = f.id || was.find((w) => norm(w.text) === norm(f.text))?.id || "";
+    if (!id || used.has(id)) id = `new-${fresh()}`;
+    used.add(id);
+    return { ...f, id };
+  });
+}
+/** the focus someone means: by its number, its words, or most of them; -1: none, or more than one fits */
+function meant(list: Focuses, said: string): number {
+  if (/^\d+$/.test(said.trim())) return list[Number(said) - 1] ? Number(said) - 1 : -1;
+  const q = norm(said), all = list.map((f) => norm(titleOf(f.text)));
+  if (!q) return -1;
+  if (all.indexOf(q) >= 0) return all.indexOf(q);
+  const ws = q.split(" ");
+  const score = all.map((t) => { const has = new Set(t.split(" ")); return ws.filter((w) => has.has(w)).length / ws.length; });
+  const best = Math.max(...score);
+  return best >= 0.5 && score.filter((s) => s === best).length === 1 ? score.indexOf(best) : -1;
+}
 class No extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 
 export class AlignmentCalls {
   private busy = new Map<string, Busy>();
   private errors = new Map<string, string>();
   private spoken = new Map<string, { tag: string; wav: Promise<Blob> }>();
+  /** changes to a list made while Claude works on it: done again on what it gives back, so neither undoes the other */
+  private meanwhile = new Map<string, ((l: Focuses) => Focuses)[]>();
+  private watching = new Map<string, Set<() => void>>();
   constructor(private deps: CallDeps) {}
 
   private dir = () => (this.deps.dir ?? momentumDir)();
@@ -107,17 +140,22 @@ export class AlignmentCalls {
   recap(id: string) {
     return this.run(id, "recap", async () => {
       const r = await this.deps.distil(this.ask(this.need(id)));
-      this.change(id, (d) => Object.assign(d, r, { wrapup: r.say ? [{ who: "momentum", text: r.say }] : [] }));
+      this.change(id, (d) => Object.assign(d, r, { focuses: named(r.focuses, []), wrapup: r.say ? [{ who: "momentum", text: r.say }] : [] }));
     });
   }
   /** the wrap-up so far into the lists; say: Claude answers in it (a typed one) */
   private async take(id: string, say: boolean) {
     const d = this.need(id), heard = d.wrapup.length;
-    const r = await this.deps.distil(this.ask(d, { now: { recap: d.recap, bigPicture: d.bigPicture, over: d.over, focuses: d.focuses }, wrapup: d.wrapup }));
-    this.change(id, (x) => {
-      Object.assign(x, { bigPicture: r.bigPicture, over: r.over, focuses: r.focuses, changes: r.changes, suggest: say ? r.suggest : [], owed: x.wrapup.length > heard });
-      if (say && r.say) x.wrapup.push({ who: "momentum", text: r.say });
-    });
+    const since: ((l: Focuses) => Focuses)[] = [];
+    this.meanwhile.set(id, since);
+    try {
+      const r = await this.deps.distil(this.ask(d, { now: { recap: d.recap, bigPicture: d.bigPicture, over: d.over, focuses: d.focuses }, wrapup: d.wrapup }));
+      this.change(id, (x) => {
+        const focuses = since.reduce((l, f) => f(l), named(r.focuses, x.focuses));
+        Object.assign(x, { bigPicture: r.bigPicture, over: r.over, focuses, changes: r.changes, suggest: say ? r.suggest : [], owed: x.wrapup.slice(heard).some((w) => !w.hand) });
+        if (say && r.say) x.wrapup.push({ who: "momentum", text: r.say });
+      });
+    } finally { this.meanwhile.delete(id); }
   }
   /** a typed answer in the wrap-up (text empty: the last one again, after it failed) */
   reply(id: string, text: string) {
@@ -132,21 +170,70 @@ export class AlignmentCalls {
     const t = clip(text, 8000);
     if (!t || !this.draft(id)) return;
     this.change(id, (d) => {
-      const last = d.wrapup.at(-1);
+      const last = d.wrapup.findLast((w) => !w.hand);
       // its first words are the question already on screen
       if (last?.who === who && last.text === t) return;
       d.wrapup.push({ who, text: t });
       if (who === "you") { d.owed = true; d.suggest = []; }
     });
   }
-  /** the person moved a focus up or down */
-  order(id: string, ids: unknown) {
-    if (this.busy.has(id)) throw new No("It's still working on that.", 409);
-    const want = Array.isArray(ids) ? ids.map(Number) : [];
-    return this.change(id, (d) => {
-      if (want.length !== d.focuses.length || new Set(want).size !== want.length || want.some((i) => !d.focuses[i])) throw new No("The list changed meanwhile.", 409);
-      d.focuses = want.map((i) => d.focuses[i]!);
-    });
+  /** the list changed, by hand or by voice: at once, and once more on what Claude is working out now */
+  private relist(id: string, f: (l: Focuses) => Focuses) {
+    if (this.busy.get(id) === "saving") throw new No("It's being saved already.", 409);
+    this.meanwhile.get(id)?.push(f);
+    return this.change(id, (d) => { d.focuses = f(d.focuses); });
+  }
+  /** the person moved a focus by hand, any time before the saving; a voice call on this list is told (follow) */
+  move(id: string, raw: { key?: unknown; after?: unknown; before?: unknown }) {
+    const s = (v: unknown) => (typeof v === "string" && v ? v : null);
+    const m: Placed = { key: s(raw?.key) ?? "", after: s(raw?.after), before: s(raw?.before) };
+    const was = this.need(id).focuses;
+    if (!was.some((f) => keyOf(f) === m.key)) throw new No("That one isn't on the list any more.", 409);
+    const d = this.relist(id, (l) => place(l, m));
+    if (d.focuses.every((f, i) => keyOf(f) === keyOf(was[i]!))) return;
+    const i = d.focuses.findIndex((f) => keyOf(f) === m.key), over = d.focuses[i - 1];
+    const line: Line = { who: "you", hand: m.key, text: `(by hand, on the screen) I moved "${titleOf(d.focuses[i]!.text)}" ${over ? `to right after "${titleOf(over.text)}"` : "to the top"}.` };
+    this.change(id, (d) => { if (d.wrapup.at(-1)?.hand === m.key) d.wrapup.pop(); d.wrapup.push(line); });
+    for (const tell of this.watching.get(id) ?? []) tell();
+  }
+  /** told each time a hand changes this call's list */
+  follow(id: string, tell: () => void) {
+    const all = this.watching.get(id) ?? new Set();
+    this.watching.set(id, all.add(tell));
+    return () => { all.delete(tell); if (!all.size && this.watching.get(id) === all) this.watching.delete(id); };
+  }
+  /** what a voice call is told then: for it to know, never to answer */
+  listNow(id: string) {
+    const d = this.draft(id);
+    return d ? `[Update] The person moved the list on their screen by hand. It is right as it is; say nothing about it. The focuses now, most important first:\n${numbered(d.focuses)}` : "";
+  }
+  /** the voice's focus_list: what the person just said, done on the list they see. Its answer is the list after it. */
+  listChange(id: string, p: ListChange): { result: string; error?: boolean } {
+    const list = this.draft(id)?.focuses ?? [], what = clip(p?.do, 20), text = clip(p?.text, 600), to = Math.round(Number(p?.to));
+    const no = (why: string) => ({ result: `${why} Nothing changed. The list on their screen:\n${numbered(list) || "(empty)"}`, error: true });
+    try {
+      if (what === "add") {
+        if (!text) return no("Say the focus in text.");
+        if (list.length >= 12) return no("The list is full: take one off first.");
+        const f = { id: `new-${fresh()}`, space: clip(p?.space, 120), text }, at = to >= 1 ? to - 1 : list.length;
+        this.relist(id, (l) => (l.some((x) => x.id === f.id) ? l : [...l.slice(0, at), f, ...l.slice(at)]));
+      } else {
+        const i = meant(list, typeof p?.focus === "number" ? String(p.focus) : clip(p?.focus, 600));
+        if (i < 0) return no("Not clear which focus that is.");
+        const key = keyOf(list[i]!);
+        if (what === "remove") this.relist(id, (l) => l.filter((f) => keyOf(f) !== key));
+        else if (what === "reword") {
+          if (!text) return no("Say its new words in text.");
+          this.relist(id, (l) => l.map((f) => (keyOf(f) === key ? { ...f, text } : f)));
+        } else if (what === "move") {
+          if (!(to >= 1)) return no("Say its new place in to, 1 for the top.");
+          const rest = list.filter((_, n) => n !== i), at = Math.min(to - 1, rest.length);
+          const m: Placed = { key, after: at ? keyOf(rest[at - 1]!) : null, before: rest[at] ? keyOf(rest[at]!) : null };
+          this.relist(id, (l) => place(l, m));
+        } else return no("Use move, add, remove or reword.");
+      }
+    } catch (e: any) { return no(String(e?.message ?? e)); }
+    return { result: `Done, and they see it. Say only what changed, in a few words. The list on their screen now:\n${numbered(this.draft(id)?.focuses ?? [])}` };
   }
   /** End call: what the wrap-up still owes goes into the lists, then the words are saved and the memory takes them.
    *  asIs: without asking Claude again (it failed, and the person wants what is there). */
@@ -158,7 +245,6 @@ export class AlignmentCalls {
       const d = this.need(id), now = Date.now(), was = this.memory().read();
       const spaces = this.deps.spaces();
       const spaceOf = (s: string) => spaces.find((x) => x.toLowerCase() === s.replace(/^#/, "").toLowerCase()) ?? null;
-      const fresh = () => crypto.randomUUID().slice(0, 8);
       // new entries get their ids in the draft first: End call again after a failed save finds them, never doubles them
       const known = new Set([...was.bigPicture, ...was.focuses].map((x) => x.id));
       for (const x of [...d.bigPicture, ...d.focuses]) if (!known.has(x.id)) x.id = fresh();
@@ -209,16 +295,18 @@ export class AlignmentCalls {
     const first = d.wrapup.findLast((w) => w.who === "momentum")?.text || "Is that the right order?";
     return { type: "conversation_initiation_client_data", conversation_config_override: { agent: { first_message: first, prompt: { prompt: `You are Momentum, wrapping up an Alignment Call with the person, by voice. They talked about what matters; you gave them a recap. Now you settle the list together, in a short back-and-forth.
 
-- Talk like a person: one or two short sentences a turn. One question at a time, the one whose answer changes the list most. When nothing is open, say the order once and that they can end the call.
-- Take what they say as it is. Say back what changes in a few words ("They're first now."). Never argue, never add work of your own.
-- You can't look anything up or do anything else on this call: use no tools, except hang_up right after their yes to "Are you sure you want to end the call?".
+- Talk like a person: one or two short sentences a turn. One question at a time, the one whose answer changes the list most. When nothing is open, say that they can end the call.
+- The list is on their screen, right under your words, always in its order now, and they can drag it themselves. So never read the order out or go through the list: say what changed and, if it helps, that it's on the screen. Read it out only when they ask you to.
+- Take what they say as it is. When it changes the list, use focus_list at once (one call for each change), then say what changed in a few words ("The domain is off the list. Magic-link sign-in is now third."). Never argue, never add work of your own.
+- An [Update] with the list means they moved it by hand: that order is right, go by it from then on, and say nothing about it.
+- You can't look anything up or do anything else on this call: use no other tools, except hang_up right after their yes to "Are you sure you want to end the call?".
 - The list is saved when the call ends.
 
 Your recap:
 ${d.recap.join("\n")}
 
 The focuses now, most important first:
-${d.focuses.map((f, i) => `${i + 1}. ${f.text}${f.space ? ` (${f.space})` : ""}`).join("\n")}
+${numbered(d.focuses)}
 
 The big picture:
 ${d.bigPicture.map((b) => `- ${b.text}`).join("\n")}${d.wrapup.length > 1 ? `\n\nSaid in the wrap-up so far:\n${d.wrapup.map((w) => `${w.who === "you" ? "Person" : "You"}: ${w.text}`).join("\n")}` : ""}` } } } };
@@ -249,7 +337,7 @@ ${d.bigPicture.map((b) => `- ${b.text}`).join("\n")}${d.wrapup.length > 1 ? `\n\
       const a: any = await req.json().catch(() => null);
       if (a?.action === "recap") await this.recap(id);
       else if (a?.action === "reply") await this.reply(id, String(a.text ?? ""));
-      else if (a?.action === "order") this.order(id, a.order);
+      else if (a?.action === "move") this.move(id, a);
       else if (a?.action === "end") return json(await this.end(id, a.asIs === true));
       else if (a?.action === "drop") { this.drop(id); return json({ ok: true }); }
       else throw new No("Not something a call does.");

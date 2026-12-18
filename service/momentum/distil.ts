@@ -24,7 +24,7 @@ const SYSTEM = `You help a person steer Momentum, which works on their projects 
 
 Answer only with the JSON asked for:
 - recap: 3 to 6 short paragraphs, spoken words, to "you". Start with "Here's what I heard." Plain and concrete, under 140 words in all, no lists, no headings. Never invent: only what they said.
-- say: one or two short spoken sentences. After the talk: the one question whose answer would change the list most (or "Is that the right order?"). In the wrap-up: what you changed, then the next question if one is really open, else say this is the list you'd save.
+- say: one or two short spoken sentences. After the talk: the one question whose answer would change the list most (or "Is that the right order?"). In the wrap-up: only what you changed, in a few words ("The domain is off the list. Magic-link sign-in is now third."), then the next question if one is really open, else that they can end the call. Never say the order or go through the list, neither after the talk nor in the wrap-up: it is on their screen right under your words, and they can drag it.
 - suggest: up to 3 short answers they might give to say (at most 30 characters each), or none.
 - bigPicture: what holds across weeks, short sentences. What waits until later goes here too, with when.
 - over: the ids of big-picture lines in the memory that the person said no longer hold, else none. Leave those out of bigPicture.
@@ -46,7 +46,7 @@ export function askWords(a: Ask, today = new Date()) {
     `<talk>\n${a.transcript || "(nothing recorded)"}\n</talk>`,
     a.notes.length ? `<typed>\n${a.notes.join("\n")}\n</typed>` : "",
     a.now ? `Your recap and the lists now:\n${JSON.stringify(a.now)}` : "",
-    a.wrapup?.length ? `<wrapup>\n${a.wrapup.map((w) => `${w.who === "you" ? "Person" : "You"}: ${w.text}`).join("\n")}\n</wrapup>\nTake what the person said in the wrap-up into the lists (where a list's order differs from your last, the person moved it: keep it). Keep the recap as it is. changes is against the memory before this call.` : "",
+    a.wrapup?.length ? `<wrapup>\n${a.wrapup.map((w) => `${w.who === "you" ? "Person" : "You"}: ${w.text}`).join("\n")}\n</wrapup>\nTake what the person said in the wrap-up into the lists. The focuses above are the list on their screen, and already have what was changed on it: by hand (the lines that say so) or while you talked. Keep that order and those changes, and change only what the person said that isn't in it yet. A move by hand stands over anything said before it. Keep the recap as it is. changes is against the memory before this call.` : "",
   ].filter(Boolean).join("\n\n");
 }
 

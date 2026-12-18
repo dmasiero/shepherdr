@@ -162,8 +162,10 @@ export type CallDeps = {
   /** the tailnet device the page is on (a handoff to Shepherdr Wake finds the call by it, SHEP-251) */
   from?: string | null;
   /** fork: (Alignment Call) a wrap-up by voice: its own opening (prompt and first words), each line said by either side,
-   *  no app tools and no updates from the app */
-  talk?: { opening: () => object; said: (who: "you" | "momentum", text: string) => void };
+   *  no app tools and no updates from the app. Its one tool is list (focus_list): what was said, done on the list the
+   *  person sees. follow tells when they moved that list by hand; now says it, for the voice to know */
+  talk?: { opening: () => object; said: (who: "you" | "momentum", text: string) => void;
+    list?: (p: Record<string, unknown>) => { result: string; error?: boolean }; follow?: (tell: () => void) => () => void; now?: () => string };
 };
 
 /** The voice agent's socket: a signed address for the "Herdr chat" agent of the person's key. */
@@ -220,6 +222,17 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
   const toVoice = (m: object) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
   const here = () => { const s = io.snap(); return s ? lookHere(s, where) : ""; };
   let said = "", saying: ReturnType<typeof setTimeout> | null = null;
+  // fork: (Alignment Call) the list was moved by hand: the voice is told as background (contextual_update never makes it
+  // speak or stop), once for moves close together, and always before the next words typed
+  let listing: ReturnType<typeof setTimeout> | null = null;
+  const tellList = () => {
+    if (!listing) return;
+    clearTimeout(listing);
+    listing = null;
+    const text = deps.talk?.now?.();
+    if (text) toVoice({ type: "contextual_update", text });
+  };
+  const unfollow = deps.talk?.follow?.(() => { if (listing) clearTimeout(listing); listing = setTimeout(tellList, 300); tell({ type: "said" }); });
   const end = (why: string | null = null) => {
     if (ended) return;
     ended = true;
@@ -228,6 +241,8 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
     clearInterval(watch);
     clearInterval(stats);
     if (saying) clearTimeout(saying);
+    if (listing) clearTimeout(listing);
+    unfollow?.();
     if (closing) clearInterval(closing);
     hear.stop();
     for (const done of [...waiting.values()]) done({ ok: false, why: "the call ended" });
@@ -315,7 +330,13 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
           if (may) hangUp();
           return;
         }
-        // fork: (Alignment Call) a wrap-up only talks: nothing is looked up, sent or changed
+        // fork: (Alignment Call) a wrap-up only changes its own list: nothing else is looked up, sent or changed
+        if (deps.talk?.list && c.tool_name === "focus_list") {
+          const a = deps.talk.list(c.parameters ?? {});
+          tell({ type: "said" });
+          toVoice({ type: "client_tool_result", tool_call_id: c.tool_call_id, result: a.result, is_error: !!a.error });
+          return;
+        }
         if (deps.talk) { toVoice({ type: "client_tool_result", tool_call_id: c.tool_call_id, result: "Not on this call: only talk.", is_error: true }); return; }
         turn.seen("client_tool_call");
         tell({ type: "state", state: "working" });
@@ -409,6 +430,7 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
           if (!text) return;
           guard.seen("user_transcript"); turn.seen("user_transcript");
           deps.talk.said("you", text); tell({ type: "said" });
+          tellList();
           toVoice({ type: "user_message", text });
           return;
         }

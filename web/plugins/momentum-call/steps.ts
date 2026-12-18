@@ -3,14 +3,15 @@ export interface Entry { id: string; space: string; text: string }
 export interface Change { kind: 'new' | 'moved' | 'off' | 'later' | 'big'; text: string }
 export interface Draft {
   id: string; at: number; secs: number; recap: string[]; suggest: string[]; focuses: Entry[]; changes: Change[]
-  wrapup: { who: 'you' | 'momentum'; text: string }[]; busy: 'words' | 'recap' | 'reply' | 'saving' | null; error: string | null; ending?: boolean
+  /** hand: no words, but a focus moved on the screen (service/momentum/call.ts) */
+  wrapup: { who: 'you' | 'momentum'; text: string; hand?: string }[];  busy: 'words' | 'recap' | 'reply' | 'saving' | null; error: string | null; ending?: boolean
 }
 export type Step = 'before' | 'present' | 'reading' | 'recap' | 'wrap' | 'saved'
 
 /** the step a draft is at */
 export function stepOf(d: Draft): Step {
   if (!d.recap.length) return 'reading'
-  return d.ending || d.wrapup.some((w) => w.who === 'you') ? 'wrap' : 'recap'
+  return d.ending || d.wrapup.some((w) => w.who === 'you' && !w.hand) ? 'wrap' : 'recap'
 }
 
 /** a recording's time */

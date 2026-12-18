@@ -26,10 +26,13 @@
 .mctrack{flex:1;min-width:0;height:4px;border-radius:2px;background:var(--control2);overflow:hidden}.mctrack i{display:block;height:100%;background:var(--fg)}
 .mctm{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
 .mcsay p{margin:0 0 12px;color:var(--muted);font-size:18px;line-height:28px;transition:color .3s}.mcsay p.now{color:var(--fg)}.mcsay p.was{color:var(--sub)}
-.mccw>.mcmsgs{min-height:0;padding:0}.mcmsgs .card.mcnow{width:100%;max-width:560px;margin-bottom:8px}
+.mccw>.mcmsgs{min-height:0;padding:0}.mcmsgs .card.mcnow{width:100%;max-width:560px;margin-top:8px;padding:12px 8px 6px;gap:2px}
+.mcnow>.t,.mcnow>.s{display:flex;justify-content:space-between;gap:12px;padding:0 8px 2px}.mchint{color:var(--muted);font-weight:400;font-size:var(--sec)}
+/* fork: the list put in order by hand (web/src/reorder.tsx): the whole row to a mouse, its grip to a finger */
+.mcord{position:relative}.mcord .mcfo{align-items:center;min-height:48px;padding:2px 0 2px 8px;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.mcord .mcfo+.mcfo{box-shadow:0 -1px 0 var(--line)}.mcord .mcfo .n{padding:4px 0}.mcord .mcrk{margin-top:0}.mcord .mcfo[data-dragging]{box-shadow:0 0 0 1px var(--line2),var(--shadow)}
 .mcfo{display:flex;align-items:flex-start;gap:10px;padding:4px 0;color:var(--sub)}.mcfo .n{flex:1;min-width:0;overflow-wrap:anywhere}.mcfo .sp2{color:var(--muted);font-size:var(--sec)}.mcfo>.i{flex:none;margin-top:calc((var(--uil) - 16px)/2)}
 .mcrk{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;margin-top:calc((var(--uil) - 20px)/2);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);color:var(--sub);font-size:12px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
-.mcud{display:flex;flex:none;margin:-4px -8px -4px 0}.mcud .ib:disabled{opacity:.3}
 .mccard{display:grid;gap:8px;margin-top:12px;padding:14px 16px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2)}.mccard .t{font-weight:600}.mccard .s{color:var(--muted)}
 .mcsaved{padding:32px 0 16px}
 .mcsugs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}

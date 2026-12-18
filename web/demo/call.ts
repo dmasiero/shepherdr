@@ -14,14 +14,16 @@ const ONE: Distilled = {
   suggest: ['Their own focus', 'They can wait'],
   bigPicture: [{ id: 'b-2', space: 'garden-app', text: 'Keep it small: it is a hobby until spring.' }, { id: '', space: '', text: 'The phone comes first, everywhere' }],
   over: ['b-1'],
-  focuses: [{ id: 'f-checkout', space: 'shop', text: 'A checkout that works on a phone' }, { id: 'f-search', space: 'shop', text: 'Faster product search' }, { id: 'f-read', space: 'blog', text: 'Posts that are easy to read' }],
+  focuses: [{ id: 'f-checkout', space: 'shop', text: 'A checkout that works on a phone' }, { id: 'f-search', space: 'shop', text: 'Faster product search' }, { id: 'f-read', space: 'blog', text: 'Posts that are easy to read' },
+    { id: '', space: 'shop', text: 'A clear page for returns and refunds' }, { id: '', space: 'notes', text: 'Notes that sync between the phone and the desktop' }, { id: '', space: 'blog', text: 'One newsletter a month, written from the newest posts' }, { id: '', space: 'shop', text: 'Order mails that say when it arrives' }],
   changes: [{ kind: 'off', text: 'Photos of the beds' }, { kind: 'later', text: 'The garden planner waits until spring' }, { kind: 'big', text: 'The phone comes first, everywhere' }],
 }
 function answer(a: Ask): Distilled {
   if (!a.now) return structuredClone(ONE)
   const focuses = structuredClone(a.now.focuses) as Distilled['focuses']
   if (!focuses.some((f) => /Recipe photos/.test(f.text))) focuses.push({ id: '', space: 'blog', text: 'Recipe photos with their real colours' })
-  return { ...structuredClone(ONE), focuses, say: 'The recipe photos are fourth now. This is the list I would save.', suggest: [], changes: [...ONE.changes, { kind: 'new', text: 'Recipe photos with their real colours' }] }
+  const at = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'][focuses.findIndex((f) => /Recipe photos/.test(f.text))] ?? 'last'
+  return { ...structuredClone(ONE), focuses, say: `The recipe photos are on the list, ${at} for now. Anything else, or shall we end the call?`, suggest: [], changes: [...ONE.changes, { kind: 'new', text: 'Recipe photos with their real colours' }] }
 }
 
 let dir = ''

@@ -139,8 +139,9 @@ test("wrap-up and End call: the words in calls/, the result in the memory, the d
   await calls.reply(ID, "Their own, and first");
   expect(asks[1]!.wrapup!.at(-1)).toEqual({ who: "you", text: "Their own, and first" });
   expect(calls.view(ID)!.wrapup.map((w) => w.who)).toEqual(["momentum", "you", "momentum"]);
-  calls.order(ID, [1, 0]);
-  expect(() => calls.order(ID, [0, 0])).toThrow();
+  const own = calls.view(ID)!.focuses[1]!.id;
+  calls.move(ID, { key: own, after: null, before: "f1" });
+  expect(() => calls.move(ID, { key: "gone", after: null, before: null })).toThrow("isn't on the list");
   const r = await calls.end(ID);
   // a typed wrap-up is in the lists already: Claude isn't asked again
   expect(asks.length).toBe(2);
@@ -258,4 +259,99 @@ test("the wrap-up by voice: its own opening, both sides kept, typed words answer
   expect(calls.draft(ID)!.wrapup.slice(1)).toEqual([{ who: "you", text: "Put uploads first" }, { who: "momentum", text: "They're first now." }, { who: "you", text: "And drop renix" }]);
   expect(calls.draft(ID)!.owed).toBe(true);
   expect(told.filter((m) => m.type === "said").length).toBe(3);
+});
+
+const texts = (c: AlignmentCalls) => c.view(ID)!.focuses.map((f) => f.text);
+const four = (): Distilled => ({ ...structuredClone(ONE), focuses: ["A one", "B two", "C three", "D four"].map((text) => ({ id: "", space: "", text })) });
+const key = (c: AlignmentCalls, text: string) => c.view(ID)!.focuses.find((f) => f.text === text)!.id;
+
+test("a row moved by hand while Claude answers: the answer's change and the move are both kept, and Claude reads of it", async () => {
+  let go = () => {}, asked: Ask[] = [];
+  const { calls } = room({ distil: async (a) => {
+    asked.push(structuredClone(a));
+    if (!a.now) return four();
+    await new Promise<void>((r) => { go = r; });
+    // the list as it was asked, without B and with a new one first; ids left out, as a model may
+    return { ...four(), focuses: [{ id: "", space: "", text: "E new" }, ...(a.now.focuses as any[]).filter((f) => f.text !== "B two").map((f) => ({ ...f, id: "" }))], say: "B is off." };
+  } });
+  await calls.present(ID, { secs: 60 }, sound());
+  await idle(calls);
+  const d = key(calls, "D four");
+  const answer = calls.reply(ID, "Drop B, add E");
+  await until(() => asked.length === 2);
+  calls.move(ID, { key: d, after: key(calls, "A one"), before: key(calls, "B two") });
+  expect(texts(calls)).toEqual(["A one", "D four", "B two", "C three"]);
+  go();
+  await answer;
+  expect(texts(calls)).toEqual(["E new", "A one", "D four", "C three"]);
+  expect(calls.view(ID)!.focuses.find((f) => f.text === "D four")!.id).toBe(d);
+  // all that was said is taken in: the move by itself owes Claude nothing
+  expect(calls.view(ID)!.owed).toBe(false);
+  const hand = calls.view(ID)!.wrapup.filter((w) => w.hand);
+  expect(hand).toEqual([{ who: "you", hand: d, text: '(by hand, on the screen) I moved "D four" to right after "A one".' }]);
+  // the same one moved on is one line, where it ended
+  calls.move(ID, { key: d, after: null, before: key(calls, "E new") });
+  calls.move(ID, { key: d, after: key(calls, "C three"), before: null });
+  expect(calls.view(ID)!.wrapup.filter((w) => w.hand).length).toBe(2);
+  expect(askWords({ ...asked[1]!, wrapup: calls.view(ID)!.wrapup })).toContain('Person: (by hand, on the screen) I moved "D four" to right after "C three".');
+});
+
+test("the voice's own changes to the list: by words or number, unclear ones change nothing", async () => {
+  const { calls } = room({ distil: async () => four() });
+  await calls.present(ID, { secs: 60 }, sound());
+  await idle(calls);
+  expect(calls.listChange(ID, { do: "remove", focus: "b two" }).result).toContain("1. A one\n2. C three\n3. D four");
+  calls.listChange(ID, { do: "move", focus: "the four", to: 1 });
+  expect(texts(calls)).toEqual(["D four", "A one", "C three"]);
+  calls.listChange(ID, { do: "add", text: "E new", to: 2 });
+  calls.listChange(ID, { do: "reword", focus: "3", text: "A better one" });
+  calls.listChange(ID, { do: "move", focus: "D four", to: 99 });
+  expect(texts(calls)).toEqual(["E new", "A better one", "C three", "D four"]);
+  for (const p of [{ do: "remove", focus: "something else" }, { do: "move", focus: "C three" }, { do: "add" }, { do: "sort" }, {}]) expect(calls.listChange(ID, p)).toMatchObject({ error: true });
+  expect(texts(calls).length).toBe(4);
+});
+
+test("a wrap-up by voice: a drag tells the voice the new order without making it talk, and its own change keeps the drag", async () => {
+  const { calls } = room({ distil: async () => four() });
+  await calls.present(ID, { secs: 60 }, sound());
+  await idle(calls);
+  const heard: any[] = [];
+  let say = (_: object) => {};
+  const dial = voice((m, send) => { heard.push(m); say = send; });
+  const io: any = { snap: () => null };
+  const told: any[] = [];
+  const c = voiceCall({} as any, { io, hear: { snap: () => null, view: () => null, follow: () => ({ stop() {} }) }, where: {} as any, dial, log: () => {},
+    talk: { opening: () => calls.wrapOpening(ID), said: (who, t) => calls.heard(ID, who, t), list: (p) => calls.listChange(ID, p), follow: (t) => calls.follow(ID, t), now: () => calls.listNow(ID) } },
+    { send: (x) => { if (typeof x === "string") told.push(JSON.parse(x)); }, close() {} });
+  await until(() => heard.length);
+  const prompt = heard[0].conversation_config_override.agent.prompt.prompt;
+  expect(prompt).toContain("never read the order out");
+  expect(prompt).not.toContain("say the order once");
+  // two moves close together: one quiet note, with the order after both
+  calls.move(ID, { key: key(calls, "D four"), after: null, before: key(calls, "A one") });
+  calls.move(ID, { key: key(calls, "C three"), after: key(calls, "D four"), before: key(calls, "A one") });
+  await until(() => heard.length === 2);
+  expect(heard[1].type).toBe("contextual_update");
+  expect(heard[1].text).toContain("1. D four\n2. C three\n3. A one\n4. B two");
+  // what was heard before the drag, done after it: one change, not a whole list that would undo the drag
+  say({ type: "client_tool_call", client_tool_call: { tool_name: "focus_list", tool_call_id: "t2", parameters: { do: "remove", focus: "A one" } } });
+  await until(() => heard.length === 3);
+  expect(heard[2]).toMatchObject({ type: "client_tool_result", tool_call_id: "t2", is_error: false });
+  expect(texts(calls)).toEqual(["D four", "C three", "B two"]);
+  // a move, then words typed at once: the voice knows of the move first
+  calls.move(ID, { key: key(calls, "B two"), after: null, before: key(calls, "D four") });
+  c.message(JSON.stringify({ type: "say", text: "Anything else?" }));
+  await until(() => heard.length === 5);
+  expect(heard.slice(3).map((m) => m.type)).toEqual(["contextual_update", "user_message"]);
+  expect(heard.filter((m) => m.type === "user_message").length).toBe(1);
+  c.end();
+  // the call is over: nobody is told any more
+  calls.move(ID, { key: key(calls, "B two"), after: key(calls, "C three"), before: null });
+  await Bun.sleep(350);
+  expect(heard.length).toBe(5);
+});
+
+test("replies say what changed, never the order", () => {
+  const argv = claudeArgv("claude");
+  expect(argv[argv.indexOf("--system-prompt") + 1]).toContain("Never say the order or go through the list");
 });

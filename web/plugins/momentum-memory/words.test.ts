@@ -4,7 +4,7 @@ import type { Focus, Memory, Run } from '@shared/momentum.ts'
 import type { Task } from '@shared/types.ts'
 import { reorder } from '../../../service/momentum/memory.ts'
 import { snapshot, tasks } from '../../demo/data.ts'
-import { byFocus, dayOf, hours, leftWords, pieceState, runWhen, sourceOf, standing, stopWords, taskFor, traded } from './words.ts'
+import { byFocus, dayOf, hours, leftWords, pieceState, runWhen, sourceOf, standing, ranked, stopWords, taskFor } from './words.ts'
 
 const now = new Date(2026, 11, 17, 18).getTime()
 const at = (m: number, d: number, h = 12, min = 0) => new Date(2026, m - 1, d, h, min).getTime()
@@ -31,12 +31,14 @@ test('a piece finds its task by machine and ref, and stands as the task does now
   expect(['Ready', 'question', 'done', 'limit', 'working', 'queued'].map((status) => pieceState({ status }))).toEqual(['ready', 'ask', 'done', 'stopped', 'working', 'next'])
 })
 
-test('up and down both ask for the order that comes out of it', () => {
+test('a new order shows as the service will keep it, one space alone too', () => {
   const [a, b, c] = [focus('a', 1), focus('b', 2), focus('c', 3)]
-  expect([traded(b, a), traded(b, c)]).toEqual([['b', 'a'], ['c', 'b']])
   const m = (): Memory => ({ version: 1, updated: 0, bigPicture: [], focuses: [{ ...a }, { ...b }, { ...c }] })
-  expect(reorder(m(), traded(b, a)).focuses.map((f) => f.id)).toEqual(['b', 'a', 'c'])
-  expect(reorder(m(), traded(b, c)).focuses.map((f) => f.id)).toEqual(['a', 'c', 'b'])
+  for (const ids of [['b', 'a', 'c'], ['c', 'a', 'b'], ['c', 'a'], ['gone', 'c', 'b']]) {
+    const want = reorder(m(), ids).focuses
+    expect(ranked(m().focuses, ids).map((f) => [f.id, f.rank])).toEqual(want.map((f) => [f.id, f.rank]))
+  }
+  expect(ranked(m().focuses, ['c', 'a']).map((f) => f.id)).toEqual(['c', 'b', 'a'])
 })
 
 test('a run in words', () => {

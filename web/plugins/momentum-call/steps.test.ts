@@ -8,6 +8,8 @@ test('a kept call opens where it was', () => {
   expect(stepOf(d())).toBe('recap')
   expect(stepOf(d({ wrapup: [{ who: 'momentum', text: 'q' }, { who: 'you', text: 'a' }] }))).toBe('wrap')
   expect(stepOf(d({ ending: true }))).toBe('wrap')
+  // a focus moved in the recap is no answer yet
+  expect(stepOf(d({ wrapup: [{ who: 'momentum', text: 'q' }, { who: 'you', text: 'I moved it', hand: 'f1' }] }))).toBe('recap')
 })
 test('the paragraph being said follows how far the sound is', () => {
   const r = ['x'.repeat(10), 'x'.repeat(30), 'x'.repeat(60)]
