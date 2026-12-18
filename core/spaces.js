@@ -120,6 +120,9 @@ export function tildeOf(spaces, home) {
   return there.find((s) => s.id === TILDE) ?? [...there].sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))[0] ?? null;
 }
 // What the service answers when Everything would be removed or archived (voice says its own).
+// fork: (Momentum space) the space Momentum's runs are led from: its id, with a folder of its own (service/momentum/state.ts)
+export const MOMENTUM = "momentum";
+export const MOMENTUM_STAYS = "Momentum's space can't be renamed, moved, archived or removed. Switch Momentum off in Settings › Plugins to put it away.";
 export const EVERYTHING_STAYS = "Everything is the root chat, so it can't be removed or archived.";
 export function spaceName(s, { at = s?.folder, repo = null, home = null, named = true } = {}) {
   if ((named && s?.name && s.name !== "~") || !at) return s?.name && s.name !== "~" ? s.name : "Home";

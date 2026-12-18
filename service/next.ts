@@ -6,7 +6,7 @@
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
 import { HOME } from "./paths.ts";
 import { oldNamesLeft } from "./old-names.ts";
-import { everythingOf, sameFolder } from "../core/spaces.js";
+import { everythingOf, MOMENTUM, sameFolder } from "../core/spaces.js";
 import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
 import * as SC from "../core/settings.js";
@@ -347,6 +347,8 @@ export interface Facts {
   waiting?: string[];
   /** every schedule as shepherdr-task keeps it (its list's folder and machine with it) */
   schedules?: any[];
+  /** fork: (Momentum space) a run is at work now */
+  momentumAtWork?: boolean;
 }
 
 function taskPick(task: any, defaults: AgentPick): AgentPick {
@@ -432,7 +434,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const plans = f.config.plans;
   // a machine is named by its own name, this one too (never "This computer": the app is opened from other devices)
   const machines = snap.machines.map((m) => (m.here && (m.name === "This computer" || !m.name) ? { ...m, name: f.hostName || m.machine } : m));
-  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans), off: offPlugins() };
+  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), ...(spaceOf.has(MOMENTUM) ? { momentum: MOMENTUM, ...(f.momentumAtWork ? { momentumAtWork: true } : {}) } : {}), config: f.config, warnings: warningsOf(snap, plans), off: offPlugins() };
 }
 
 /* ---------- schedules ---------- */

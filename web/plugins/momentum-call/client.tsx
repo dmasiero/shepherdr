@@ -9,7 +9,7 @@ import { Btn, cx, Hd, I, IB, useGrow, useScrolled } from '@client/ui.tsx'
 import { Wave } from '@client/wave.tsx'
 import type { IconName } from '@client/icons.ts'
 import { titleOf } from '@shared/momentum.ts'
-import { isEverything } from '@shared/view.ts'
+import { isEverything, isMomentum } from '@shared/view.ts'
 import { addNote, again, done, end, going, leave, micSample, more, move, open, pause, record, reply, setMode, talk, throwAway, useFlow, useSecs, watch, wrapUp, type Flow } from './flow.ts'
 import { mmss, saying, type Change } from './steps.ts'
 import './call.css'
@@ -297,7 +297,7 @@ export default definePlugin({
     reg.overlays.push(Full)
     reg.commands.push({ id: 'momentum.call.start', get title() { return going() ? 'Continue your Alignment Call' : 'Start an Alignment Call' }, area: 'Voice', icon: 'mic', words: 'momentum alignment call focus direction talk record', run: open })
     // from Everything's own menu too: the round button beside its box stays the one-tap voice call
-    reg.spaceMenu.push({ order: 5, rows: (place, head) => { const s = getState().snap; return head && s && isEverything(s, place.id) ? [{ icon: 'mic', label: going() ? 'Continue your Alignment Call' : 'Alignment Call', run: open }] : [] } })
+    reg.spaceMenu.push({ order: 5, rows: (place, head) => { const s = getState().snap; return s && ((head && isEverything(s, place.id)) || isMomentum(s, place.id)) ? [{ icon: 'mic', label: going() ? 'Continue your Alignment Call' : 'Alignment Call', run: open }] : [] } })
     if (typeof window !== 'undefined') watch()
   },
 })

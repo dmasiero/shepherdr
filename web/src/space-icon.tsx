@@ -5,7 +5,7 @@
 // on, never the file as sent), then checked again by the service (core/space-icon.js).
 import { useRef, type ReactNode } from 'react'
 import type { Snapshot } from '@shared/types.ts'
-import { isEverything } from '@shared/view.ts'
+import { isEverything, isMomentum } from '@shared/view.ts'
 import { ICON_MAX, isPicture } from '@core/space-icon.js'
 import { All } from '@plugins/reactions/all.tsx'
 import { notice, type MenuRow } from './kernel.ts'
@@ -19,7 +19,8 @@ export const ICON_PX = 96
 const TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif', 'image/heic', 'image/heif']
 
 /** an icon as it shows: a picture, an emoji, or the glyph (`root`: Everything's layers). `c`: s16 for the header. */
-export function Glyph({ icon, root, c }: { icon?: string | null; root?: boolean; c?: string }) {
+export function Glyph({ icon, root, momentum, c }: { icon?: string | null; root?: boolean; momentum?: boolean; c?: string }) {
+  if (momentum) return <I n="momentum" c={c} /> // fork: (Momentum space) always its own sign
   if (icon && isPicture(icon)) return <img className={cx('sic', 'pic', c)} src={icon} alt="" aria-hidden="true" draggable={false} />
   if (icon) return <span className={cx('sic', c)} aria-hidden="true">{icon}</span>
   return <I n={root ? 'layers' : 'hash'} c={c} />
@@ -28,7 +29,7 @@ export function Glyph({ icon, root, c }: { icon?: string | null; root?: boolean;
 /** a space's icon by its id */
 export function SpaceIcon({ snap, id, c }: { snap: Snapshot; id: string; c?: string }) {
   const p = snap.places.find((x) => x.id === id)
-  return <Glyph icon={p?.emoji} root={isEverything(snap, id)} c={c} />
+  return <Glyph icon={p?.emoji} root={isEverything(snap, id)} momentum={isMomentum(snap, id)} c={c} />
 }
 
 /** a picture made square (its middle), ICON_PX a side, as a data: URL: WebP where the browser writes it, else PNG,

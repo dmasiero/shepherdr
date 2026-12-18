@@ -4,7 +4,7 @@
 // and the memory are their own plugins', run by command, and a row whose command isn't there hides.
 import './momentum.css'
 import { useEffect } from 'react'
-import { definePlugin, dismissNotice, notice, openArtifact, openSettings, openTask, registry, setUI, useSnap, useUI, type Command, type Thread } from '@client/kernel.ts'
+import { definePlugin, dismissNotice, getState, go, notice, openArtifact, openSettings, openTask, registry, setUI, useSnap, useUI, type Command, type Thread } from '@client/kernel.ts'
 import { available } from '@client/commands.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { SRow } from '@client/settings.tsx'
@@ -12,7 +12,8 @@ import { Btn, I, IB, Row, Seg, Tgl } from '@client/ui.tsx'
 import { open as openOf, TaskAgentSummary } from '@plugins/tasks/client.tsx'
 import { taskFor } from '@plugins/momentum-memory/words.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
-import { etaOf, taskLine } from '@shared/view.ts'
+import type { Snapshot } from '@shared/types.ts'
+import { etaOf, isMomentum, momentumSpace, taskLine } from '@shared/view.ts'
 import { bannerWords, canRun, dayWords, navWords, openPieces, pieceLine, showBanner, statusWords, when, type Budget, type MomentumPiece, type MomentumShown, type MomentumState, type MomentumStatus } from '@shared/momentum-switch.ts'
 import { current, refreshAlign, tap, useMomentum, type Align } from './store.ts'
 
@@ -115,18 +116,26 @@ function BudgetSeg({ now }: { now: MomentumShown }) {
 }
 const upTo = (now: MomentumShown) => { const b = now.budgets[now.state.budget]; return `Up to ${b.pieces} pieces and ${b.hours} agent-hours a run` }
 
-/** the call, the memory and the last run's report (the memory page's, else the page the run published), where they are there */
-function useLinks(now: MomentumShown | null, close: () => void) {
-  const snap = useSnap()
-  const go = (f: () => void) => () => { close(); f() }
-  const call = registry.commands.find((c) => c.id === 'momentum.call.start')
-  const start = command('momentum.call.start'), memory = command('momentum.memory.open'), report = command('momentum.run.open')
+/** the memory and the last run's report (the memory page's, else the page the run published), where they are there */
+function linksOf(now: MomentumShown | null, snap: Snapshot | null) {
+  const memory = command('momentum.memory.open'), report = command('momentum.run.open')
   const run = now && (now.state.status === 'limit' ? now.run ?? now.last : now.last)
   const page = run?.page && snap?.artifacts?.some((a) => a.id === run.page) ? run.page : null
   return {
+    memory: memory && (() => memory()),
+    last: run && (report || page) ? { when: when(run.ended ?? run.started), run: () => (report ? report(run.id) : openArtifact(page!)) } : null,
+  }
+}
+/** the same with the call, each closing what it was tapped in */
+function useLinks(now: MomentumShown | null, close: () => void) {
+  const snap = useSnap()
+  const go = (f: () => void) => () => { close(); f() }
+  const call = registry.commands.find((c) => c.id === 'momentum.call.start'), start = command('momentum.call.start')
+  const { memory, last } = linksOf(now, snap)
+  return {
     call: start && { label: call!.title.startsWith('Continue') ? 'Continue your call' : 'Start an Alignment Call', run: go(() => start()) },
-    memory: memory && { run: go(() => memory()) },
-    last: run && (report || page) ? { when: when(run.ended ?? run.started), run: go(() => (report ? report(run.id) : openArtifact(page!))) } : null,
+    memory: memory && { run: go(memory) },
+    last: last && { when: last.when, run: go(last.run) },
   }
 }
 
@@ -188,7 +197,9 @@ function Page() {
   const { state: s, run } = now
   const w = wordsNow(now, busy)
   const live = liveNow(s)
-  const lead = live && run?.lead && !run.pieces.length && snap ? taskFor(snap, run.lead.task) : undefined
+  const led = live && run?.lead && !run.pieces.length ? run.lead : undefined
+  const lead = led && !led.chat && snap ? taskFor(snap, led.task) : undefined
+  const space = led?.chat && snap ? momentumSpace(snap) : undefined // fork: (Momentum space) it chooses in its chat
   const open = align?.focuses.length ?? 0
   const row = (icon: 'mic' | 'layers' | 'doc', label: string, sub: string | undefined, go: () => void) => <Row icon={icon} label={label} sub={sub} end={<I n="right" c="s16" />} onClick={go} />
   return (
@@ -196,9 +207,10 @@ function Page() {
       <SRow label={<>Work while I’m away<small>{live ? w.title : `${w.title}. ${w.text}`}</small></>}><Switch now={now} /></SRow>
       {live ? <SRow wrap label={<small>{w.text}</small>}><span className="macts"><ActBtn s={s} small /></span></SRow>
         : <SRow label={<>{s.limit ? 'Start again' : 'Start one now'}<small>{s.limit ? 'After a limit, only you do this' : `One run right away${s.on ? '' : '. The switch stays off'}`}</small></>}><ActBtn s={s} small /></SRow>}
-      {live && (!!run?.pieces.length || lead) && (
+      {live && (!!run?.pieces.length || lead || space) && (
         <div className="mrows">
           {run!.pieces.map((p) => <Piece key={p.task} p={p} align={align} close={closeSettings} />)}
+          {space && <Row icon="momentum" label="Choosing what to work on" sub="In Momentum’s chat" end={<I n="right" c="s16" />} onClick={() => { closeSettings(); go(space.id) }} />}
           {lead && (
             <button type="button" className="row row2 tk" onClick={() => { closeSettings(); openTask(lead.id) }}>
               <StatusIcon t={lead} time="none" />
@@ -262,6 +274,17 @@ export default definePlugin({
     reg.phoneBar.push({ order: 10, View: Pill })
     reg.settings.push({ name: 'Momentum', icon: 'momentum', order: 10, after: 'Tasks', scope: 'all', View: Page, Value: PageValue })
     reg.aboveBox.push({ order: 20, View: Banner })
+    // fork: (Momentum space) its own menu: the memory, the last run and its settings (the call's plugin adds the call)
+    reg.spaceMenu.push({ order: 6, rows: (place) => {
+      const { snap } = getState(), { now } = current()
+      if (!snap || !isMomentum(snap, place.id)) return []
+      const { memory, last } = linksOf(now, snap)
+      return [
+        ...(memory ? [{ icon: 'layers' as const, label: 'Memory', run: memory }] : []),
+        ...(last ? [{ icon: 'doc' as const, label: `Last run, ${last.when}`, run: last.run }] : []),
+        { icon: 'gear' as const, label: 'Momentum settings', run: () => openSettings('all', 'Momentum') },
+      ]
+    } })
     reg.commands.push({ id: 'momentum.open', title: 'Momentum', area: 'Go to', icon: 'momentum', words: 'away night run budget pause resume switch', run: openMomentum })
     // not heard from Momentum yet: offered, and its refusal comes in words
     reg.commands.push({ id: 'momentum.run-now', title: 'Run Momentum now', area: 'General', icon: 'play', words: 'start manual away begin', when: () => { const { now, busy } = current(); return !busy && (!now || canRun(now.state)) }, run: () => {

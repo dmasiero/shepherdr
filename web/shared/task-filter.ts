@@ -2,7 +2,7 @@
 // Space, State, Repo), each a multi-select where nothing picked means all. Two quick
 // choices beside them: "This space only" (follows the space you are in) and "Hide done". Kept on this device.
 import type { Snapshot, Task } from './types.ts'
-import { isEverything, machineLabel, reposOf, spaceLabel, taskInSpace, tstate, workKey } from './view.ts'
+import { isEverything, machineLabel, reposOf, spaceLabel, taskInSpace, tstate, workKey, isMomentum } from './view.ts'
 
 /** the states the filter offers, in the order the person reads them */
 export const STATES = ['needs', 'working', 'ready', 'next', 'scheduled', 'stopped', 'done', 'archived'] as const
@@ -65,21 +65,23 @@ export const GROUPS: Group[] = [
 const doneLike = (t: Task) => ['done', 'archived'].includes(tstate(t))
 
 /** "This space only" applies: it is on and you are in a space, not Everything */
-export const hereOn = (snap: Snapshot, f: TaskFilter, at: string) => f.here && !!at && !isEverything(snap, at)
+export const hereOn = (snap: Snapshot, f: TaskFilter, at: string) => isMomentum(snap, at) || (f.here && !!at && !isEverything(snap, at))
 
 /** the tasks the panel lists */
 export function filterTasks(snap: Snapshot, f: TaskFilter, at: string): Task[] {
   const here = hereOn(snap, f, at)
-  return snap.tasks.filter(
+  const list = snap.tasks.filter(
     (t) => (!here || taskInSpace(t, at)) && !(f.hideDone && doneLike(t)) && GROUPS.every((g) => !f[g.key].length || f[g.key].includes(g.of(snap, t))),
   )
+  // fork: (Momentum space) the pieces of its runs, wherever they work, the latest run's first
+  return isMomentum(snap, at) ? list.sort((a, b) => (b.momentumRun ?? '').localeCompare(a.momentumRun ?? '')) : list
 }
 
 /** the Tasks button's number: what needs you among the tasks the list shows */
 export const filterCount = (snap: Snapshot, f: TaskFilter, at: string) => filterTasks(snap, f, at).filter((t) => ['ask', 'ready'].includes(tstate(t))).length
 
 /** a filter is on: anything picked, or a quick choice that applies here */
-export const filterOn = (snap: Snapshot, f: TaskFilter, at: string) => hereOn(snap, f, at) || f.hideDone || GROUPS.some((g) => f[g.key].length > 0)
+export const filterOn = (snap: Snapshot, f: TaskFilter, at: string) => (hereOn(snap, f, at) && !isMomentum(snap, at)) || f.hideDone || GROUPS.some((g) => f[g.key].length > 0)
 
 /** the choices of a group, from the tasks there are (a choice picked before stays, so it can be taken off). Never a
  *  blank one: a task whose space was removed has no space (the service gives it ''), and it made a row with no name. */
@@ -133,7 +135,7 @@ const STATE_ICON: Record<FState, Chip['icon']> = { needs: 'ask', working: 'worki
 
 export function chipsOf(snap: Snapshot, f: TaskFilter, at: string): Chip[] {
   const out: Chip[] = []
-  if (hereOn(snap, f, at)) out.push({ key: 'here', label: `${spaceLabel(snap, at)} only`, icon: 'hash', off: (x) => ({ ...x, here: false }) })
+  if (hereOn(snap, f, at) && !isMomentum(snap, at)) out.push({ key: 'here', label: `${spaceLabel(snap, at)} only`, icon: 'hash', off: (x) => ({ ...x, here: false }) })
   if (f.hideDone) out.push({ key: 'hideDone', label: 'Done hidden', icon: 'check', off: (x) => ({ ...x, hideDone: false }) })
   for (const id of f.state) out.push({ key: `state:${id}`, label: STATE_WORDS[id as FState] ?? id, icon: STATE_ICON[id as FState] ?? 'check', off: (x) => toggle(x, 'state', id) })
   for (const id of f.machine) out.push({ key: `machine:${id}`, label: machineLabel(snap, id), icon: 'server', off: (x) => toggle(x, 'machine', id) })

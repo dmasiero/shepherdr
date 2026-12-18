@@ -256,7 +256,7 @@ export function spacesOf(snap: any): Space[] {
   for (const t of snap.tasks ?? []) if (t.place && typeof t.at === "number") newest.set(t.place, Math.max(newest.get(t.place) ?? 0, t.at));
   const out: Space[] = [];
   for (const p of snap.places ?? []) {
-    if (p.archived || !p.chat || !p.id) continue;
+    if (p.archived || !p.chat || !p.id || p.id === snap.momentum) continue; // fork: (Momentum space) no task starts there
     const used = Math.floor(Math.max(Number(p.changedAt) || 0, newest.get(p.id) ?? 0) / 60_000) * 60_000;
     out.push({ id: p.id, name: p.name ?? "", machine: p.machine ?? null, chat: p.chat, ...(used ? { used } : {}), ...(p.home ? { home: true as const } : {}) });
   }

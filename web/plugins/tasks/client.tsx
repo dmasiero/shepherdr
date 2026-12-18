@@ -16,7 +16,7 @@ import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
 import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
-import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskLine, taskWhen, tasksIn, tstate, workKey, workName, workWords, type Repo } from '@shared/view.ts'
+import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskLine, taskWhen, tasksIn, tstate, workKey, workName, workWords, type Repo, isMomentum } from '@shared/view.ts'
 import { DoneRow } from '@plugins/chat/cards.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { readable, words as saidWords } from '@core/accept.js'
@@ -635,6 +635,7 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
     return n.question?.queued && task ? [{ task, question: n.question }] : []
   })
   const groups = nowGroups(filtered, alerts).filter((g) => g.tasks.length || (g.name === 'Needs you' && queued.length))
+  if (!groups.length && isMomentum(snap, place) && !filterOn(snap, f, place)) return <Empty>No pieces yet. What Momentum’s runs start shows here, whichever space it is in.</Empty> // fork: (Momentum space)
   if (!groups.length)
     return snap.tasks.length ? (
       <>
@@ -705,7 +706,7 @@ function FilterMenu() {
     return () => ro?.disconnect()
   })
   if (!snap) return null
-  const inSpace = !!at && !isEverything(snap, at)
+  const inSpace = !!at && !isEverything(snap, at) && !isMomentum(snap, at)
   const machines = new Set(snap.machines.map((m) => m.machine)).size > 1
   const check = (key: string, label: ReactNode, on: boolean, run: () => void, n?: number) => (
     <Row key={key} lead={<Tick on={on} />} label={label} value={n ? String(n) : undefined} role="menuitemcheckbox" aria-checked={on} onClick={run} />

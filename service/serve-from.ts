@@ -141,7 +141,7 @@ if ((record?.id ?? me.id) !== toId && (was === null || connected.includes(was)))
     if (!("pushed_from" in f)) await writeSettingsOn(JSON.stringify({ ...relocateSettings(f, move), version: 1 }, null, 2) + "\n", to);
   }
   // each where herdr-core reads it on that machine ($XDG_CONFIG_HOME's when set: #1182)
-  for (const t of ["assistant.md", "worker.md", "reviewer.md"]) {
+  for (const t of ["assistant.md", "worker.md", "reviewer.md", "momentum.md"]) {
     const r = await exec(["sh", "-c", TEMPLATES_SH + 'f="$SHEP_TEMPLATES/$1"; [ -e "$f" ] || exit 3; cat "$f"', "sh", t], was);
     if (r.code === 3) continue;
     if (r.code !== 0) fail(`couldn't read ${t} on ${was ?? "this machine"}`);

@@ -396,6 +396,8 @@ export interface Task {
   asked?: string
   /** SHEP-325: the other spaces whose Tasks hold it besides `place`: those working in its folder on its machine */
   also?: string[]
+  /** fork: (Momentum space) the Momentum run it is a piece of (a later run's id sorts after) */
+  momentumRun?: string
 }
 
 /** An automation as a project's Tasks lists it: its name, when it runs, the task it adds */
@@ -1334,6 +1336,9 @@ export interface Snapshot {
   screens?: Record<string, ScreenInfo>
   /** 3.2: what Settings shows, for everything and for each space that set its own */
   config?: Config
+  /** fork: (Momentum space) the id of the space Momentum's runs are led from, while its plugin is on; and whether one is at work */
+  momentum?: string
+  momentumAtWork?: boolean
   /** 3.2: the root space's id: one agent in a home folder on the serving machine */
   everything?: string
   /** 3.2: warnings for the line above Everything's message box: a plan over 75%, a machine running low or out of reach */

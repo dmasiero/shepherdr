@@ -9,7 +9,7 @@ import type { AgentPick, Need, Snapshot, Task, Place } from "../web/shared/types
 import { ACTS, ASK_FIRST, navWords, REPLY_MAX, SETTINGS } from "../core/voice.js";
 import { screenParams, screenWords } from "../core/screen.js";
 import { planRows, windowWords, whyWords, healthWords } from "../core/machines.js";
-import { artifactsIn, everything, isEverything, isTilde, listOf, machineLabel, machineWarn, needsCount, nowGroups, onBranch, scheduleLine, schedulesOf, spaceLabel, spacesOf, etaOf, leftWords, statusWord, taskInSpace, taskLine, taskWhen, tstate, unreachable, whereWords } from "../web/shared/view.ts";
+import { artifactsIn, everything, isEverything, isTilde, listOf, machineLabel, machineWarn, needsCount, nowGroups, onBranch, scheduleLine, schedulesOf, spaceLabel, spacesOf, etaOf, leftWords, statusWord, taskInSpace, taskLine, taskWhen, tstate, unreachable, whereWords, isMomentum, momentumSpace } from "../web/shared/view.ts";
 import { SOURCES, scrub, render, at, search, segments, type SourceArgs } from "./voice-data.ts";
 import { lookPage, type PageRead } from "./voice-page.ts";
 
@@ -139,7 +139,8 @@ const titled = (t: Task, n = 80) => `"${cut(t.name, n)}"`;
 /** the spaces the app lists: Everything, then every space (each other machine's home space among them, shown as ~) */
 function appSpaces(snap: Snapshot): Place[] {
   const ev = everything(snap);
-  return [...(ev ? [ev] : []), ...spacesOf(snap)];
+  const mo = momentumSpace(snap); // fork: (Momentum space)
+  return [...(mo ? [mo] : []), ...(ev ? [ev] : []), ...spacesOf(snap)];
 }
 const taskOfChat = (snap: Snapshot, key: string) => (key.endsWith("/worker") ? snap.tasks.find((t) => t.id === key.slice(0, -7)) ?? null : snap.tasks.find((t) => t.agent?.chat === key) ?? null);
 const placeOfChat = (snap: Snapshot, key: string) => snap.places.find((p) => p.chat === key) ?? null;
@@ -212,6 +213,8 @@ export function spacesSaid(snap: Snapshot, id: unknown, where: Where): Place[] {
   const want = norm(id);
   const ev = everything(snap);
   if (ev && /^(everything|everythingchat|theeverythingchat|home|root|mainchat|shepherdr)$/.test(want.replace(/^the/, ""))) return [ev];
+  const mo = momentumSpace(snap); // fork: (Momentum space)
+  if (mo && /^momentum(chat|space)?$/.test(want.replace(/^the/, ""))) return [mo];
   const all = spacesOf(snap);
   const exact = all.filter((p) => norm(p.id) === want || norm(p.id.split("/").pop()) === want);
   if (exact.length === 1) return exact;
@@ -388,6 +391,8 @@ function lookSpaces(snap: Snapshot) {
     return [n ? `${n} ${n === 1 ? "needs" : "need"} you` : "", w ? `${w} working` : ""].filter(Boolean).join(", ");
   };
   const ev = everything(snap);
+  const mo = momentumSpace(snap); // fork: (Momentum space)
+  if (mo) out.push(`Momentum, where its runs are led from${counts(mo.id) ? `: ${counts(mo.id)}` : ""}.`);
   if (ev) { const n = needsCount(snap); out.push(`Everything, the root chat${n ? `: ${n} ${n === 1 ? "needs" : "need"} you in all` : ""}.`); }
   for (const m of listOf(snap, "Active")) {
     const rows = [...m.groups.flatMap((g) => g.spaces), ...m.spaces].map((p) => `${isTilde(snap, p) ? "its home space (~)" : `#${p.name}`}${counts(p.id) ? `: ${counts(p.id)}` : ""}`);
@@ -935,6 +940,7 @@ async function act(snap: Snapshot, where: Where, io: VoiceIO, p: any, id: string
     const hits = spacesSaid(snap, id, where);
     if (hits.length !== 1) return isHere(id) && !hits.length ? fail("Which space?") : which(snap, hits, id);
     const sp = hits[0], n = label(snap, sp.id);
+    if (isMomentum(snap, sp.id)) return fail("Momentum's space stays where it is: it can't be renamed, archived or removed."); // fork: (Momentum space)
     if (isEverything(snap, sp.id)) return fail("Everything is the root chat: it can't be renamed, archived or removed.");
     const working = snap.tasks.filter((t) => taskInSpace(t, sp.id) && tstate(t) === "working").length;
     const stops = `${working ? `Its ${working} working task${working === 1 ? " stops" : "s stop"}, and its` : "Its"} schedules stop.`;

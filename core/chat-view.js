@@ -270,6 +270,9 @@ export function literal(text) {
 // agent was started from a template (a coordinator), as a handoff, or for a task (shepherdr-task); and any message
 // another agent sent with hc. i: its place in the conversation; start: the first byte read (0: the log's start).
 // first: where the session's first message is in the conversation (firstUser()).
+// fork: (Momentum space) a run's first message as its one quiet line (core/chat-log.js runOf)
+export const runLabel = (run) => (run.again ? "Run carried on · a fresh agent took it up" : `Run started · ${run.why === "manual" ? "Run now" : "you were away"}`);
+
 export function briefLabel(x, i, { start = null, template = null, task = false, sender = (f) => f, machineName = (m) => m, here = null, first = 0 } = {}) {
   if (x.from) return `Message from ${fromName(x, sender, { machineName, here })}`;
   if (i !== first || start !== 0) return null;

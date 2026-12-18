@@ -203,6 +203,8 @@ export class Model {
   }
 
   private carrying = false;
+  /** fork: (Momentum space) its folder while its plugin is on, else null (main.ts): its space is there only then */
+  momentum: (() => string | null) | null = null;
   /** The Herdr window's spaces, carried over once per machine (service/carry-over.ts): each machine not in the marker
    *  yet has its "herdr-app" document read (this computer's, and every connected machine's: one that is offline now is
    *  done when it first connects), its spaces go into the own list, and it is never read again. */
@@ -222,6 +224,17 @@ export class Model {
         await this.own.update((v) => {
           const list: any[] = Array.isArray(v.spaces) ? (v.spaces as any[]) : [];
           return S.everythingOf(list, HOME) ? v : { ...v, spaces: [{ id: "home", name: "Home", folder: HOME, machine: null, at: Date.now() }, ...list] };
+        });
+      } catch {} finally { this.carrying = false; }
+    }
+    // fork: (Momentum space) Momentum's, beside Everything: made once its plugin is on, kept in the list when it is off
+    const runsIn = this.momentum?.();
+    if (runsIn && Array.isArray(done) && done.includes("") && !own.some((x) => x?.id === S.MOMENTUM && !x.machine)) {
+      this.carrying = true;
+      try {
+        await this.own.update((v) => {
+          const list: any[] = Array.isArray(v.spaces) ? (v.spaces as any[]) : [];
+          return list.some((x) => x?.id === S.MOMENTUM && !x.machine) ? v : { ...v, spaces: [...list, { id: S.MOMENTUM, name: "Momentum", folder: runsIn, machine: null, at: Date.now() }] };
         });
       } catch {} finally { this.carrying = false; }
     }
@@ -398,7 +411,9 @@ export class Model {
     const bar = sidebarOf(this.value("spaces-chat"));
     // the spaces: the service's own list (shared "spaces"), each machine's in the order the person dragged them into
     // (core/spaces.js inOrder), and the machines in the order the person dragged them into (SHEP-153)
-    const own = (Array.isArray(this.doc().spaces) ? this.doc().spaces : []).map((x: any) => ({ id: x.machine ? `${x.machine}/${x.id}` : x.id, machine: x.machine ?? null, name: x.name ?? "", folder: x.folder ?? "" }));
+    // fork: (Momentum space) Momentum's only on the machine that serves, while its plugin is on
+    const runsIn = this.momentum?.() ?? null;
+    const own = (Array.isArray(this.doc().spaces) ? this.doc().spaces : []).filter((x: any) => x?.id !== S.MOMENTUM || (runsIn && !x.machine)).map((x: any) => (x.id === S.MOMENTUM ? { ...x, folder: runsIn } : x)).map((x: any) => ({ id: x.machine ? `${x.machine}/${x.id}` : x.id, machine: x.machine ?? null, name: x.name ?? "", folder: x.folder ?? "" }));
     const spaces = byMachineOrder(inOrder(own, this.value("spaces-chat")?.order), machineOrderOf(this.value("spaces-chat"))).map((s: any, at: number) => {
       // the one its chat reads: live, else the latest that ended (a message to it starts it again: actions.ts)
       const k = lastAssistantOf(s, terminals as any[]);

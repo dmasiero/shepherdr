@@ -304,9 +304,18 @@ function pilotOf(t) {
 // gets is a recap item, not a message.
 const recapAsk = (t) => /^\s*<shepherdr-recap\b[^>]*>[\s\S]*<\/shepherdr-recap\s*>\s*$/.test(String(t).replace(/<\/?pasted_content\b[^>]*>/g, ""));
 
+// fork: (Momentum space) the message a Momentum run starts with (shepherdr_task/momentum_chat.py run_message): its own tag on
+// lines of its own at the end, after the instructions on a fresh agent: { why ("away" | "manual"), again, text }, else null.
+function runOf(t) {
+  const m = /(?:^|\n)<shepherdr-momentum\b([^>]*\bevent="run-started"[^>]*)>\n([\s\S]*?)\n<\/shepherdr-momentum\s*>\s*$/.exec(String(t).replace(/<\/?pasted_content\b[^>]*>/g, "").trimEnd());
+  return m ? { why: unattr(/\bwhy="([^"]*)"/.exec(m[1])?.[1]), again: /\bagain="yes"/.test(m[1]), text: m[2].trim() } : null;
+}
+
 // A message's words, with the task news it carries (news: shown as their own lines) and the Autopilot wake it is.
 function cleanUser(t) {
   if (recapAsk(t)) return { text: "", recap: true };
+  const run = runOf(t);
+  if (run) return { text: "", run };
   const news = newsOf(t), pilot = pilotOf(t);
   const u = cleanWords(t);
   const out = news.length ? { ...(u ?? { text: "" }), news } : u;
@@ -370,6 +379,8 @@ function claudeUser(c) {
   const parts = c.filter((b) => b?.type === "text" && typeof b.text === "string")
     .map((b) => cleanUser(images ? b.text.replace(/\[Image #\d+\]\s*/g, "") : b.text)).filter(Boolean);
   if (!parts.length) return images ? { text: "", images } : null;
+  const run = parts.find((p) => p.run);
+  if (run) return run;
   const reactions = parts.flatMap((p) => p.reactions ?? []), news = parts.flatMap((p) => p.news ?? []);
   const pilot = parts.find((p) => p.pilot)?.pilot;
   return { text: parts.map((p) => p.text).filter(Boolean).join("\n\n"), from: parts[0].from, ...(parts[0].assistant ? { assistant: parts[0].assistant } : {}), images, reactions, news, ...(pilot ? { pilot } : {}),
@@ -886,6 +897,13 @@ export class Conversation {
     // the Recap ask: its turn's words are the recap (recapping); anything else said to it ends that
     this.recapping = Boolean(u?.recap);
     if (u?.recap) return;
+    if (u?.run) { // fork: (Momentum space) never the person's words: from says so to whoever reads them
+      this.open.clear();
+      this.waits.clear();
+      this.push({ kind: "user", id, text: u.run.text, from: "Momentum", run: { why: u.run.why, again: u.run.again }, at: u.at, images: 0 });
+      this.doing = null;
+      return;
+    }
     // taken from the queue: it shows as said now
     const q = u?.text ? this.queue.findIndex((x) => x.text === u.text) : -1;
     if (q >= 0) this.queue.splice(q, 1);

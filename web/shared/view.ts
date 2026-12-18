@@ -15,6 +15,10 @@ export function everything(snap: Snapshot): Place | undefined {
 
 export const isEverything = (snap: Snapshot, id: string) => everything(snap)?.id === id
 
+/** fork: (Momentum space) the space Momentum's runs are led from, above Everything: never in the list's machines */
+export const momentumSpace = (snap: Snapshot): Place | undefined => (snap.momentum ? snap.places.find((p) => p.id === snap.momentum) : undefined)
+export const isMomentum = (snap: Snapshot, id: string | null | undefined) => !!id && id === snap.momentum
+
 /** a machine's home space: its home folder's. The main machine's sits beside Everything in the same folder (3.2.8), a
  *  space of its own. A space like any other: renamed, grouped, archived or removed; New space at ~ there brings it back. */
 export const isHomeSpace = (snap: Snapshot, p: Pick<Place, 'id' | 'home' | 'machine'>) => !!p.home && !isEverything(snap, p.id)
@@ -29,7 +33,7 @@ export function placeOf(snap: Snapshot, id: string | null | undefined): Place | 
 }
 
 /** the spaces of the list: every space but Everything (every machine's home space among them) */
-export const spacesOf = (snap: Snapshot) => snap.places.filter((p) => !isEverything(snap, p.id))
+export const spacesOf = (snap: Snapshot) => snap.places.filter((p) => !isEverything(snap, p.id) && !isMomentum(snap, p.id)) // fork: nor Momentum's
 
 /** a space's name as its row shows it: ~ for a machine's home space nobody named */
 export const spaceName = (snap: Snapshot, p: Pick<Place, 'id' | 'home' | 'machine' | 'name' | 'unnamed'>) => (isTilde(snap, p) ? '~' : p.name)
@@ -37,6 +41,7 @@ export const spaceName = (snap: Snapshot, p: Pick<Place, 'id' | 'home' | 'machin
 /** "#shop", "~ on vm" (another machine's home space, unnamed), or "Everything" */
 export function spaceLabel(snap: Snapshot, id: string): string {
   if (isEverything(snap, id)) return 'Everything'
+  if (isMomentum(snap, id)) return 'Momentum' // fork: (Momentum space)
   const p = snap.places.find((x) => x.id === id)
   if (p && isTilde(snap, p)) return `~ on ${machineLabel(snap, p.machine)}`
   return p ? `#${p.name}` : ''
@@ -56,6 +61,7 @@ export const folderName = (path: string) => path || '/'
 /** what a chat's header says of where it is (SHEP-360): the folder as it is (~ and / too, never a made-up name; a
  *  path's start gives way: `cut`), and its machine when that adds something: another machine, or Everything's home */
 export function headerWhere(snap: Snapshot, p: Pick<Place, 'id' | 'machine' | 'where' | 'folder'>): { path: string; cut: boolean; full: string; machine: string | null } | null {
+  if (isMomentum(snap, p.id)) return null // fork: (Momentum space) its folder is Shepherdr's own, nothing to find there
   const f = folderOf(snap, p)
   const every = isEverything(snap, p.id)
   if (!f.short && !every) return null
@@ -127,7 +133,7 @@ export function listOf(snap: Snapshot, filter: ListFilter | ((machine: string) =
     const f = typeof filter === 'function' ? filter(machine.machine) : filter
     // its home space (the main machine's beside Everything) is one of its spaces, first in the service's order until
     // moved: grouped, archived or removed like any
-    const all = snap.places.filter((p) => p.machine === machine.machine && (!p.home || isHomeSpace(snap, p)))
+    const all = snap.places.filter((p) => p.machine === machine.machine && (!p.home || isHomeSpace(snap, p)) && !isMomentum(snap, p.id))
     const mine = all.filter((p) => f === 'All' || (f === 'Archived') === !!p.archived)
     const groups = sections
       .filter((s) => (s.machine ?? snap.host) === machine.machine)

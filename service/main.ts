@@ -47,6 +47,7 @@ import { Jobs } from "./jobs.ts";
 import { terminalBridge } from "./terminal.ts";
 import { worktree } from "./worktree.ts";
 import { momentumRoute } from "./momentum/state.ts"; // fork: (Momentum switch and runs)
+import * as momentumSpace from "./momentum/state.ts"; // fork: (Momentum space)
 import * as files from "./files.ts";
 import { memoryRoute, momentumData } from "./momentum/memory.ts"; // fork: Momentum
 import * as SPm from "../core/spaces.js";
@@ -100,7 +101,7 @@ const reaches = new Map<string, { at: number; got: Promise<{ from: string | null
 // The spaces the service knows (its own list, each with its place's name): a reach map that reads a machine's
 // spaces as empty still lists them (core/mentions.js reachable, SHEP-185).
 function knownSpaces() {
-  return compat.allSpaces().map((s) => {
+  return compat.allSpaces().filter((s) => s.id !== SPm.MOMENTUM).map((s) => { // fork: (Momentum space) no agent writes to it
     const p = compat.last?.places.find((x) => x.id === s.id);
     return { id: s.id.split("/").pop()!, name: p?.name ?? "", folder: s.folder, machine: s.machine ?? null, everything: s.id === compat.last?.everything, ...(p?.emoji && !isPicture(p.emoji) ? { emoji: p.emoji } : {}), assistant: !!(p && compat.addrOf(p.chat)) };
   });
@@ -114,7 +115,7 @@ function reachOf(machine: string | null) { // fork: (Test copies show real tasks
   }).catch(() => null).then((r) => r?.checked ? r : {
     // no map there yet (its scheduler hasn't run): its own spaces, which it always reaches
     from: machine, checked: null,
-    spaces: compat.allSpaces().filter((s) => (s.machine ?? null) === machine).map((s) => {
+    spaces: compat.allSpaces().filter((s) => (s.machine ?? null) === machine && s.id !== SPm.MOMENTUM).map((s) => {
       const id = s.id.split("/").pop()!, p = compat.last?.places.find((x) => x.id === s.id);
       return { id, name: s.id === compat.last?.everything ? "Everything" : p?.name ?? id, route: "", machine: machine ?? me?.host ?? "", target: id, ...(p?.emoji && !isPicture(p.emoji) ? { emoji: p.emoji } : {}), assistant: !!(p && compat.addrOf(p.chat)) };
     }),
@@ -452,6 +453,9 @@ const jobs = new Jobs(hub, host);
 jobs.watched = () => live.watched();
 jobs.start();
 model.doc = () => store.doc.value;
+// fork: (Momentum space) the space its runs are led from, while its plugin is on
+model.momentum = () => (pluginOn("momentum") ? momentumSpace.spaceFolder() : null);
+compat.momentum = momentumSpace;
 // the Herdr window's spaces carried over once (service/carry-over.ts), by the machine that keeps the shared document,
 // once that document is read (never onto a list it only hasn't read yet)
 model.own = { ready: () => host.serving() && store.loaded, update: (change) => store.update(change) };
@@ -480,7 +484,7 @@ const withNext = (snap: Snapshot, b: Parameters<NonNullable<typeof model.onBuild
     return { state: st?.state, kind: st?.kind ?? k.report?.kind };
   };
   const bar = model.value("spaces-chat") as any;
-  return (shown = enrich(snap, { spaces: b.spaces.map((s: any) => watch.notes.has(s.assistant) ? { ...s, assistantStatus: "stopped" } : s), rows: b.rows, archived: Array.isArray(bar?.archived) ? bar.archived : [], asked, reportOf, config, screens: pluginOn("screens") ? screens.screensOf() : {}, waiting: pluginOn("screens") ? screens.waiting() : [], hostName: hostname().split(".")[0], schedules: pluginOn("schedules") ? b.automations : [] }));
+  return (shown = enrich(snap, { spaces: b.spaces.map((s: any) => watch.notes.has(s.assistant) ? { ...s, assistantStatus: "stopped" } : s), rows: b.rows, archived: Array.isArray(bar?.archived) ? bar.archived : [], asked, reportOf, config, screens: pluginOn("screens") ? screens.screensOf() : {}, waiting: pluginOn("screens") ? screens.waiting() : [], hostName: hostname().split(".")[0], schedules: pluginOn("schedules") ? b.automations : [], momentumAtWork: momentumSpace.atWork() }));
 };
 const pickFrom = (v: any) => (v?.agent ? { agent: String(v.agent), model: v.model ?? null, effort: v.effort ?? null, fast: v.fast === "ultrafast" ? "ultrafast" as const : !!v.fast, perm: v.perm ?? null } : null);
 /** where your own terminal starts: a space's folder, or a task's (its worktree when it has one), on its machine */
@@ -870,6 +874,7 @@ async function doAction(body: any): Promise<Response> {
       return json({ ok: true });
     } catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
+  if ((body?.type === "space-remove" || body?.type === "space-archive") && body.place === SPm.MOMENTUM) return json({ ok: false, error: SPm.MOMENTUM_STAYS }); // fork: (Momentum space)
   // Everything is never removed or archived (SHEP-296): refused before any of its tasks is stopped
   if ((body?.type === "space-remove" || (body?.type === "space-archive" && body.on !== false)) && typeof body.place === "string" && body.place === SPm.everythingOf(model.spaces, HOME)?.id) {
     return json({ ok: false, error: SPm.EVERYTHING_STAYS });
