@@ -234,7 +234,8 @@ def run_message(run, words="", again=False):
     if again:
         text += "\n\nThis run was under way already and its agent is gone: read the run's file and the journal first, and carry on from there."
     text = re.sub(r"</?shepherdr-momentum\b", lambda m: m.group(0).replace("<", "&lt;"), text)
-    return f'<shepherdr-momentum event="run-started" run="{attr(run["id"])}" why="{attr(run["why"])}"{" again=\"yes\"" if again else ""}>\n{text}\n</shepherdr-momentum>'
+    more = ' again="yes"' if again else ""   # not in the braces below: a Mac's own Python is 3.9, which can't read a backslash there
+    return f'<shepherdr-momentum event="run-started" run="{attr(run["id"])}" why="{attr(run["why"])}"{more}>\n{text}\n</shepherdr-momentum>'
 
 
 def pick():
