@@ -788,7 +788,9 @@ export class Compat {
     const made = news.filter((e: any) => e.made);
     let mi = 0;
     // which artifact each publish made (core/chat-view.js resolveArtifacts, as the window's chat)
-    const arts = resolveArtifacts(items, this.rawArts.filter((a: any) => (a.machine ?? null) === machine), String(reader.addr ?? "").split("/").pop());
+    // fork: (Momentum space) an earlier run's: the terminal that led it, not the one that leads now
+    const led0 = reader.pinned ? this.momentum?.conversations().find((c) => c.path === reader.path)?.terminal : null;
+    const arts = resolveArtifacts(items, this.rawArts.filter((a: any) => (a.machine ?? null) === machine), led0 ?? String(reader.addr ?? "").split("/").pop());
     // a task's chat: its brief is its first message (SHEP-330), read once its log has it (a finished task's log too,
     // whose terminal is gone)
     const taskRow = this.taskRowOf(key);

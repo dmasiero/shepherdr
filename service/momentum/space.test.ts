@@ -93,6 +93,18 @@ test("its Tasks know each piece's run, its chat each run's conversation but the 
   expect(c.historiesOf("p:momentum")).toHaveLength(2);
 });
 
+test("each run's report keeps its card: matched to the terminal that led that run, also once another leads", async () => {
+  writeFileSync(join(DIR, "chat.json"), JSON.stringify({ logs: [{ kind: "claude", path: "/l/one.jsonl", terminal: "t1" }, { kind: "claude", path: "/l/two.jsonl", terminal: "t2" }] }));
+  const publish = (command: string) => ({ parentUuid: null, isSidechain: false, type: "assistant", uuid: "a1", timestamp: new Date(1e12).toISOString(), message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "c1", name: "Bash", input: { command } }] } });
+  const c = new Compat() as any;
+  c.momentum = { conversations, pieces };
+  c.rawArts = [{ id: "report-one", title: "Momentum, Thursday", version: 1, machine: null, versions: [{ v: 1, at: 1e12 + 500, publisher: "t1" }] }];
+  const shown = async (command: string, r: any) => JSON.stringify(c.chat("p:momentum", { conv: await conv(user("u1", started("away")), publish(command)), start: 0, machine: null, addr: "t2", kind: "claude", ...r }, {}).messages);
+  for (const command of ["shepherdr-artifact publish ./report", "/home/me/.local/bin/shepherdr-artifact publish ./report"])
+    expect(await shown(command, { pinned: true, path: "/l/one.jsonl" })).toContain("report-one");
+  expect(await shown("shepherdr-artifact publish ./report", {})).not.toContain("report-one"); // t2 published nothing
+});
+
 test("earlier runs show above the one under way, oldest first, each message its own", () => {
   const calls = new Map<string, Function>(), sent: any[] = [];
   const live = new Live({ on: () => {} } as any, { on: () => {} } as any, () => null, "test");

@@ -407,7 +407,8 @@ const clip = (s, n = 90) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); r
 
 // A command that publishes an artifact (mods/artifacts): the chat shows a card for it, found in
 // the artifacts' registry by who published it and when.
-const ARTIFACT = /\bherdr-artifact\b[^\n|;&]*\b(publish|update)\b/;
+// fork: (Momentum space) shepherdr-artifact too: \bherdr can't match inside it, so no chat showed a card since the rename
+const ARTIFACT = /\b(?:shep)?herdr-artifact\b[^\n|;&]*\b(publish|update)\b/;
 
 // The messages a shell command sends other agents: [{ to, text, how }], how "hc" (`hc send [flags] <terminal>
 // <text>`, to a terminal), "assistant" (`shepherdr-task tell-assistant <address or space> <text>`), "reply" (`shepherdr-task
