@@ -1,12 +1,12 @@
 // fork: (Shepherdr review, part two) the call's steps against the service's own (service/momentum/call.ts), over a link that can drop:
-// a call thrown away stays away.
+// a call thrown away stays away, and an answer that never got there is back in the box.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AlignmentCalls, type CallDeps } from '../../../service/momentum/call.ts'
 import { getDraft, setDraft, setUI } from '@client/kernel.ts'
-import { addNote, BOX, done, flowNow, keepOn, throwAway } from './flow.ts'
+import { addNote, again, BOX, done, flowNow, keepOn, reply, throwAway, wrapUp } from './flow.ts'
 import type { Kept, SoundStore } from './sound.ts'
 
 const real = globalThis.fetch
@@ -29,6 +29,13 @@ beforeEach(() => {
   setUI({ mcall: true })
 })
 afterEach(async () => { link = 'up'; if (flowNow().kept || flowNow().draft) await throwAway(); globalThis.fetch = real; setUI({ mcall: false }); rmSync(dir, { recursive: true, force: true }) })
+async function inWrapUp() {
+  addNote('Checks matter most')
+  await done()
+  await until(() => flowNow().draft?.recap.length && !flowNow().draft?.busy)
+  wrapUp(false)
+}
+
 test('thrown away while it is written down: it does not come back, here or on another device', async () => {
   let go = () => {}
   service({ distil: async () => { await new Promise<void>((r) => { go = r }); return structuredClone(ONE) } })
@@ -56,4 +63,31 @@ test('thrown away while it is written down: it does not come back, here or on an
   go()
   await Bun.sleep(10)
   expect([flowNow().step, flowNow().draft, calls.open()]).toEqual(['before', null, null])
+})
+
+test('an answer the connection dropped is back in the box once the service is there again, never gone', async () => {
+  service()
+  await inWrapUp()
+  link = 'down'
+  reply('Uploads before search')
+  await until(() => flowNow().error)
+  expect(getDraft(BOX)).toBe('')
+  link = 'up'
+  await until(() => getDraft(BOX) || flowNow().draft!.wrapup.length === 1)
+  expect(getDraft(BOX)).toBe('Uploads before search')
+})
+
+test('Try again sends that answer, once', async () => {
+  service()
+  await inWrapUp()
+  link = 'down'
+  reply('Uploads before search')
+  await until(() => flowNow().error)
+  link = 'up'
+  again()
+  await until(() => flowNow().draft!.wrapup.length === 3 && !flowNow().busy)
+  await Bun.sleep(2100)
+  expect(calls.open()!.wrapup.filter((w) => w.who === 'you').map((w) => w.text)).toEqual(['Uploads before search'])
+  expect(posts.filter((p) => p.includes('Uploads')).length).toBe(1)
+  expect(getDraft(BOX)).toBe('')
 })

@@ -2,7 +2,7 @@
 // Momentum's memory. It lives beside the page, not in a view, so leaving the screen and coming back finds it as it was.
 // Until "I'm done" the call is on this device (sound.ts); from then on the service holds it (service/momentum/call.ts).
 import { useSyncExternalStore } from 'react'
-import { getState, holdReload, notice, setDraft, setUI, subscribe as onApp } from '@client/kernel.ts'
+import { getDraft, getState, holdReload, notice, setDraft, setUI, subscribe as onApp } from '@client/kernel.ts'
 import { keepAwake } from '@client/awake.ts'
 import { isDictating } from '@client/dictate.tsx'
 import { keyOf, place, type Placed } from '@shared/momentum.ts'
@@ -80,7 +80,22 @@ let moves: Placed[] = []
 let made = 0
 let sent: Promise<unknown> = Promise.resolve()
 const withMoves = (d: Draft): Draft => (moves.length ? { ...d, focuses: moves.reduce((l, m) => place(l, m), d.focuses) } : d)
-function got(d: Draft, step: Step = stepOf(d)) { set({ draft: withMoves(d), step, error: d.error, kept: null }) }
+function got(d: Draft, step: Step = stepOf(d)) { set({ draft: withMoves(d), step, error: d.error, kept: null }); landed(d) }
+
+/** fork: (Shepherdr review, part two) an answer typed in the wrap-up, until the service has it; `n`: how many you had said before it */
+let unsent: { call: string; text: string; n: number } | null = null
+const yours = (d: Draft) => d.wrapup.filter((w) => w.who === 'you' && !w.hand)
+const has = (d: Draft, u: { text: string; n: number }) => yours(d).slice(u.n).some((w) => w.text === u.text.slice(0, 8000).trim())
+/** it never got there (the connection dropped): back in the box, not gone with the line it showed as */
+function landed(d: Draft) {
+  const u = unsent
+  if (!u || u.call !== d.id) return
+  if (has(d, u)) return void (unsent = null)
+  if (flow.busy || d.busy) return
+  unsent = null
+  setDraft(BOX, [u.text, getDraft(BOX)].filter((x) => x.trim()).join('\n'))
+  notice("Your answer didn't get there. It's back in the box.", { tone: 'error' })
+}
 
 /** looks again until the service is done with what it does */
 let looking = false
@@ -203,7 +218,20 @@ export function again() {
   if (!d) return
   if (d.ending) return void end()
   if (!d.recap.length) return act({ action: 'recap' }, 'reading')
+  if (unsent?.call === d.id) return void resend(unsent)
   act({ action: 'reply', text: '' }, 'wrap')
+}
+/** fork: (Shepherdr review, part two) the answer that didn't get there, sent again, unless only the service's answer to it was lost */
+async function resend(u: NonNullable<typeof unsent>) {
+  if (flow.busy) return
+  set({ busy: 'reply', error: null })
+  let r: { call: Draft | null }
+  try { r = await ask(at(u.call)) } catch (e) { if (flow.draft?.id === u.call) set({ busy: null, error: words(e) }); return }
+  if (flow.draft?.id !== u.call) return
+  set({ busy: null })
+  if (r.call && !r.call.busy && !has(r.call, u)) return act({ action: 'reply', text: u.text }, 'wrap')
+  if (r.call) got(r.call, 'wrap')
+  void look()
 }
 /** asked of the service; its progress is looked at meanwhile (the answer itself can take a minute) */
 function act(body: object, step: Step) {
@@ -219,6 +247,7 @@ export function reply(text: string) {
   if (!t || !d || flow.busy) return false
   // on the voice call: the voice answers it
   if (getState().ui.call) return sayTyped(t)
+  unsent = { call: d.id, text: t, n: yours(d).length }
   set({ draft: { ...d, wrapup: [...d.wrapup, { who: 'you', text: t }], suggest: [] } })
   act({ action: 'reply', text: t }, 'wrap')
   return true
@@ -289,6 +318,7 @@ export async function throwAway() {
     if (k) await device().drop(k.id)
   } catch (e) { return void notice(words(e), { tone: 'error' }) }
   recorder = null
+  unsent = null
   setDraft(BOX, '')
   set(fresh())
   setUI({ mcall: false })
