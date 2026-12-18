@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { at, bannerWords, navWords, openPieces, pieceLine, showBanner, statusWords, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
+import { at, bannerWords, navWords, openPieces, pieceLine, showBanner, statusWords, when, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
 import { taskFor } from '../momentum-memory/words.ts'
 
 const NOW = new Date(2026, 11, 16, 15, 30).getTime(), min = 60_000
@@ -8,7 +8,7 @@ const piece = (status: MomentumPiece['status']): MomentumPiece => ({ task: 'mini
 const run = (...st: MomentumPiece['status'][]): MomentumRun => ({ id: 'r', started: NOW - 60 * min, ended: null, why: 'away', budget: 'normal', pieces: st.map(piece), agentHours: 0, stoppedBy: null, page: null })
 
 test("the button's words, one per state", () => {
-  expect((['off', 'waiting', 'running', 'paused', 'limit'] as const).map((x) => navWords(s(x)))).toEqual(['Off', 'On', 'Running', 'Paused', 'Plan limit'])
+  expect((['off', 'waiting', 'running', 'paused', 'limit'] as const).map((x) => navWords(s(x)))).toEqual(['Off', 'Waiting', 'Running', 'Paused', 'Plan limit'])
   // a provider that refused a task for another reason is not called a plan's limit
   expect(navWords(s('limit', { limit: { title: 'x', at: NOW, why: 'Signed out', plan: false } }))).toBe('Stopped')
 })
@@ -41,9 +41,15 @@ test("the panel's box says why it stopped, and where to look: the plan is never 
   expect(statusWords({ state: s('running'), run: { ...run(), why: 'manual' }, last: null }, NOW).text).toBe('Started today at 14:30.')
 })
 
+test('the title counts what runs, and says when nothing has started yet', () => {
+  expect(statusWords({ state: s('running'), run: run('working', 'ready', 'working'), last: null }, NOW).title).toBe('Running 2 tasks')
+  expect(statusWords({ state: s('running'), run: run(), last: null }, NOW).title).toBe('Choosing what to work on')
+})
+
 test('words for a time and a piece', () => {
   expect(at(NOW - 24 * 60 * min, NOW)).toBe('yesterday at 15:30')
   expect(at(NOW - 3 * 24 * 60 * min, NOW)).toBe('Sun 13 Dec at 15:30')
+  expect([when(NOW, NOW), when(NOW - 24 * 60 * min, NOW)]).toEqual(['Today 15:30', 'Yesterday 15:30'])
   expect(pieceLine(piece('paused'), 65)).toBe('Paused at 65%, work kept')
   expect(pieceLine(piece('working'), 65)).toBeNull()
 })

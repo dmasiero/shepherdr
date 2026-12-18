@@ -1,5 +1,5 @@
 // The list: Shepherdr and search, Everything, machines as headings (each with its own filter and New space, SHEP-342),
-// groups that fold, spaces with a "needs you" count, and at the foot Momentum (fork; Feedback with its plugin off) and Settings. Left on a desktop, behind
+// groups that fold, spaces with a "needs you" count, and at the foot Feedback and Settings. Left on a desktop, behind
 // the menu button on a phone. With it, a space's menu and the small dialogs it opens (New space, New group, Rename,
 // Archive, Remove, Feedback).
 import { useEffect, useState } from 'react'
@@ -734,8 +734,7 @@ export function List({ snap }: { snap: Snapshot }) {
       })}
       <span className="vh" role="status">{said}</span>
       <div className="foot">
-        {/* fork: (Momentum switch and runs) Momentum's button where Feedback was; with its plugin off, Feedback again */}
-        {registry.listFoot.length ? registry.listFoot.map((f, i) => <f.View key={i} />) : <Row icon="feedback" label="Feedback" onClick={() => { setUI({ drawer: false }); feedbackDialog() }} />}
+        <Row icon="feedback" label="Feedback" onClick={() => { setUI({ drawer: false }); feedbackDialog() }} />
         <Row icon="gear" label="Settings" onClick={() => openSettings('all')} />
       </div>
     </>

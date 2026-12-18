@@ -8,7 +8,7 @@ import type { Config, LevelConfig, RepoConfig, Snapshot } from '@shared/types.ts
 import { everything, isEverything, machineLabel, machineWarn, placeOf, spaceLabel, unreachable } from '@shared/view.ts'
 import { copyText } from './copy.ts'
 import type { IconName } from './icons.ts'
-import { newerServed, notice, openSettings, registry, setUI, tryAct, updateNow, useStore, useUI } from './kernel.ts'
+import { newerServed, notice, openSettings, registry, setUI, tryAct, updateNow, useStore, useUI, type SettingsSection } from './kernel.ts'
 import { confirm, openDialog, openForm } from './overlay.tsx'
 import { openPicker, PickerHead, pickFor, PickSummary, useCatalog, type Role } from './picker.tsx'
 import { MOTIONS, setPref, THEMES, usePrefs, WIDTHS } from './prefs.ts'
@@ -20,6 +20,15 @@ import { IconButton } from './space-icon.tsx'
 import { Btn, cx, I, IB, Meter, Row, Seg, Tgl } from './ui.tsx'
 
 export const ALL: [string, IconName][] = [['General', 'gear'], ['Agents', 'agent'], ['Tasks', 'tasks'], ['Secrets', 'key'], ['Machines', 'server'], ['Usage', 'gauge'], ['Plugins', 'plug'], ['About', 'info']]
+/** fork: (Momentum switch and runs) these pages with the plugins' own: each right after the one it names, else before the last */
+export function withOwn(base: [string, IconName][], own: Pick<SettingsSection, 'name' | 'icon' | 'after'>[], last = 1): [string, IconName][] {
+  const L = [...base]
+  for (const s of own) {
+    const i = s.after ? L.findIndex(([n]) => n === s.after) : -1
+    L.splice(i >= 0 ? i + 1 : L.length - last, 0, [s.name, s.icon])
+  }
+  return L
+}
 const SPACE: [string, IconName][] = [['Space', 'hash'], ['Agents', 'agent'], ['Tasks', 'tasks'], ['Secrets', 'key']]
 
 /** a settings row: a label and a control */
@@ -620,14 +629,15 @@ export function SettingsWindow({ snap }: { snap: Snapshot }) {
   const ph = useUI((u) => u.phone)
   const space = s.scope !== 'all' && !isEverything(snap, s.scope) ? placeOf(snap, s.scope) : undefined
   const place = space ? space.id : 'all'
-  const own = registry.settings.filter((x) => (space ? x.scope !== 'all' : x.scope !== 'space')).map((x) => [x.name, x.icon] as [string, IconName])
+  const own = registry.settings.filter((x) => (space ? x.scope !== 'all' : x.scope !== 'space'))
   // a plugin's own sections go before About
-  const L = space ? [...SPACE, ...own] : [...ALL.slice(0, -1), ...own, ...ALL.slice(-1)]
+  const L = space ? withOwn(SPACE, own, 0) : withOwn(ALL, own)
+  const valueOf = (n: string) => { const V = own.find((x) => x.name === n)?.Value; return V && <span className="v"><V /></span> }
   const title = space ? `Settings for ${spaceLabel(snap, space.id)}` : 'Settings'
   const cur = s.sec ?? (ph ? null : L[0]![0])
   const close = () => setUI({ settings: null })
   const X = <IB icon="x" label="Close settings" onClick={close} />
-  const nav = L.map(([n, ic]) => <Row key={n} icon={ic} label={n} current={!ph && n === cur} end={ph ? <I n="right" c="s16" /> : undefined} onClick={() => setUI({ settings: { ...s, sec: n } })} />)
+  const nav = L.map(([n, ic]) => <Row key={n} icon={ic} label={n} current={!ph && n === cur} end={ph ? <>{valueOf(n)}<I n="right" c="s16" /></> : undefined} onClick={() => setUI({ settings: { ...s, sec: n } })} />)
   if (ph)
     return (
       <div className="win in" role="dialog" aria-modal="true" aria-label={title}>

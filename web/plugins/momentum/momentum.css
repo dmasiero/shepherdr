@@ -1,18 +1,34 @@
-/* fork: (Momentum switch and runs) the panel: beside the list on a desktop, a sheet on a phone; and the banner above the box */
-.pop:not(.sheet):has(>.mpanel){left:min(calc(var(--sidec) + 8px),calc(100vw - 416px))!important;top:auto!important;bottom:12px;width:408px;max-width:none;max-height:calc(100dvh - 24px);padding:0;overflow-y:auto;overscroll-behavior:contain}
-.sheet:has(>.mpanel){padding-inline:0;max-height:92dvh}
-.mpanel .hdr{display:flex;align-items:center;gap:8px;padding:12px 8px 4px 16px}.mpanel .hdr h2{flex:1;font-size:16px;line-height:24px;font-weight:600}
-.app.tap .mpanel .hdr{padding:4px 12px 4px 16px}.app.tap .mpanel .hdr h2{font-size:18px}
-.mst{margin:4px 16px 0;padding:12px;border-radius:12px;background:var(--control);display:grid;gap:8px}
-.mst .h{display:flex;align-items:center;gap:8px;font-weight:600}.mst p{color:var(--sub);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}.mst .acts{display:flex;gap:8px;flex-wrap:wrap}
-.msec{padding:14px 16px 0}.msec:last-child{padding-bottom:16px}
-.msec>h3{display:flex;align-items:center;gap:8px;min-height:24px;font-size:var(--ui);line-height:var(--uil);font-weight:600}.msec>h3 .hint{font-weight:400;margin-left:auto}
-.msec .acts{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
-.mrows{margin:0 -8px}
-.mline{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:var(--row);color:var(--sub)}.mline .val{color:var(--muted);font-size:var(--sec);text-align:right}
-.mbud{display:flex;margin:4px 0 6px}.mbud button{flex:1;text-align:center}.mbud button:disabled{opacity:.45;cursor:default}
-.mfo{display:flex;align-items:flex-start;gap:10px;padding:4px 0;color:var(--sub)}.mfo>.n{min-width:0;overflow-wrap:anywhere}.mfo .sp2{color:var(--muted);font-size:var(--sec)}
-.mrk{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;margin-top:calc((var(--uil) - 20px)/2);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);font-size:12px;line-height:1;font-weight:600;color:var(--sub);font-variant-numeric:tabular-nums}
+/* fork: (Momentum switch and runs) the switch in the top bar, as Autopilot's was: a quiet pill, green when on */
+.mtg{display:inline-flex;flex:none}
+.mtg .tg[aria-checked="true"]{background:#30a46c}.mtg .tg[aria-checked="true"] i{background:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .mtg .tg[aria-checked="true"]{background:#3dd68c}}
+:root[data-theme="dark"] .mtg .tg[aria-checked="true"],:root[data-theme="night"] .mtg .tg[aria-checked="true"]{background:#3dd68c}
+.mom{display:flex;align-items:center;flex:none;height:32px;padding:2px 4px 2px 6px;margin-right:8px;border-radius:999px;background:var(--control);font-size:13px}
+.mom .apw{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 6px;margin-right:4px;border-radius:999px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}.mom .apw .i{width:15px;height:15px}
+.mom .apw:hover,.mom .apn:hover{color:var(--fg)}
+.mom .apq{display:grid;place-items:center;width:28px;height:28px;margin-right:4px;border-radius:50%;color:var(--sub)}.mom .apq:hover{background:var(--control2);color:var(--fg)}
+.mom .apn{display:inline-flex;align-items:center;gap:2px;height:28px;padding:0 4px 0 8px;font-weight:500;color:var(--fg);border-radius:999px}
+.mom .apm{display:none;align-items:center;justify-content:center;gap:3px;min-width:28px;height:28px;padding:0 4px}.mom .apm b{font-weight:600;font-variant-numeric:tabular-nums}
+/* a finger's */
+.app.tap .mom{height:44px;padding:0 4px 0 6px;font-size:14px}.app.tap .mom :is(.apw,.apn,.apq,.apm){height:44px;min-width:44px}.app.tap .mom .apn{padding-left:8px}
+/* its sign and the switch only: a phone, and a chat too narrow for the words. Next then drops its word too */
+.app.phone .mom{padding:0 10px 0 0;margin-right:4px}.app.phone .mom .apm{display:inline-flex;font-size:14px}.app.phone .mom :is(.apw,.apq,.apn){display:none}
+.app.phone .hd:has(>.mom)>.nextw{padding:0 4px 0 8px;gap:2px;margin-right:0}.app.phone .hd:has(>.mom)>.nextw>.w{display:none}
+.app:not(.phone) .chat>.hd:has(>.mom){container:momhd/inline-size}
+@container momhd (max-width:700px){.mom .apw{display:none}.mom .apm{display:inline-flex}.app:not(.phone) .nextw>.w{display:none}}
+@container momhd (max-width:600px){.mom .apn{display:none}.app:not(.phone) .mom{padding-right:8px}}
+@container momhd (max-width:460px){.mom :is(.apq,.mtg){display:none}.app:not(.phone) .mom{padding:2px;margin-right:4px}}
+/* a finger's bar with no room left but for the space's name: not there (its page is in Settings, and the palette opens it) */
+@container momhd (max-width:380px){.app.tap:not(.phone) .mom{display:none}}
+/* the short menu */
+.pop:not(.sheet):has(>.mqm){width:320px}
+.mqh{display:flex;gap:8px;padding:8px;align-items:flex-start}.mqh .n{flex:1;min-width:0}.mqh b{font-weight:600}.mqh>.i{flex:none;margin-top:calc((var(--uil) - var(--ic))/2)}
+.mqh p,.mqb p{color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
+.mqa{display:flex;padding:0 8px 8px}.mqa .btn{flex:1}
+.mqb{display:grid;gap:6px;padding:8px}.mqb>span:first-child{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}.mqb .mbud{display:flex}.mqb .mbud button{flex:1;text-align:center;justify-content:center}
+.mbud button[aria-disabled="true"]{opacity:.45}
+/* Settings › Momentum */
+.mpage>.srow:first-child{border-top:0}.mpage .mrows{margin:0 -8px 8px}
 .banner.mret{padding:8px 8px 8px 12px;flex-wrap:wrap;border-radius:14px;background:var(--raised)}
 .banner.mret .n{white-space:normal;flex:1 1 200px}.banner.mret .acts{display:flex;gap:8px;margin-left:auto}
 .app:not(.phone) .banner.mret>.ib{order:3}.app.tap .banner.mret{padding-right:8px}.app.tap .banner.mret>.ib{height:var(--hit)}

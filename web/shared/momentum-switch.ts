@@ -71,9 +71,9 @@ export function bannerWords(s: MomentumState, run: MomentumRun | null): string {
   return n ? `Momentum is running ${tasks(n)}` : 'Momentum is choosing what to work on'
 }
 
-/** the nav button's right end */
+/** the top bar's word beside the switch */
 export function navWords(s: MomentumState): string {
-  return { off: 'Off', waiting: 'On', running: 'Running', paused: 'Paused', limit: s.limit && !s.limit.plan ? 'Stopped' : 'Plan limit' }[s.status]
+  return { off: 'Off', waiting: 'Waiting', running: 'Running', paused: 'Paused', limit: s.limit && !s.limit.plan ? 'Stopped' : 'Plan limit' }[s.status]
 }
 
 /** "today at 13:10", "yesterday at 9:05", "Tue 15 Dec at 17:45" */
@@ -88,7 +88,7 @@ export const dayWords = (ms: number) => { const d = new Date(ms); return `${['Su
 const pieces = (n: number) => `${n} ${n === 1 ? 'piece' : 'pieces'}`
 const awayWords = (m = 30) => (m === 60 ? 'an hour' : `${m} minutes`)
 
-/** the panel's box: what it is doing, in a title and a line or two */
+/** the menu's top and the settings page's: what it is doing, in a title and a line or two */
 export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state' | 'run' | 'last'>, now = Date.now()): { title: string; text: string } {
   if (s.status === 'off') return { title: 'Off', text: 'Nothing starts by itself.' }
   if (s.status === 'waiting')
@@ -96,7 +96,7 @@ export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state'
       title: 'Waiting for you to be away',
       text: `Starts after ${awayWords(s.awayMinutes)} without you.${last?.error ? ` The last run stopped early: ${last.error.replace(/\.$/, '')}.` : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
     }
-  if (s.status === 'running') return { title: 'Running now', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.${run?.stoppedBy === 'budget' ? ' Its budget is used: nothing new starts, and the tasks at work wrap up.' : ''}` }
+  if (s.status === 'running') return { title: openPieces(run).length ? `Running ${tasks(openPieces(run).length)}` : 'Choosing what to work on', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.${run?.stoppedBy === 'budget' ? ' Its budget is used: nothing new starts, and the tasks at work wrap up.' : ''}` }
   if (s.status === 'paused') {
     const n = openPieces(run).length
     return { title: 'Paused', text: `${n ? `${tasks(n)} stopped where ${n === 1 ? 'it was. It carries' : 'they were. They carry'}` : 'It carries'} on the next time you're away, or now.` }
@@ -106,7 +106,10 @@ export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state'
   return { title: 'Stopped at a plan limit', text: `A task hit its ${codex ? 'Codex' : 'Claude'} limit${l ? ` ${at(l.at, now)}` : ''}, so nothing new starts until you tap Start again. To see what's left, type ${codex ? '/status in Codex' : '/usage in Claude Code'}.` }
 }
 
-/** a piece's line in the panel, where its own state says more than its task's */
+/** "Today 17:45", "Yesterday 9:05", "Tue 15 Dec 17:45": the last run's, at a row's end */
+export const when = (ms: number, now = Date.now()) => { const w = at(ms, now).replace(' at ', ' '); return w[0]!.toUpperCase() + w.slice(1) }
+
+/** a piece's line on the settings page, where its own state says more than its task's */
 export function pieceLine(p: MomentumPiece, pct?: number | null): string | null {
   if (p.status === 'starting') return 'Starting'
   if (p.status === 'queued') return 'Waits for a free place'
