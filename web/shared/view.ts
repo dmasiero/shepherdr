@@ -15,7 +15,7 @@ export function everything(snap: Snapshot): Place | undefined {
 
 export const isEverything = (snap: Snapshot, id: string) => everything(snap)?.id === id
 
-/** fork: (Momentum space) the space Momentum's runs are led from, above Everything: never in the list's machines */
+/** fork: (Momentum space) the space Momentum's runs are led from, right under Everything: never in the list's machines */
 export const momentumSpace = (snap: Snapshot): Place | undefined => (snap.momentum ? snap.places.find((p) => p.id === snap.momentum) : undefined)
 export const isMomentum = (snap: Snapshot, id: string | null | undefined) => !!id && id === snap.momentum
 

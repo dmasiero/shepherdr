@@ -30,13 +30,13 @@ const BUILT_IN: [string, string, string][] = [
 
 /* ---------- the spaces in the list's order ---------- */
 
-function spaceOrder(): string[] {
+export function spaceOrder(): string[] {
   const { snap, ui } = getState()
   if (!snap) return []
   const ev = everything(snap)
   const listed = listOf(snap, (m) => shownOn(ui, m)).flatMap((m) => [...m.groups.flatMap((g) => g.spaces), ...m.spaces].map((p) => p.id))
   const mo = momentumSpace(snap) // fork: (Momentum space)
-  return [...(mo ? [mo.id] : []), ...(ev ? [ev.id] : []), ...listed]
+  return [...(ev ? [ev.id] : []), ...(mo ? [mo.id] : []), ...listed]
 }
 function stepSpace(by: 1 | -1) {
   const ids = spaceOrder()

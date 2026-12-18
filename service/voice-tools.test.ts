@@ -182,6 +182,13 @@ test("look needs: every question, command, step for the person's hands, review a
   expect(needs.match(/Sign in to the store"/g)).toHaveLength(1);
 });
 
+// fork: (Momentum space) said in the left list's order
+test("look spaces: Everything, then Momentum, then the machines", async () => {
+  const mo = { ...snap.places[0], id: "momentum", name: "Momentum", home: false, chat: "p:momentum" };
+  const said = (await look({ what: "spaces" }, web, io({ snap: () => ({ ...snap, momentum: "momentum", places: [mo, ...snap.places] }) as any }))).split("\n");
+  expect(said.slice(0, 3).map((l: string) => l.split(/[,:]/)[0])).toEqual(["Everything", "Momentum", "On box"]);
+});
+
 test("look spaces, machines, news, schedules", async () => {
   const spaces = await look({ what: "spaces" });
   expect(spaces).toContain("Everything, the root chat: 5 need you in all.");

@@ -668,8 +668,8 @@ export function inMachineOrder<T>(list: T[], keyOf: (x: T) => string, want: stri
   return list.map((x, i) => [x, i] as const).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map(([x]) => x)
 }
 
-/** fork: (Momentum space) the space its runs are led from: first in the list, above Everything, its sign lit while one
- *  works. It can't be moved, grouped, renamed or removed. */
+/** fork: (Momentum space) the space its runs are led from: right under Everything, above the machines, its sign lit
+ *  while one works. It can't be moved, grouped, renamed or removed. */
 function MomentumRow({ snap }: { snap: Snapshot }) {
   const at = useUI((u) => u.at)
   const p = momentumSpace(snap)
@@ -709,12 +709,12 @@ export function List({ snap }: { snap: Snapshot }) {
         {registry.sideHead.map((V, i) => <V key={i} />)}
         <IB icon="search" label="Search" onClick={() => setUI({ search: true, drawer: false })} />
       </div>
-      <MomentumRow snap={snap} />{/* fork: (Momentum space) */}
       {ev && (
         <div className="rowx">
           <Row lead={<SpaceIcon snap={snap} id={ev.id} />} label="Everything" current={ui.at === ev.id} onClick={() => go(ev.id)} />
         </div>
       )}
+      <MomentumRow snap={snap} />{/* fork: (Momentum space) */}
       {machines.flatMap((m) => {
         const { machine, groups, spaces, filter } = m
         const key = machine.machine

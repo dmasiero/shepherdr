@@ -23,7 +23,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | onebox | yes | One box for the tiles (an experiment): with two or more task chats side by side, one message box under the space's chat writes to whichever you choose ([below](#one-box-for-the-tiles)) | Every tile has its own box |
-| momentum | yes | Momentum (an experiment): a switch in the top bar and a space of its own above Everything. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no space, no page in Settings. A run already on goes on: switch Momentum off first |
+| momentum | yes | Momentum (an experiment): a switch in the top bar and a space of its own under Everything. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no space, no page in Settings. A run already on goes on: switch Momentum off first |
 | momentum-memory | yes | Momentum's memory and its runs' reports ([below](#momentums-memory)) | No memory page, no run report; runs and calls go on |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
@@ -147,7 +147,7 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   run and Settings › Momentum, which has the rest: what runs now and how long you must be away (15, 30 or 60 minutes).
 - Away is the same as a schedule's "when I've been away": nothing from you in Shepherdr on any of your machines. One
   run per absence.
-- Every run is led from one chat: the Momentum space, the first row of the list. No task is made for the run itself. It
+- Every run is led from one chat: the Momentum space, right under Everything in the list. No task is made for the run itself. It
   shows how the run started, what it picked and why, and the report at the end; the sign is lit while a run is on. Its
   Tasks list the pieces of its runs from every space and machine, the latest run's first. The pieces are ordinary tasks
   in their own spaces. They end Ready; nothing is merged.
