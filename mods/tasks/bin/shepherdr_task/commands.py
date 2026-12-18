@@ -2113,7 +2113,7 @@ def not_ready_accept(s, t):
     from Ready whose agent is at rest with its branch where it said ready (it only answered a message) is Ready again
     and accepted as the card would be: merged. Anything else is refused in plain words, never done with its pull
     request left open (`shepherdr-task done` is that choice)."""
-    from .tick import ready_again, rests_as_ready
+    from .tick import as_it_said_ready, own_work as still_runs, ready_again, rests_as_ready
     live = rests_as_ready(s, t)
     if live is not None:
         ready_again(s, t, live, {})
@@ -2121,9 +2121,15 @@ def not_ready_accept(s, t):
     pr = t.get("pr") or t.get("pr_seen") or {}
     what = f"its pull request #{pr['number']}" if pr.get("number") else "its branch"
     if t["state"] == "running" and t.get("back"):
-        at_work = any(status_word(k) not in ("idle", "done") for k in map(detail, live_agents(s.key(t))))
-        why = ("its agent is working on it again since it said ready" if at_work
-               else "its work changed since it said ready, so its agent has to say ready again first")
+        there = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)]
+        if any(status_word(k) not in ("idle", "done") for k in there):
+            why = "its agent is working on it again since it said ready"
+        elif as_it_said_ready(t) and still_runs(t, there):  # fork: (Finished task stuck on Working) nothing changed: say what holds it
+            jobs = sum(len(own_jobs(t, k)[0]) for k in there)
+            why = (f"{jobs} background jobs of its agent are still running" if jobs > 1
+                   else "a background job of its agent is still running" if jobs else "its agent still has work of its own running")
+        else:
+            why = "its work changed since it said ready, so its agent has to say ready again first"
         raise Fail(f"{s.name(t)} isn't merged: {why}. Mark it as done once it's Ready again; {what} stays open until then.")
     if t["state"] in ("running", "queued", "scheduled", "todo") and t.get("mode") == "worktree":
         raise Fail(f"{s.name(t)} isn't ready yet ({'its agent is still on it' if t['state'] == 'running' else 'not started'}): "

@@ -423,20 +423,23 @@ def settle_back(s, t, report):
     return ready_again(s, t, live, report)
 
 
+def as_it_said_ready(t):
+    """Fork (FORK.md, "Finished task stuck on Working"): its branch is where it said ready, with nothing uncommitted."""
+    wt = t.get("worktree") if t.get("mode") == "worktree" else None
+    if not wt or not t.get("head") or not os.path.isdir(wt):
+        return False
+    ok, head, _ = git(wt, "rev-parse", "HEAD")
+    return bool(ok and head == t["head"] and not git(wt, "status", "--porcelain", "--untracked-files=no")[1])
+
+
 def rests_as_ready(s, t):
     """Fork (FORK.md, "Ready card after chat replies"): a Working task taken back from Ready whose agents are at rest
     (none at work, no work of their own left running) with its branch where it said ready and nothing uncommitted:
     its live agents, else None. settle_back() and the person's Mark as done (cmd_accept) ask it."""
     if t["state"] != "running" or not t.get("back") or t.get("stopped_by"):
         return None
-    wt = t.get("worktree") if t.get("mode") == "worktree" else None
-    if not wt or not t.get("head") or not os.path.isdir(wt):
-        return None
     live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)]
-    if not live or any(status_word(k) not in ("idle", "done") for k in live):
-        return None
-    ok, head, _ = git(wt, "rev-parse", "HEAD")
-    if not ok or head != t["head"] or git(wt, "status", "--porcelain", "--untracked-files=no")[1]:
+    if not live or any(status_word(k) not in ("idle", "done") for k in live) or not as_it_said_ready(t):
         return None
     return None if own_work(t, live) else live
 

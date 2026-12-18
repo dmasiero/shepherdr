@@ -1636,6 +1636,26 @@ class ReadyCardAfterChatReplies(unittest.TestCase):
             self.assertEqual(t["state"], "running")
         self.assertEqual(merged, [])
 
+    def test_mark_as_done_says_a_job_still_runs(self):
+        """fork: (Finished task stuck on Working) nothing changed, only its agent's job still runs: the refusal says that."""
+        merged = self.merges()
+        for jobs, change, words in ((1, {}, "a background job of its agent is still running"),
+                                    (2, {}, "2 background jobs of its agent are still running"),
+                                    (0, {}, "its agent still has work of its own running"),
+                                    (1, {"now": "def"}, "its work changed since it said ready")):
+            t = self.taken_back(**change)
+            self.live = self.worker("idle", 6)
+            with self.mock.patch.object(self.tick, "own_work", lambda t, live, ready=False: True), \
+                    self.mock.patch.object(self.commands, "own_jobs", lambda t, k: ({f"b{i}": 1 for i in range(jobs)}, None)), \
+                    self.assertRaises(self.commands.Fail) as e:
+                self.commands.cmd_accept(self.args())
+            self.assertIn(f"isn't merged: {words}", str(e.exception))
+            self.assertIn("once it's Ready again; its pull request #130 stays open", str(e.exception))
+            if "now" not in change:
+                self.assertNotIn("changed", str(e.exception))
+            self.assertEqual(t["state"], "running")
+        self.assertEqual(merged, [])
+
     def test_mark_as_done_before_it_ever_said_ready_merges_nothing(self):
         t = self.ready(state="running", mode="worktree", worktree="/nowhere", branch="b")
         t.pop("ready_at")
