@@ -204,6 +204,58 @@ class Publish(Base):
             shutil.rmtree(shots["dir"], ignore_errors=True)
 
 
+# fork: (Catch pages that can't scroll) any Chrome here: a Nix machine has it on PATH, not in agent-browser's folder
+CHROME = (REAL_CHROME or [p for p in map(shutil.which, ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")) if p] or [None])[-1]
+
+
+class CantScroll(Base):
+    """fork: (Catch pages that can't scroll) a proof page carried the app's CSS, html,body{height:100%} and
+    body{overflow:hidden}: its questions at the bottom were out of reach, and a picture of its top looked fine."""
+    LONG = "<p>A line</p>" * 200
+    APP = "html,body{height:100%}\n/* the app */ body{padding:0;overflow:hidden}"
+
+    def look(self, body, chrome=False, **files):
+        shutil.rmtree(os.path.join(self.dir, "look"), ignore_errors=True)
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": CHROME if chrome else ""}):
+            return A.scroll_warnings(self.page("look", body=body, **files))
+
+    def test_the_css_alone_names_the_rule_and_its_file(self):
+        w = self.publish(self.page(body='<link rel="stylesheet" href="app.css"><style>body{overflow-x:hidden}</style>' + self.LONG,
+                                   **{"app.css": self.APP}), title="X")["warnings"]
+        self.assertEqual(len(w), 1, w)
+        for words in ("may not scroll", "app.css: body{overflow:hidden}", "below the fold", "html,body{height:auto;overflow:visible}"):
+            self.assertIn(words, w[0])
+
+    def test_the_css_alone_knows_what_is_no_lock(self):
+        for css in ("body{overflow:hidden} body{overflow:visible}", "body{overflow:hidden auto}", "body{overflow-x:hidden}", ".card{overflow:hidden}",
+                    "body.modal{overflow:hidden}", "@media print{body{overflow:hidden}}", "/* body{overflow:hidden} */",
+                    "body{overflow:auto!important} body{overflow:hidden}"):
+            self.assertEqual(self.look(f"<style>{css}</style>" + self.LONG), [], css)
+        for css in (":root{overflow-y:clip}", "html, body{overflow:hidden}", "body{overflow:hidden!important} body{overflow:auto}"):
+            self.assertEqual(len(self.look(f"<style>{css}</style>" + self.LONG)), 1, css)
+
+    @unittest.skipUnless(CHROME, "no Chrome on this machine")
+    def test_a_browser_measures_what_cannot_be_reached(self):
+        w = self.look('<link rel="stylesheet" href="app.css">' + self.LONG, chrome=True, **{"app.css": self.APP})
+        self.assertEqual(len(w), 1, w)
+        self.assertRegex(w[0], r"^The page can't scroll: app\.css: body\{overflow:hidden\} locks it, .*\(up to \d{4}px cut off, at 390px and 1280px wide\)")
+        # both locked; a lock only a phone's width has; one set by a script; a wrapper as high as the screen
+        self.assertEqual(len(self.look("<style>html,body{height:100%;overflow:hidden}</style>" + self.LONG, chrome=True)), 1)
+        phone = self.look("<style>@media(max-width:600px){body{overflow:hidden}}</style>" + self.LONG, chrome=True)
+        self.assertIn("at 390px wide", phone[0])
+        self.assertIn("overflow:hidden on <body>", self.look(self.LONG + "<script>document.body.style.overflow='hidden'</script>", chrome=True)[0])
+        self.assertIn("Give div#app overflow-y:auto", self.look(f"<style>body{{margin:0}}#app{{height:100vh;overflow:hidden}}</style><div id=app>{self.LONG}</div>", chrome=True)[0])
+
+    @unittest.skipUnless(CHROME, "no Chrome on this machine")
+    def test_a_browser_leaves_pages_that_can_be_read_alone(self):
+        lock = "<style>html,body{height:100%;margin:0;overflow:hidden}</style>"
+        for body in (self.LONG, lock + "<p>Short</p>",
+                     lock + f"<main style='height:100%;overflow-y:auto'>{self.LONG}</main>",  # an app-like page: its own area scrolls
+                     lock + "<p>Short</p><div style='position:fixed;top:120%'>A sheet kept off the screen</div>",
+                     f"<div style='max-height:0;overflow:hidden'>{self.LONG}</div>" + self.LONG):  # a closed fold
+            self.assertEqual(self.look(body, chrome=True), [], body[:120])
+
+
 class ProofAndFlags(Base):
     def test_a_proof_stays_on_its_task_until_kept(self):
         with self.assertRaisesRegex(A.Fail, "--proof needs the task"):
