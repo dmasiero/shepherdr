@@ -26,7 +26,7 @@ test("the switch with its run and the one before; a run's name is never a path",
 });
 
 test("each tap as shepherdr-task's arguments; anything else is refused before it runs", async () => {
-  for (const a of ["on", "off", "pause", "resume", "start-again", "keep"]) expect(argsOf({ action: a })).toEqual(["momentum", a]);
+  for (const a of ["on", "off", "run-now", "pause", "resume", "start-again", "keep"]) expect(argsOf({ action: a })).toEqual(["momentum", a]);
   expect(argsOf({ action: "budget", budget: "light" })).toEqual(["momentum", "budget", "light"]);
   expect(argsOf({ action: "away", minutes: 60 })).toEqual(["momentum", "away", "60"]);
   for (const b of [null, {}, { action: "piece" }, { action: "page" }, { action: "budget", budget: "--on" }, { action: "budget", budget: "toString" }, { action: "away", minutes: "5" }]) expect(argsOf(b)).toBeNull();

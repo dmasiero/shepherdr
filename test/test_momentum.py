@@ -367,8 +367,169 @@ class Momentum(unittest.TestCase):
         self.do("on")
         self.auto("run-now", id="Momentum")
         self.assertEqual((self.run_["why"], "awayAt" in self.M.state()), ("manual", False))
-        with self.assertRaisesRegex(self.Fail, "no new run now"):
+        with self.assertRaisesRegex(self.Fail, "no second run"):
             self.auto("run-now", id="Momentum")
+
+    # ---- Run now, by hand
+    def back(self):
+        """The person was back since, then away again from here."""
+        self.t0 = self.clock
+
+    def finish(self):
+        for t in self.tasks.values():
+            t.update(state="ready", status="ready")
+        self.tasks.setdefault(self.run_["lead"]["task"].split("/")[1], {"ref": "L", "folder": self.folder}).update(state="ready", status="ready")
+        self.round(self.clock + MIN)
+
+    def test_run_now_with_the_switch_never_turned_on_does_one_run_and_leaves_it_off(self):
+        v = self.do("run-now")
+        self.assertEqual((v["state"]["on"], v["state"]["status"], v["run"]["why"], v["run"]["budget"]), (False, "running", "manual", "normal"))
+        self.assertEqual((len(self.started), self.started[0][2]), (1, "sp1"))
+        self.assertNotIn("awayAt", v["state"])
+        self.piece()
+        self.finish()
+        st = self.M.state()
+        self.assertEqual((st["on"], st["status"], st["run"], st["lastRun"]), (False, "off", None, v["run"]["id"]))
+        self.back()
+        self.assertEqual((self.round(self.clock + 9 * H), self.st, len(self.started)), ([], "off", 1))
+
+    def test_its_lead_gets_the_same_brief_and_hears_who_started_it(self):
+        from shepherdr_task.momentum_brief import lead_brief
+        rid = self.do("run-now")["run"]["id"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            prompt = s.data["tasks"][-1]["prompt"]
+        self.assertTrue(prompt.startswith(lead_brief(rid, "normal").rstrip()))
+        self.assertIn("the person tapped Run now", prompt)
+
+    def test_run_now_while_waiting_then_the_next_absence_starts_one_as_before(self):
+        self.do("on")
+        self.clock += 5 * MIN
+        first = self.do("run-now")["run"]["id"]
+        self.assertEqual(self.round(self.clock + MIN), [])  # they are there: it goes on
+        self.assertEqual((self.st, "awayAt" in self.M.state()), ("running", False))
+        self.finish()
+        self.assertEqual(self.st, "waiting")
+        self.back()
+        self.assertEqual(self.round(self.clock + 29 * MIN), [])
+        self.assertEqual(len(self.round(self.clock + MIN)), 1)
+        self.assertEqual((self.run_["why"], self.run_["id"] != first), ("away", True))
+
+    def test_leaving_a_run_started_by_hand_starts_no_second_and_asks_when_back(self):
+        self.do("on")
+        rid = self.do("run-now")["run"]["id"]
+        self.assertEqual(self.round(self.t0 + 31 * MIN), [])
+        st = self.M.state()
+        self.assertEqual((st["status"], st["run"], st["awayAt"], len(self.started)), ("running", rid, self.clock, 1))
+
+    def test_two_taps_at_once_start_one(self):
+        import threading
+        got = []
+        def tap():
+            try:
+                got.append(self.M.run_now())
+            except Exception as e:
+                got.append(e)
+        ts = [threading.Thread(target=tap) for _ in range(4)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual((got, len(self.started)), ([[]] * 4, 1))
+        self.do("run-now")  # and a late one
+        self.assertEqual(len(self.started), 1)
+
+    def test_run_now_is_refused_while_paused(self):
+        self.do("run-now")
+        self.do("pause")
+        with self.assertRaisesRegex(self.Fail, "Resume"):
+            self.do("run-now")
+        self.assertEqual((self.do("resume")["state"]["status"], len(self.started)), ("running", 1))
+
+    def test_run_now_never_gets_past_a_limit_not_by_the_switch_either(self):
+        self.limited()
+        ways = [lambda: self.do("run-now"), lambda: self.auto("run-now", id="Momentum")]
+        def refused():
+            for way in ways:
+                with self.assertRaisesRegex(self.Fail, "Start again"):
+                    way()
+        refused()
+        self.assertEqual(self.do("off")["state"]["status"], "off")
+        refused()
+        self.assertEqual(self.do("on")["state"]["status"], "limit")
+        refused()
+        self.back()
+        self.assertEqual((self.round(self.clock + H), len(self.started)), ([], 1))
+        self.assertEqual(self.do("start-again")["state"]["status"], "waiting")
+        self.do("run-now")
+        self.assertEqual((self.st, len(self.started)), ("running", 2))
+
+    def test_a_limit_in_a_run_by_hand_with_the_switch_off(self):
+        self.do("run-now")
+        a = self.piece()["task"].split("/")[1]
+        self.tasks[a].update(status="needs", stopped_by="limit", stopped_why="Usage limit reached")
+        self.round(self.clock + MIN)
+        self.assertEqual(self.st, "limit")
+        v = self.do("start-again")
+        self.assertEqual((v["state"]["status"], v["state"]["on"], "limit" in v["state"]), ("running", False, False))
+        self.finish()
+        self.back()
+        self.assertEqual((self.st, self.round(self.clock + 9 * H)), ("off", []))
+
+    def test_start_again_after_switching_off_only_lets_one_start(self):
+        self.limited()
+        self.do("off")
+        self.assertEqual((self.do("start-again")["state"]["status"], len(self.started)), ("off", 1))
+        self.do("run-now")
+        self.assertEqual((self.st, self.M.state()["on"], len(self.started)), ("running", False, 2))
+
+    def test_the_switch_during_a_run_by_hand(self):
+        rid = self.do("run-now")["run"]["id"]
+        a = self.piece()["task"].split("/")[1]
+        v = self.do("on")  # on: the run goes on, and the next absence counts again
+        self.assertEqual((v["state"]["on"], v["state"]["status"], v["state"]["run"]), (True, "running", rid))
+        self.assertEqual(self.do("off")["state"]["status"], "off")
+        self.assertIn(a, {x[1] for x in self.spoken("stop")})
+        self.assertTrue(self.M.run_of(rid)["ended"])
+
+    def test_stop_with_the_switch_already_off(self):
+        rid = self.do("run-now")["run"]["id"]
+        a = self.piece()["task"].split("/")[1]
+        self.do("off")
+        self.assertEqual((self.st, bool(self.M.run_of(rid)["ended"])), ("off", True))
+        self.assertIn(a, {x[1] for x in self.spoken("stop")})
+
+    def test_paused_while_it_was_starting_its_lead_stops_too(self):
+        was = self.M.fired
+        def fired(*a, **kw):
+            self.M.pause()  # another device's tap, before there is a lead to stop
+            was(*a, **kw)
+        with self.mock.patch.object(self.M, "fired", fired):
+            self.do("run-now")
+        lead = self.run_["lead"]["task"].split("/")[1]
+        self.assertEqual((self.st, [x[1] for x in self.spoken("stop")]), ("paused", [lead]))
+        self.do("resume")
+        self.assertEqual((self.st, self.spoken("reply")), ("running", [("reply", lead, "Carry on.")]))
+
+    def test_one_that_cant_start_says_why_and_leaves_nothing_running(self):
+        def no(*a, **kw):
+            raise self.Fail("claude isn't installed")
+        with self.mock.patch.object(self.au, "begin", no), self.assertRaisesRegex(self.Fail, "couldn't start: claude isn't installed"):
+            self.do("run-now")
+        self.assertEqual((self.st, self.M.state()["run"], self.run_["error"]), ("off", None, "claude isn't installed"))
+        with self.mock.patch.object(self.au, "fire", lambda *a, **kw: 1 / 0), self.assertRaises(ZeroDivisionError):
+            self.do("run-now")
+        self.assertEqual((self.st, self.M.state()["run"]), ("off", None))
+        with self.mock.patch.object(self.M, "all_spaces", lambda: []), self.assertRaisesRegex(self.Fail, "needs a space on a git repository"):
+            self.do("run-now")
+        self.do("run-now")
+        self.assertEqual(self.st, "running")
+
+    def test_an_agent_never_starts_one_either_way(self):
+        self.do("on")
+        with self.mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "x"}):
+            with self.assertRaisesRegex(self.Fail, "Only the person"):
+                self.do("run-now")
+            with self.assertRaisesRegex(self.Fail, "Only the person"):
+                self.auto("run-now", id="Momentum")
+        self.assertEqual((self.st, self.started), ("waiting", []))
 
     def test_the_spaces_are_the_apps_own_list_not_the_older_one(self):
         self.spaces_.stop()

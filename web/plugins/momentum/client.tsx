@@ -4,7 +4,7 @@
 // and the memory are their own plugins', run by command, and a row whose command isn't there hides.
 import './momentum.css'
 import { useEffect } from 'react'
-import { definePlugin, openArtifact, openSettings, openTask, registry, setUI, useSnap, useUI, type Command, type Thread } from '@client/kernel.ts'
+import { definePlugin, dismissNotice, notice, openArtifact, openSettings, openTask, registry, setUI, useSnap, useUI, type Command, type Thread } from '@client/kernel.ts'
 import { available } from '@client/commands.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { SRow } from '@client/settings.tsx'
@@ -13,8 +13,8 @@ import { open as openOf, TaskAgentSummary } from '@plugins/tasks/client.tsx'
 import { taskFor } from '@plugins/momentum-memory/words.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { etaOf, taskLine } from '@shared/view.ts'
-import { bannerWords, dayWords, navWords, openPieces, pieceLine, showBanner, statusWords, when, type Budget, type MomentumPiece, type MomentumShown, type MomentumStatus } from '@shared/momentum-switch.ts'
-import { refreshAlign, tap, useMomentum, type Align } from './store.ts'
+import { bannerWords, canRun, dayWords, navWords, openPieces, pieceLine, showBanner, statusWords, when, type Budget, type MomentumPiece, type MomentumShown, type MomentumState, type MomentumStatus } from '@shared/momentum-switch.ts'
+import { current, refreshAlign, tap, useMomentum, type Align } from './store.ts'
 
 /** another Momentum plugin's command, when it is there to run */
 function command(id: string): ((arg?: string) => void) | null {
@@ -30,19 +30,35 @@ const Sign = ({ s }: { s: MomentumStatus }) => <I n={ICON[s][0]} c={ICON[s][1]} 
 const pauseAll = () => void tap('pause', {}, 'Paused. Branches and progress are kept.')
 const resume = () => void tap('resume', {}, 'Carrying on where they were')
 
-const startAgain = () => void tap('start-again', {}, 'Carrying on')
-/** the one thing to do about it now, if any */
-const ACT: Partial<Record<MomentumStatus, { icon: 'pause' | 'play'; label: string; busy: string; name: string; run: () => void }>> = {
+// nothing left to carry on (it was switched off since): Run now and the next absence may start one again
+const startAgain = () => void tap('start-again', {}, (v) => (v.state.status === 'running' ? 'Carrying on' : 'Momentum can run again'))
+const runNow = () => tap('run-now', {}, (v) => (v.state.status === 'running' ? 'Momentum is running' : `Momentum: ${navWords(v.state)}`))
+const stopRun = () => void tap('off', {}, 'Stopped. Branches and progress are kept.')
+/** the one thing to do about it now */
+interface Act { icon: 'pause' | 'play'; label: string; busy: string; name: string; run: () => void }
+const RUN: Act = { icon: 'play', label: 'Run now', busy: 'run-now', name: 'Starting…', run: () => void runNow() }
+const ACT: Record<MomentumStatus, Act> = {
+  off: RUN, waiting: RUN,
   running: { icon: 'pause', label: 'Pause all', busy: 'pause', name: 'Pausing…', run: pauseAll },
   paused: { icon: 'play', label: 'Resume', busy: 'resume', name: 'Resuming…', run: resume },
   limit: { icon: 'play', label: 'Start again', busy: 'start-again', name: 'Starting…', run: startAgain },
 }
 
-function ActBtn({ s, small }: { s: MomentumStatus; small?: boolean }) {
+const liveNow = (s: MomentumState) => s.status === 'running' || s.status === 'paused' || s.status === 'limit'
+
+/** with the switch off, a run started by hand has no switch to stop it with: a Stop beside its button */
+function ActBtn({ s, small }: { s: MomentumState; small?: boolean }) {
   const { busy } = useMomentum()
-  const a = ACT[s]
-  return a ? <Btn small={small} kind={s === 'running' ? 'str' : 'pri'} disabled={!!busy} onClick={a.run}><I n={a.icon} c="s16" />{busy === a.busy ? a.name : a.label}</Btn> : null
+  const a = s.limit ? ACT.limit : ACT[s.status]
+  return (
+    <>
+      {!s.on && liveNow(s) && <Btn small={small} kind="str" disabled={!!busy} onClick={stopRun}>{busy === 'off' ? 'Stopping…' : 'Stop run'}</Btn>}
+      <Btn small={small} kind={a === RUN || a === ACT.running ? 'str' : 'pri'} disabled={!!busy} onClick={a.run}><I n={a.icon} c="s16" />{busy === a.busy ? a.name : a.label}</Btn>
+    </>
+  )
 }
+/** what it is doing, in words; the tap on Run now shows at once */
+const wordsNow = (now: MomentumShown, busy: string | null) => (busy === 'run-now' ? { title: 'Starting a run', text: 'It first chooses what to work on.' } : statusWords(now))
 
 /** the switch itself, the same as every other switch in the app */
 function Switch({ now }: { now: MomentumShown }) {
@@ -74,13 +90,13 @@ function Pill() {
   if (!now) return null
   const s = now.state
   const n = openPieces(now.run).length
-  const word = `${navWords(s)}${s.status === 'running' && n ? ` ${n}` : ''}`
-  const a = ACT[s.status]
+  const word = busy === 'run-now' ? 'Starting…' : `${navWords(s)}${s.status === 'running' && n ? ` ${n}` : ''}`
+  const a = liveNow(s) ? ACT[s.status] : null // Run now is in the menu: the bar stays quiet
   const menu = { type: 'button' as const, 'aria-haspopup': 'dialog' as const, onClick: (e: { currentTarget: Element }) => openQuick(e.currentTarget) }
   return (
     <div className="mom" data-momentum={s.status}>
       <button {...menu} className="apm" aria-label={`Momentum, ${word}. Quick settings`}><Sign s={s.status} />{s.status === 'running' && n > 0 && <b>{n}</b>}</button>
-      {s.on && <button {...menu} className="apw">{s.status === 'limit' && <Sign s="limit" />}{word}</button>}
+      {(s.on || liveNow(s) || busy === 'run-now') && <button {...menu} className="apw">{s.status === 'limit' && <Sign s="limit" />}{word}</button>}
       {a && <button type="button" className="apq" aria-label={a.label} disabled={!!busy} onClick={a.run}><I n={a.icon} c="s16" /></button>}
       <Switch now={now} />
       <button {...menu} className="apn">Momentum<I n="down" c="s16 c-mute" /></button>
@@ -105,7 +121,7 @@ function useLinks(now: MomentumShown | null, close: () => void) {
   const go = (f: () => void) => () => { close(); f() }
   const call = registry.commands.find((c) => c.id === 'momentum.call.start')
   const start = command('momentum.call.start'), memory = command('momentum.memory.open'), report = command('momentum.run.open')
-  const run = now && (now.state.status === 'limit' ? now.run : now.last)
+  const run = now && (now.state.status === 'limit' ? now.run ?? now.last : now.last)
   const page = run?.page && snap?.artifacts?.some((a) => a.id === run.page) ? run.page : null
   return {
     call: start && { label: call!.title.startsWith('Continue') ? 'Continue your call' : 'Start an Alignment Call', run: go(() => start()) },
@@ -115,11 +131,11 @@ function useLinks(now: MomentumShown | null, close: () => void) {
 }
 
 function Quick({ close, bare }: { close: () => void; bare: boolean }) {
-  const { now } = useMomentum()
+  const { now, busy } = useMomentum()
   const phone = useUI((u) => u.phone)
   const link = useLinks(now, close)
   if (!now) return null
-  const s = now.state, w = statusWords(now)
+  const s = now.state, w = wordsNow(now, busy)
   return (
     <div className="mqm">
       <div className="mqh" role="status">
@@ -127,7 +143,7 @@ function Quick({ close, bare }: { close: () => void; bare: boolean }) {
         <div className="n"><b>{w.title}</b><p>{w.text}{s.status === 'running' && openPieces(now.run).length > 0 && ' They are in Tasks.'}</p></div>
         {(phone || bare) && <Switch now={now} />}
       </div>
-      {ACT[s.status] && <div className="mqa"><ActBtn s={s.status} /></div>}
+      <div className="mqa"><ActBtn s={s} /></div>
       <div className="mqb"><span>Budget</span><BudgetSeg now={now} /><p>{upTo(now)}.</p></div>
       <hr />
       {link.call && <Row icon="mic" label={link.call.label} role="menuitem" onClick={link.call.run} />}
@@ -164,21 +180,22 @@ const closeSettings = () => setUI({ settings: null })
 
 /** Settings › Momentum */
 function Page() {
-  const { now, align } = useMomentum()
+  const { now, align, busy } = useMomentum()
   const snap = useSnap()
   const link = useLinks(now, closeSettings)
   useEffect(() => void refreshAlign(), [])
   if (!now) return <p className="hint">Asking Shepherdr…</p>
   const { state: s, run } = now
-  const w = statusWords(now)
-  const live = s.status === 'running' || s.status === 'paused' || s.status === 'limit'
+  const w = wordsNow(now, busy)
+  const live = liveNow(s)
   const lead = live && run?.lead && !run.pieces.length && snap ? taskFor(snap, run.lead.task) : undefined
   const open = align?.focuses.length ?? 0
   const row = (icon: 'mic' | 'layers' | 'doc', label: string, sub: string | undefined, go: () => void) => <Row icon={icon} label={label} sub={sub} end={<I n="right" c="s16" />} onClick={go} />
   return (
     <div className="mpage">
       <SRow label={<>Work while I’m away<small>{live ? w.title : `${w.title}. ${w.text}`}</small></>}><Switch now={now} /></SRow>
-      {live && <SRow wrap label={<small>{w.text}</small>}><ActBtn s={s.status} small /></SRow>}
+      {live ? <SRow wrap label={<small>{w.text}</small>}><span className="macts"><ActBtn s={s} small /></span></SRow>
+        : <SRow label={<>{s.limit ? 'Start again' : 'Start one now'}<small>{s.limit ? 'After a limit, only you do this' : `One run right away${s.on ? '' : '. The switch stays off'}`}</small></>}><ActBtn s={s} small /></SRow>}
       {live && (!!run?.pieces.length || lead) && (
         <div className="mrows">
           {run!.pieces.map((p) => <Piece key={p.task} p={p} align={align} close={closeSettings} />)}
@@ -246,5 +263,10 @@ export default definePlugin({
     reg.settings.push({ name: 'Momentum', icon: 'momentum', order: 10, after: 'Tasks', scope: 'all', View: Page, Value: PageValue })
     reg.aboveBox.push({ order: 20, View: Banner })
     reg.commands.push({ id: 'momentum.open', title: 'Momentum', area: 'Go to', icon: 'momentum', words: 'away night run budget pause resume switch', run: openMomentum })
+    // not heard from Momentum yet: offered, and its refusal comes in words
+    reg.commands.push({ id: 'momentum.run-now', title: 'Run Momentum now', area: 'General', icon: 'play', words: 'start manual away begin', when: () => { const { now, busy } = current(); return !busy && (!now || canRun(now.state)) }, run: () => {
+      const said = notice('Starting Momentum…', { busy: true })
+      void runNow().finally(() => dismissNotice(said))
+    } })
   },
 })

@@ -43,7 +43,7 @@ export interface MomentumState {
   awayAt?: number
   /** when the person said Keep going, or closed the banner */
   kept?: number
-  /** what stopped it at a limit; plan: false when the provider refused it for another reason */
+  /** what stopped it at a limit, kept until Start again, switched off too; plan: false when the provider refused it for another reason */
   limit?: { title: string; at: number; why: string; plan: boolean; agent?: string | null }
 }
 
@@ -62,6 +62,9 @@ export const openPieces = (run: MomentumRun | null) => (run?.pieces ?? []).filte
 
 /** Back while it runs (or is paused): the banner, until Keep going or ×, then not until the next absence. */
 export const showBanner = (s: MomentumState) => !!s.awayAt && (s.status === 'running' || s.status === 'paused') && (s.kept ?? 0) < s.awayAt
+
+/** Run now is offered: nothing runs or is paused, and no limit waits for Start again (momentum.py cant_run refuses too) */
+export const canRun = (s: MomentumState) => (s.status === 'off' || s.status === 'waiting') && !s.limit
 
 const tasks = (n: number) => `${n} ${n === 1 ? 'task' : 'tasks'}`
 export function bannerWords(s: MomentumState, run: MomentumRun | null): string {
@@ -89,16 +92,17 @@ const awayWords = (m = 30) => (m === 60 ? 'an hour' : `${m} minutes`)
 
 /** the menu's top and the settings page's: what it is doing, in a title and a line or two */
 export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state' | 'run' | 'last'>, now = Date.now()): { title: string; text: string } {
-  if (s.status === 'off') return { title: 'Off', text: 'Nothing starts by itself.' }
+  const early = last?.error ? ` The last run stopped early: ${last.error.replace(/\.$/, '')}.` : ''
+  if (s.status === 'off') return { title: 'Off', text: `Nothing starts by itself.${s.limit ? ` The last run ${s.limit.plan ? 'stopped at a plan limit' : 'was refused by its provider'}: tap Start again before the next one.` : early}` }
   if (s.status === 'waiting')
     return {
       title: 'Waiting for you to be away',
-      text: `Starts after ${awayWords(s.awayMinutes)} without you.${last?.error ? ` The last run stopped early: ${last.error.replace(/\.$/, '')}.` : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
+      text: `Starts after ${awayWords(s.awayMinutes)} without you.${early ? early : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
     }
-  if (s.status === 'running') return { title: openPieces(run).length ? `Running ${tasks(openPieces(run).length)}` : 'Choosing what to work on', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.${run?.stoppedBy === 'budget' ? ' Its budget is used: nothing new starts, and the tasks at work wrap up.' : ''}` }
+  if (s.status === 'running') return { title: openPieces(run).length ? `Running ${tasks(openPieces(run).length)}` : 'Choosing what to work on', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.${run?.stoppedBy === 'budget' ? ' Its budget is used: nothing new starts, and the tasks at work wrap up.' : ''}${s.on ? '' : ' The switch is off, so nothing starts by itself after it.'}` }
   if (s.status === 'paused') {
     const n = openPieces(run).length
-    return { title: 'Paused', text: `${n ? `${tasks(n)} stopped where ${n === 1 ? 'it was. It carries' : 'they were. They carry'}` : 'It carries'} on the next time you're away, or now.` }
+    return { title: 'Paused', text: `${n ? `${tasks(n)} stopped where ${n === 1 ? 'it was. It carries' : 'they were. They carry'}` : 'It carries'} on ${s.on ? "the next time you're away, or now" : 'when you tap Resume'}.` }
   }
   const l = s.limit, codex = l?.agent === 'codex'
   if (l && !l.plan) return { title: 'Stopped by its provider', text: `“${l.title}” was refused ${at(l.at, now)}${l.why ? `: ${l.why.replace(/\.$/, '')}` : ''}. Nothing new starts until you tap Start again.` }
