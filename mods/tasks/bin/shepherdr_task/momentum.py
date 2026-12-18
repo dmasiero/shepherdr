@@ -614,7 +614,7 @@ def set_page(artifact, report=False):
 
 def look(x, at):
     m, _ = where(x)
-    if m and at - (x.get("lookedAt") or 0) < LOOK_AWAY_MS:
+    if m and at - max(x.get("lookedAt") or 0, x.get("triedAt") or 0) < LOOK_AWAY_MS:
         return None
     return tell_task(x, "show")
 
@@ -649,6 +649,7 @@ def momentum_pass(report=None):
             if p is None or v is None:
                 continue
             if isinstance(v, Fail):
+                p["triedAt"] = at  # fork: (Shepherdr review) each try can take CALL_S, and the scheduler's round waits for it
                 if str(v).startswith("No task"):
                     p["status"] = "done"  # removed by the person
                 continue

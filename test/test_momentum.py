@@ -359,6 +359,16 @@ class Momentum(unittest.TestCase):
             self.round(at + i * MIN)
         self.assertEqual((self.run_["stoppedBy"], len(self.spoken("reply"))), ("budget", 5))
 
+    def test_a_machine_that_doesnt_answer_is_asked_once_a_minute_not_every_round(self):
+        self.running()
+        self.piece(on="vm")
+        self.down.add("W-1")
+        self.round(self.clock + 2 * MIN)
+        self.said.clear()
+        for _ in range(8):  # two minutes of rounds
+            self.round(self.clock + 15000)
+        self.assertEqual(len(self.spoken("show")), 2)
+
     # ---- pause and resume
     def test_pause_stops_each_at_once_and_resume_carries_on_those(self):
         self.running()
