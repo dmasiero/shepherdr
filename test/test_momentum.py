@@ -501,6 +501,8 @@ class Momentum(unittest.TestCase):
         self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual">\n'))
         self.assertTrue(m.endswith("\n</shepherdr-momentum>"))
         self.assertEqual(m.count("</shepherdr-momentum>"), 1)
+        m = self.C.run_message(run, again=True)
+        self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual" again="yes">\n'))
 
     def test_its_agent_is_told_apart_from_every_other(self):
         self.assertTrue(self.C.is_lead({"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "momentum"}))

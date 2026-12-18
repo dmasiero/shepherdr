@@ -2,11 +2,15 @@
 app, the shared core is plain JavaScript, every web plugin has its page, the one Herdr mod parses, the version is the
 same everywhere it's stated, and every shell script parses."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import ast
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import tokenize
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -454,6 +458,101 @@ def shell_scripts():
             continue
         if re.match(r"#!\s*(/usr/bin/env\s+)?(/bin/)?(ba)?sh\b", first):
             yield f
+
+
+# fork: (Fix task commands on the Mac) ---- shepherdr-task and its helpers run on Python 3.9, a Mac's own
+def too_new(src):
+    """What Python 3.9 can't read in this source: [(line, why)]. ast's feature_version knows the newer statements, but not
+    the f-strings 3.12 made legal, so those are walked token by token: until 3.12 an f-string was one plain string, its
+    braces holding no backslash, no comment, no line break (in one quote) and never the quote around it."""
+    try:
+        ast.parse(src, feature_version=(3, 9))
+    except SyntaxError as e:
+        return [(e.lineno, e.msg)]
+    if sys.version_info < (3, 12):
+        return []   # this Python refuses those f-strings itself, just above
+    found, frames, end = [], [], (1, 0)   # frames: the f-strings open here, [quote, braces open]
+    lines = src.splitlines(keepends=True)
+    for t in tokenize.generate_tokens(io.StringIO(src).readline):
+        kind = tokenize.tok_name[t.type]
+        text = t.string
+        if kind == "FSTRING_END":
+            frames.pop()
+        # the braces this token is in: every f-string further out, and its own unless it is that one's plain text
+        inside = [q for q, depth in frames[:-1]] + [q for q, depth in frames[-1:] if depth and kind != "FSTRING_MIDDLE"]
+        if inside:
+            gap = lines[end[0] - 1][end[1]:] if end[0] < t.start[0] else ""   # a line carried on with a backslash
+            if "\\" in text or gap.strip() == "\\":
+                found.append((t.start[0], "a backslash inside an f-string's braces"))
+            if kind == "COMMENT":
+                found.append((t.start[0], "a comment inside an f-string's braces"))
+            elif any(q in text for q in inside):
+                found.append((t.start[0], "an f-string's own quote inside its braces"))
+            if any(len(q) == 1 for q in inside) and ("\n" in text or gap):
+                found.append((t.start[0], "a line break inside a one-line f-string's braces"))
+        if kind == "FSTRING_START":
+            frames.append([text.lstrip("rRfFbBuU"), 0])
+        elif kind == "OP" and frames and text in "{}":
+            frames[-1][1] += 1 if text == "{" else -1
+        end = t.end
+    return found
+
+
+IMPORTS = re.compile(r"^\s*(import [a-z]|from [\w.]+ import )", re.M)   # a string with such a line is a script
+
+
+def shipped_python():
+    """Every Python Shepherdr ships, as (where, source): its files, and the scripts held in strings (run with `python3 -c`,
+    often on another machine) in Python, shell and the service's JavaScript."""
+    for p in [*text_files(), *(J("scripts", f) for f in sorted(os.listdir(J("scripts"))))]:
+        rel = os.path.relpath(p, ROOT)
+        if not os.path.isfile(p) or re.search(r"\.test\.\w+$", p):
+            continue
+        with open(p, encoding="utf-8", errors="replace") as f:
+            src = f.read()
+        first = src.split("\n", 1)[0]
+        held = []
+        if p.endswith(".py") or first.startswith("#!") and "python" in first:
+            yield rel, src
+            held = [(n.lineno, n.value) for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Constant)
+                    and isinstance(n.value, str) and IMPORTS.search(n.value)]
+        elif p.endswith(".sh") or first.startswith("#!"):
+            held = [(src.count("\n", 0, m.start()) + 1, m[1]) for m in re.finditer(r"'(\s*import [a-z][^']*)'", src)]
+        elif p.endswith((".js", ".ts", ".tsx")):
+            held = [(src.count("\n", 0, m.start()) + 1, m[1]) for m in re.finditer(r"python3 -c '([^']+)'", src)]
+            for m in re.finditer(r"(String\.raw)?`((?:\\.|[^`\\])*)`", src, re.S):
+                if not IMPORTS.match(m[2]):
+                    continue
+                body = re.sub(r"^\$\{\w+\}$", "", m[2] if m[1] else re.sub(r"\\(.)", lambda e: {"n": "\n", "t": "\t"}.get(e[1], e[1]), m[2]), flags=re.M)
+                held.append((src.count("\n", 0, m.start()) + 1, re.sub(r"\$\{[^{}]*\}", "0", body)))
+        for line, text in held:
+            yield f"{rel}:{line} (a script in a string)", text
+
+
+class OldPython(unittest.TestCase):
+    """A Mac runs shepherdr-task with Apple's own Python, 3.9: one newer line there and every command fails."""
+
+    def test_shipped_python_reads_on_3_9(self):
+        seen, bad = [], []
+        for where, src in shipped_python():
+            seen.append(where.split(":")[0])
+            bad += [f"{where}, line {n}: {why}" for n, why in too_new(src)]
+        self.assertEqual(bad, [], "Python 3.9 can't read these")
+        for must in ("bin/shepherdr", "bin/shepherdr-secret", "bin/shepherdr-browser", "mods/artifacts/bin/shepherdr-artifact",
+                     "mods/tasks/bin/shepherdr-task", "mods/tasks/bin/shepherdr_task/momentum_chat.py", "hooks/ask-end.py",
+                     "core/tasklists.js", "core/claude-trust.js", "service/files.ts", "service/link.ts",
+                     "service/serve-from.ts"):
+            self.assertIn(must, seen)
+        self.assertGreater(seen.count("mods/tasks/bin/shepherdr_task/machines.py"), 1, "its scripts for other machines")
+
+    def test_the_guard_catches_newer_syntax(self):
+        old_line = r"""x = f'why="{attr(run["why"])}"{" again=\"yes\"" if again else ""}>\n'"""   # what broke every command on a Mac
+        for src in (old_line, 'x = f"{a["b"]}"', 'x = f"{f"{a}"}"', 'x = f"""{\n  a  # why\n}"""', 'x = f"{\n  a}"', 'x = f"{a:{"b"}}"',
+                    "match x:\n    case 1:\n        pass\n", "try:\n    pass\nexcept* OSError:\n    pass\n"):
+            self.assertTrue(too_new(src), src)
+        for src in ("x = f'a\\n{b[\"c\"]}\\n'", 'x = f"""{a["b"]}\\n"""', "x = f'{a:{w}}\\n{{}}'", 'x = f"{a}" "\\n"  # why',
+                    "x = f\"{'#' + a}\"", 'x = {"a": f"{b}"}', 'x = f"""{\n  a}"""', "x = f'{a!r:>{w}}' + '\\n'"):
+            self.assertEqual(too_new(src), [], src)
 
 
 class NoTaskNumbers(unittest.TestCase):
