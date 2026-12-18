@@ -249,19 +249,19 @@ BACK_READ = ("Before anything else, read them again in full from {path} (everyth
              "follow them exactly as before; then carry on. Your tasks keep running (`shepherdr-task list` shows them).")
 
 
-def instructions_file():
+def instructions_file(space=None):
     """The Assistant's instructions as a new one starts from them: the assistant template here (the older
-    coordinator one before the rename)."""
-    for name in ("assistant", "coordinator"):
+    coordinator one before the rename); the Momentum space's own (fork: Momentum space)."""
+    for name in (*(("momentum",) if space == "momentum" else ()), "assistant", "coordinator"):
         p = os.path.join(TEMPLATES, f"{name}.md")
         if os.path.isfile(p):
             return p
     return os.path.join(TEMPLATES, "assistant.md")
 
 
-def back_words(source):
+def back_words(source, space=None):
     """What an Assistant hears after /clear or /compact (source: the hook's), else ""."""
-    return f"{BACK[source]} {BACK_READ.format(path=instructions_file())}" if source in BACK else ""
+    return f"{BACK[source]} {BACK_READ.format(path=instructions_file(space))}" if source in BACK else ""
 
 
 def session_note(terminal, source=None):
@@ -278,7 +278,7 @@ def session_note(terminal, source=None):
     on = next(r for r in rs if r["key"] == "reactions")["value"] == "on"
     run(["hc", "label", terminal, f"{LABEL}={digest(rs)}"])
     run(["hc", "label", terminal, f"{reactions.LABEL}={'on' if on else 'off'}"])
-    back = back_words(source)
+    back = back_words(source, space_of(k))
     return (back + "\n" if back else "") + block(rs) + "\n" + (reactions.GUIDE if on else reactions.OFF)
 
 

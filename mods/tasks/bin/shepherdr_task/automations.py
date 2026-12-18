@@ -598,10 +598,13 @@ def cmd_auto(args):
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed."
             elif sub == "run-now":
-                t = fire_run(s, a, "run now") if a.get("momentum") else fire(s, a, "run now")  # fork: (Momentum switch and runs)
-                if t is None:
-                    raise Fail("Momentum is running already: it starts no second run.")
-                msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
+                if a.get("momentum"):  # fork: (Momentum switch and runs) led from its own space, no task
+                    if not fire_run(s, a, "run now"):
+                        raise Fail("Momentum is running already: it starts no second run.")
+                    msg = "Momentum starts a run, in its own space."
+                else:
+                    t = fire(s, a, "run now")
+                    msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
             elif sub == "show":
                 msg = auto_line(auto_view(s, a))
 
@@ -976,9 +979,12 @@ def automations_pass(s, seen, report, feeds=None, last_own=None):
         if not on:
             continue
         for why, brief in whys:
-            t = fire_run(s, a, why, brief) if a.get("momentum") else fire(s, a, why, brief)  # fork: (Momentum switch and runs)
-            if t is None:
+            if a.get("momentum"):  # fork: (Momentum switch and runs) led from its own space, no task
+                rid = fire_run(s, a, why, brief)
+                if rid:
+                    report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": rid, "why": why})
                 continue
+            t = fire(s, a, why, brief)
             report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
         # fork: (SHEP-133) a monthly one past its "until" too

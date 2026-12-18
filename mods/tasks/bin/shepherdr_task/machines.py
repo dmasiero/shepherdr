@@ -975,7 +975,8 @@ if hc:
         current = isinstance(local, list)
         if not current:
             local = ((data.get("herdr-app") or {}).get("value") or {}).get("spaces") or []
-        spaces = [s for s in local if isinstance(s, dict) and s.get("id") and not s.get("machine")]
+        # fork: (Momentum space) never one of the spaces to work in or to write to: it leads Momentum's runs
+        spaces = [s for s in local if isinstance(s, dict) and s.get("id") and not s.get("machine") and s["id"] != "momentum"]
         host_id = ((data.get("shepherdr.host") or {}).get("value") or {}).get("id")
         serving = not host_id or host_id == (core or {}).get("id")
     except (OSError, ValueError, TypeError, AttributeError):
@@ -1013,6 +1014,8 @@ if hc:
         sp = lb.get("shepherdr.space") or lb.get("shepherdr.coordinator.space")
         if k.get("state") != "live" or not (lb.get("shepherdr.role") == "coordinator" or k.get("template") in ("assistant", "coordinator")):
             continue
+        if sp == "momentum":
+            continue  # fork: (Momentum space)
         s = names.get(sp) or {}
         role = "everything" if every and sp == every else "home" if tilde and sp == tilde else None
         me["assistants"].append({"address": a, "space": sp, "space_name": s.get("name") or ("~" if role else os.path.basename(k.get("cwd") or "") or None),

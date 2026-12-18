@@ -10,7 +10,7 @@ writes a newer body under the head it found. Any other text is the person's and 
 Standalone on purpose: the installer imports it from the source it installs, and CODE goes to other machines as is.
 """
 
-ROLES = ("assistant", "worker", "reviewer")
+ROLES = ("assistant", "worker", "reviewer", "momentum")
 
 # The check itself, also sent to other machines inside machines.py's INSTALL (Python 3.8+, nothing but the stdlib).
 CODE = r'''
@@ -39,7 +39,7 @@ exec(CODE)
 
 
 def ours(role, text):
-    """Whether text is an unedited Shepherdr default for this role (assistant, worker or reviewer)."""
+    """Whether text is an unedited Shepherdr default for this role (one of ROLES)."""
     return shipped_text(text, HEADS.get(role, ()), BODIES.get(role, ()))  # noqa: F821 (exec'd above)
 
 
@@ -58,6 +58,9 @@ HEADS = {
     "reviewer": frozenset((
         "2ccdae360655f421db0e",
         "d08b74c044a568b55144",
+    )),
+    "momentum": frozenset((
+        "654afd0fb1f06ef797fd",
     )),
 }
 BODIES = {
@@ -536,6 +539,9 @@ BODIES = {
         "db765f4c0373b2b247c4",
         "dbeca9ec2e52ef95e0f0",
         "f5c145253fd2ff0a8ba0",
+    )),
+    "momentum": frozenset((
+        "e8637f198e0a4ead1e63",
     )),
 }
 # ---- end generated

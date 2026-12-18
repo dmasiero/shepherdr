@@ -18,15 +18,21 @@ class Momentum(unittest.TestCase):
 
     def setUp(self):
         self.base()
-        from shepherdr_task import launch, machines, momentum, scheduler
-        self.M, mock = momentum, self.mock
+        from shepherdr_task import launch, machines, momentum, momentum_chat, news, scheduler
+        self.M, self.C, mock = momentum, momentum_chat, self.mock
         self.clock = self.t0 = int(__import__("datetime").datetime(2026, 12, 16, 9, 0).timestamp() * 1000)
         os.makedirs(os.path.join(self.folder, "mods", "tasks", "bin", "shepherdr_task"))
         self.tasks, self.said, self.down = {}, [], set()
+        # the Momentum space's agent: its terminal (hc get), what each run started it with, what was typed to it
+        self.lead, self.opened, self.typed, self.hc, self.as_lead = None, [], [], [], False
         env = {"SHEPHERDR_TASK_STORE": os.path.join(self.tmp, "tasks"), "SHEPHERDR_ANALYTICS_DIR": os.path.join(self.tmp, "analytics"),
                "SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"), "SHEPHERDR_BROWSER_TASK": ""}
         for p in (mock.patch.dict(os.environ, env), mock.patch.object(momentum, "now", lambda: self.clock),
                   mock.patch.object(momentum, "call", self.call), mock.patch.object(machines, "core_name", lambda: "mini"),
+                  mock.patch.object(momentum_chat, "now", lambda: self.clock), mock.patch.object(momentum_chat, "terminal", lambda x=None: self.lead),
+                  mock.patch.object(momentum_chat, "launch", self.launch_), mock.patch.object(momentum_chat, "sh", self.sh_),
+                  mock.patch.object(momentum_chat, "caller_is_lead", lambda: self.as_lead), mock.patch.object(news, "person_send", self.person_),
+                  mock.patch.object(news, "typing", lambda address, k=None, there=None: None),
                   mock.patch.object(scheduler, "ensure_scheduler", lambda quiet=False: {}), mock.patch.object(launch, "_at_home", lambda f: f == "~")):
             p.start()
             self.addCleanup(p.stop)
@@ -34,6 +40,33 @@ class Momentum(unittest.TestCase):
                                                                   {"id": "home", "folder": "~"}, {"id": "sp1", "folder": self.folder, "name": "app"}])
         self.spaces_.start()
         self.addCleanup(self.mock.patch.stopall)
+
+    # ---- its space's agent
+    def launch_(self, run, words="", again=False):
+        self.opened.append((run["id"], words, again))
+        self.lead = {"address": f"t{len(self.opened)}", "state": "live", "turn": 1, "status": {"state": "working"}, "foreground": {"name": "claude"},
+                     "labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "momentum", "shepherdr.agent": "claude"}}
+        return self.lead["address"]
+
+    def sh_(self, argv, **kw):
+        self.hc.append(tuple(argv[1:3]))
+        if argv[1] == "interrupt":
+            self.lead["status"] = {"state": "idle"}
+        return self.mock.Mock(returncode=0, stdout="{}", stderr="")
+
+    def person_(self, address, text):
+        self.typed.append((address, text))
+        self.lead["status"] = {"state": "working"}
+        return "sent"
+
+    def rests(self, state="idle"):
+        self.lead["status"] = {"state": state}
+
+    def report(self, page="page-1"):
+        """The lead hands its report in and ends its turn."""
+        v = self.do("report", page)
+        self.rests()
+        return v
 
     # ---- the world its commands reach
     def call(self, machine, argv):
@@ -43,7 +76,7 @@ class Momentum(unittest.TestCase):
             ref = f"W-{len(self.tasks) + 1}"
             self.tasks[ref] = {"ref": ref, "folder": argv[argv.index("--folder") + 1], "state": "todo", "status": "next", "argv": argv}
             return dict(self.tasks[ref])
-        t = self.tasks.setdefault(ref, {"ref": ref, "folder": self.folder, "state": "running", "status": "working"})  # the lead's
+        t = self.tasks.setdefault(ref, {"ref": ref, "folder": self.folder, "state": "running", "status": "working"})  # an old run's lead
         if ref in self.down:
             raise self.Fail(f"{machine} didn't answer.")
         if verb == "start":
@@ -64,9 +97,17 @@ class Momentum(unittest.TestCase):
         base = dict(what=what, title=title, kind=None, focus=None, folder=self.folder, space="sp1", space_name="app", on=None, prompt_file=None,
                     effort=None, agent=None, model=None, json=True)
         out = self.io.StringIO()
-        with self.redirect(out):
-            self.M.cmd_momentum(argparse.Namespace(**{**base, **kw}))
+        as_lead, self.as_lead = self.as_lead, self.as_lead or what in ("piece", "page", "report")
+        try:
+            with self.redirect(out):
+                self.M.cmd_momentum(argparse.Namespace(**{**base, **kw}))
+        finally:
+            self.as_lead = as_lead
         return json.loads(out.getvalue())
+
+    def list_(self, write=True):
+        """The task list the switch's schedule is kept with: the Momentum space's own."""
+        return self.store_mod.Store(self.store_mod.locate(self.C.folder()), write=write)
 
     def piece(self, title="Fix it", kind="focus", **kw):
         path = os.path.join(self.tmp, "brief.md")
@@ -78,8 +119,9 @@ class Momentum(unittest.TestCase):
         """One scheduler look at that moment, with nothing of the person's since t0."""
         self.clock = ms
         report = {"started": [], "done": [], "attention": [], "fired": []}
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            self.au.automations_pass(s, {}, report, last_own=self.t0)
+        for folder in dict.fromkeys((self.C.folder(), self.folder)):
+            with self.store_mod.Store(self.store_mod.locate(folder)) as s:
+                self.au.automations_pass(s, {}, report, last_own=self.t0)
         self.M.momentum_pass(report)
         return report["fired"]
 
@@ -109,7 +151,8 @@ class Momentum(unittest.TestCase):
         self.assertEqual((v["state"]["on"], v["state"]["status"]), (True, "waiting"))
         self.assertEqual(self.round(self.t0 + 29 * MIN), [])
         self.assertEqual(len(self.round(self.t0 + 30 * MIN)), 1)
-        self.assertEqual((self.st, self.run_["why"], self.run_["budget"], self.run_["lead"]["task"].split("/")[0]), ("running", "away", "normal", "mini"))
+        self.assertEqual((self.st, self.run_["why"], self.run_["budget"], self.run_["lead"]["task"]), ("running", "away", "normal", "chat:momentum"))
+        self.assertEqual((self.opened, self.started), ([(self.run_["id"], "", False)], []))  # its chat's agent, and no task
         self.assertEqual(self.M.state()["awayAt"], self.clock)
         self.assertEqual(self.round(self.t0 + 5 * H), [])
         # off and on again counts afresh, and off never fires
@@ -132,19 +175,29 @@ class Momentum(unittest.TestCase):
         self.do("on")
         for sub in ("pause", "rm", "edit"):
             with self.assertRaisesRegex(self.Fail, "its switch changes it"):
-                self.auto(sub, id="Momentum")
+                self.auto(sub, id="Momentum", folder=self.C.folder())
 
-    def test_it_needs_a_space_on_a_repository_and_stays_off_without_one(self):
-        with self.mock.patch.object(self.M, "all_spaces", lambda: [{"id": "home", "folder": "~"}, {"id": "far", "folder": self.folder, "machine": "vm"}]):
-            with self.assertRaisesRegex(self.Fail, "needs a space on a git repository"):
-                self.do("on")
-        self.assertEqual(self.st, "off")
+    def test_its_schedule_moves_from_a_repositorys_list_to_its_own_space(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"] = [{"id": 1, "title": "Momentum", "momentum": True, "paused": True}, {"id": 2, "title": "Mine", "paused": True}]
+            s.dirty = True
+        with self.M.changing() as (st, _):
+            st["folder"], st["space"] = self.store_mod.locate(self.folder)["folder"], "sp1"
+        self.do("on")
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertEqual([a["title"] for a in s.data["automations"]], ["Mine"])
+        with self.list_(False) as s:
+            self.assertEqual([(a["title"], a["paused"], a["space"]) for a in s.data["automations"]], [("Momentum", False, "momentum")])
 
     def test_an_agent_never_changes_the_switch(self):
         with self.mock.patch.dict(os.environ, {"SHEPHERDR_BROWSER_TASK": "x"}):
             for what in sorted(self.M.PERSON):
                 with self.assertRaisesRegex(self.Fail, "Only the person"):
                     self.do(what)
+        self.as_lead = True  # nor its own lead, whatever it is asked
+        for what in sorted(self.M.PERSON):
+            with self.assertRaisesRegex(self.Fail, "Only the person"):
+                self.do(what)
 
     # ---- pieces: effort and budget
     def test_effort_by_kind(self):
@@ -163,7 +216,7 @@ class Momentum(unittest.TestCase):
         self.assertEqual(self.piece()["left"], "0 more pieces and 2 agent-hours left")
         with self.assertRaisesRegex(self.Fail, "budget is 2 pieces"):
             self.piece()
-        self.assertEqual((len(self.run_["pieces"]), len(self.tasks) - 1), (2, 2))
+        self.assertEqual((len(self.run_["pieces"]), len(self.tasks)), (2, 2))
 
     def test_heavy_is_the_persons_to_pick_six_pieces_and_eight_hours(self):
         self.assertEqual(self.do("show")["state"]["budget"], "normal")  # still the default
@@ -230,15 +283,15 @@ class Momentum(unittest.TestCase):
         self.round(self.clock + MIN)
         self.assertEqual(self.run_["pieces"][2]["note"], "All good")
         v = self.do("pause")
-        lead = self.run_["lead"]["task"].split("/")[1]
         self.assertEqual((v["state"]["status"], v["run"]["stoppedBy"]), ("paused", "paused"))
-        self.assertEqual({x[1] for x in self.spoken("stop")}, {a, b, lead})
+        self.assertEqual(({x[1] for x in self.spoken("stop")}, self.hc), ({a, b}, [("interrupt", "t1")]))
         self.assertEqual([p["status"] for p in self.run_["pieces"]], ["paused", "paused", "ready"])
         with self.assertRaisesRegex(self.Fail, "paused"):
             self.piece()
         self.said.clear()
         self.assertEqual(self.do("resume")["state"]["status"], "running")
-        self.assertEqual({x[1:] for x in self.spoken("reply")}, {(a, "Carry on."), (b, "Carry on."), (lead, "Carry on.")})
+        self.assertEqual({x[1:] for x in self.spoken("reply")}, {(a, "Carry on."), (b, "Carry on.")})
+        self.assertEqual(self.typed, [("t1", "Carry on.")])
         self.assertEqual((self.run_["stoppedBy"], self.run_["ended"]), (None, None))
 
     def test_a_task_out_of_reach_is_said_and_the_rest_still_stop(self):
@@ -253,13 +306,12 @@ class Momentum(unittest.TestCase):
         rid = self.running()
         self.piece()
         self.do("pause")
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:  # back since, then away again
+        with self.list_() as s:  # back since, then away again
             self.au.away_set(s.data["automations"][0])
             s.dirty = True
-        before = len(self.started)
         self.assertEqual(self.round(self.clock + 31 * MIN), [])
         st = self.M.state()
-        self.assertEqual((st["status"], st["run"], st["awayAt"], len(self.started)), ("running", rid, self.clock, before))
+        self.assertEqual((st["status"], st["run"], st["awayAt"], len(self.opened)), ("running", rid, self.clock, 1))
 
     def test_one_the_person_stopped_themself_stays_stopped(self):
         self.running()
@@ -294,7 +346,7 @@ class Momentum(unittest.TestCase):
         for verb in ("resume", "pause"):
             with self.assertRaises(self.Fail):
                 self.do(verb)
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+        with self.list_() as s:
             self.au.away_set(s.data["automations"][0])
             s.dirty = True
         self.assertEqual((self.round(self.clock + 9 * H), self.st, self.spoken("reply")), ([], "limit", []))
@@ -310,29 +362,40 @@ class Momentum(unittest.TestCase):
         self.limited("error", "Connection dropped")
         self.assertEqual((self.st, self.run_["pieces"][0]["status"]), ("running", "stopped"))
 
+    def cut_off(self, words="You've hit your usage limit · resets 3pm", code="rate_limit"):
+        """Its lead's turn ended on its provider's refusal (its log's last line)."""
+        self.rests()
+        p = self.mock.patch.object(self.C, "keep_log", lambda k: "/log.jsonl"), \
+            self.mock.patch("shepherdr_task.provider.provider_cut", lambda log: {"text": words, "code": code, "status": 429})
+        for x in p:
+            x.start()
+        return lambda: [x.stop() for x in p]
+
     def test_a_limit_on_the_lead_counts(self):
         self.running()
-        lead = self.run_["lead"]["task"].split("/")[1]
         self.round(self.clock + MIN)
-        self.tasks[lead].update(status="needs", stopped_by="limit", stopped_why="Usage limit reached")
+        back = self.cut_off(code="usage_limit_exceeded")
         self.round(self.clock + MIN)
-        self.assertEqual(self.st, "limit")
-        # it paused its own schedule (tick.py); Start again sets that right for the next absence
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.data["automations"][0]["paused"] = True
-            s.dirty = True
+        self.assertEqual((self.st, self.M.state()["limit"]["plan"], self.run_["lead"]["status"]), ("limit", True, "limit"))
+        self.assertEqual((self.round(self.clock + 9 * H), self.typed), ([], []))  # nothing carries it on by itself
+        with self.assertRaisesRegex(self.Fail, "limit"):
+            self.do("run-now")
+        back()
         self.do("start-again")
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+        self.assertEqual((self.typed, self.st), ([("t1", "Carry on.")], "running"))
+        with self.list_(False) as s:
             self.assertFalse(s.data["automations"][0]["paused"])
 
     # ---- the end of a run
     def test_it_ends_when_the_lead_and_every_piece_are_done_working(self):
         rid = self.running()
         a = self.piece()["task"].split("/")[1]
-        lead = self.run_["lead"]["task"].split("/")[1]
-        self.tasks[lead].update(state="ready", status="ready", proof={"id": "page-1", "title": "Momentum"})
+        self.do("report", "page-1")
         self.round(self.clock + MIN)
-        self.assertEqual(self.st, "running")
+        self.assertEqual((self.st, self.run_["lead"]["status"]), ("running", "working"))  # its last words
+        self.rests()
+        self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.run_["lead"]["status"]), ("running", "ready"))
         self.tasks[a].update(state="ready", status="ready")
         self.round(self.clock + MIN)
         st = self.M.state()
@@ -344,7 +407,7 @@ class Momentum(unittest.TestCase):
         a = self.piece()["task"].split("/")[1]
         self.tasks[a].update(state="ready", status="ready")
         self.round(self.clock + MIN)
-        self.tasks[self.run_["lead"]["task"].split("/")[1]].update(status="needs")
+        self.rests()
         self.round(self.clock + MIN)
         self.assertEqual(self.st, "running")
         self.do("page", "page-2")
@@ -357,18 +420,120 @@ class Momentum(unittest.TestCase):
     def test_a_lead_that_died_ends_the_run_and_says_why(self):
         rid = self.running()
         self.round(self.clock + MIN)
-        self.tasks[self.run_["lead"]["task"].split("/")[1]].update(status="needs", stopped_by="error", stopped_why="Its agent is no longer running.")
+        self.lead["foreground"] = {"name": "bash", "argv": ["bash", "-i"]}
         self.round(self.clock + MIN)
         self.assertEqual((self.st, self.M.run_of(rid)["error"]), ("waiting", "Its agent is no longer running."))
 
+    def test_a_lead_that_died_with_pieces_is_given_a_while_for_their_news_to_start_it_again(self):
+        rid = self.running()
+        a = self.piece()["task"].split("/")[1]
+        self.lead["foreground"] = {"name": "bash", "argv": ["bash", "-i"]}
+        self.round(self.clock + MIN)
+        self.tasks[a].update(state="ready", status="ready")
+        self.round(self.clock + 5 * MIN)
+        self.assertEqual((self.st, self.run_["lead"]["status"]), ("running", "stopped"))
+        self.lead["foreground"] = {"name": "claude"}  # the news did (news.py not_typed)
+        self.round(self.clock + MIN)
+        self.assertNotIn("goneSince", self.run_)
+        self.lead["state"] = "finished"
+        self.round(self.clock + MIN)
+        self.round(self.clock + 11 * MIN)
+        self.assertEqual((self.st, self.M.run_of(rid)["error"]), ("waiting", "Its agent is no longer running."))
+
+    def test_its_start_screen_waits_for_the_person_however_long(self):
+        self.running()
+        self.lead.update(turn=0, status=None)
+        with self.mock.patch("shepherdr_task.agents.startup_asked", lambda live: ("t1", "Asks if you trust this folder")):
+            self.round(self.clock + MIN)
+            self.round(self.clock + 9 * H)
+        self.assertEqual((self.st, self.run_["lead"]["asks"]), ("running", "Asks if you trust this folder"))
+
     def test_run_now_is_manual_and_never_twice(self):
         with self.assertRaises(self.Fail):
-            self.auto("run-now", id="Momentum")
+            self.auto("run-now", id="Momentum", folder=self.C.folder())
         self.do("on")
-        self.auto("run-now", id="Momentum")
-        self.assertEqual((self.run_["why"], "awayAt" in self.M.state()), ("manual", False))
+        self.auto("run-now", id="Momentum", folder=self.C.folder())
+        self.assertEqual((self.run_["why"], self.run_["lead"]["status"], "awayAt" in self.M.state()), ("manual", "starting", False))
         with self.assertRaisesRegex(self.Fail, "no second run"):
-            self.auto("run-now", id="Momentum")
+            self.auto("run-now", id="Momentum", folder=self.C.folder())
+        self.round(self.clock + MIN)
+        self.assertEqual((len(self.opened), self.run_["lead"]["status"]), (1, "working"))
+
+    # ---- its chat: a fresh conversation each run, the one before it above
+    def test_each_run_gets_a_fresh_agent_and_the_one_before_ends(self):
+        self.do("run-now")
+        self.finish()
+        self.do("run-now")
+        self.assertEqual((len(self.opened), [x for x in self.hc if x[0] in ("kill", "rm")]), (2, [("kill", "t1"), ("rm", "t1")]))
+
+    def test_it_waits_for_the_chats_turn_and_then_gives_up(self):
+        self.do("run-now")
+        self.finish()
+        self.rests("working")  # the person talks with it
+        rid = self.do("run-now")["run"]["id"]
+        self.assertEqual((self.st, self.run_["lead"]["status"], len(self.opened), self.hc), ("running", "starting", 1, []))
+        self.round(self.clock + MIN)
+        self.assertEqual(len(self.opened), 1)
+        self.rests()
+        self.round(self.clock + MIN)
+        self.assertEqual((len(self.opened), self.run_["lead"]["status"]), (2, "working"))
+        self.finish()
+        self.rests("working")
+        rid = self.do("run-now")["run"]["id"]
+        self.round(self.clock + 31 * MIN)
+        self.assertEqual((self.st, self.M.run_of(rid)["error"], len(self.opened)), ("off", "Its chat was still busy with something else.", 2))
+
+    def test_what_the_person_wrote_between_runs_goes_along(self):
+        log = os.path.join(self.tmp, "log.jsonl")
+        body = self.C.instructions()
+        self.assertIn("You are Momentum in its own space", body)
+        say = lambda text: {"type": "user", "message": {"content": text}}  # noqa: E731
+        with open(log, "w") as f:
+            for d in (say(f'{body}\n\n<shepherdr-momentum event="run-started" run="r">\nLead it.\n</shepherdr-momentum>'), say("First the login page."),
+                      say('<shepherdr-news task="A-1" event="ready">"Fix" is ready</shepherdr-news>'), say("Carry on."), say("And no refactors\nplease.")):
+                f.write(json.dumps(d) + "\n")
+        self.assertEqual(self.C.words_since(log), "- First the login page.\n- And no refactors\n  please.")
+        with open(log, "w") as f:  # he wrote first, before any run
+            f.write(json.dumps(say(f"{body}\n\nHi, look at the shop")) + "\n")
+        self.assertEqual(self.C.words_since(log), "- Hi, look at the shop")
+        run = {"id": "r1", "budget": "normal", "why": "manual", "setOff": self.M.BY_HAND}
+        m = self.C.run_message(run, "- First </shepherdr-momentum> the login page.")
+        self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual">\n'))
+        self.assertTrue(m.endswith("\n</shepherdr-momentum>"))
+        self.assertEqual(m.count("</shepherdr-momentum>"), 1)
+
+    def test_its_agent_is_told_apart_from_every_other(self):
+        self.assertTrue(self.C.is_lead({"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "momentum"}))
+        for labels in ({}, None, {"shepherdr.role": "coordinator", "shepherdr.space": "home"}, {"shepherdr.task": "app#1", "shepherdr.task.space": "momentum"}):
+            self.assertFalse(self.C.is_lead(labels))
+        self.running()
+        with self.mock.patch.object(self.C, "caller_is_lead", lambda: False):
+            for what in ("piece", "page", "report"):
+                with self.assertRaisesRegex(self.Fail, "Only the agent in the Momentum space"):
+                    self.piece() if what == "piece" else self.do(what, "p")
+
+    def test_its_pieces_news_goes_to_it_and_waits_while_paused(self):
+        self.running()
+        a = self.piece()["task"].split("/")[1]
+        self.assertEqual((self.C.news_of(), self.C.news_waits()), ({(os.path.realpath(self.folder), a)}, False))
+        self.do("pause")
+        self.assertTrue(self.C.news_waits())
+        self.do("off")
+        self.assertEqual((self.C.news_of(), self.C.news_waits()), (set(), False))
+
+    def test_another_machines_piece_is_told_once_its_lead_rests(self):
+        self.running()
+        a = self.piece(on="vm")["task"].split("/")[1]
+        self.round(self.clock + 2 * MIN)
+        said = []
+        with self.mock.patch("shepherdr_task.news.news_send", lambda to, text: self.lead["status"]["state"] == "idle" and not said.append((to, text))):
+            self.tasks[a].update(state="ready", status="ready", summary="Faster")
+            self.round(self.clock + 2 * MIN)
+            self.assertEqual((said, len(self.run_["tell"])), ([], 1))
+            self.rests()
+            self.round(self.clock + MIN)
+            self.round(self.clock + MIN)
+        self.assertEqual(said, [("t1", f'<shepherdr-news task="{a}" event="ready">"Fix it" is ready · Faster (on vm)</shepherdr-news>')])
 
     # ---- Run now, by hand
     def back(self):
@@ -378,28 +543,33 @@ class Momentum(unittest.TestCase):
     def finish(self):
         for t in self.tasks.values():
             t.update(state="ready", status="ready")
-        self.tasks.setdefault(self.run_["lead"]["task"].split("/")[1], {"ref": "L", "folder": self.folder}).update(state="ready", status="ready")
+        self.report()
         self.round(self.clock + MIN)
 
     def test_run_now_with_the_switch_never_turned_on_does_one_run_and_leaves_it_off(self):
         v = self.do("run-now")
         self.assertEqual((v["state"]["on"], v["state"]["status"], v["run"]["why"], v["run"]["budget"]), (False, "running", "manual", "normal"))
-        self.assertEqual((len(self.started), self.started[0][2]), (1, "sp1"))
+        self.assertEqual((len(self.opened), self.started), (1, []))
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertEqual(s.data["tasks"], [])  # no "Momentum" task, in no list
         self.assertNotIn("awayAt", v["state"])
         self.piece()
         self.finish()
         st = self.M.state()
         self.assertEqual((st["on"], st["status"], st["run"], st["lastRun"]), (False, "off", None, v["run"]["id"]))
         self.back()
-        self.assertEqual((self.round(self.clock + 9 * H), self.st, len(self.started)), ([], "off", 1))
+        self.assertEqual((self.round(self.clock + 9 * H), self.st, len(self.opened)), ([], "off", 1))
 
     def test_its_lead_gets_the_same_brief_and_hears_who_started_it(self):
         from shepherdr_task.momentum_brief import lead_brief
         rid = self.do("run-now")["run"]["id"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
-            prompt = s.data["tasks"][-1]["prompt"]
-        self.assertTrue(prompt.startswith(lead_brief(rid, "normal").rstrip()))
-        self.assertIn("the person tapped Run now", prompt)
+        self.finish()
+        m = self.C.run_message(self.M.run_of(rid))
+        self.assertIn(lead_brief(rid, "normal").rstrip(), m)
+        self.assertIn("the person tapped Run now", m)
+        self.assertIn('why="manual"', m)
+        self.running()
+        self.assertIn("the person has been away", self.C.run_message(self.run_))
 
     def test_run_now_while_waiting_then_the_next_absence_starts_one_as_before(self):
         self.do("on")
@@ -419,7 +589,7 @@ class Momentum(unittest.TestCase):
         rid = self.do("run-now")["run"]["id"]
         self.assertEqual(self.round(self.t0 + 31 * MIN), [])
         st = self.M.state()
-        self.assertEqual((st["status"], st["run"], st["awayAt"], len(self.started)), ("running", rid, self.clock, 1))
+        self.assertEqual((st["status"], st["run"], st["awayAt"], len(self.opened)), ("running", rid, self.clock, 1))
 
     def test_two_taps_at_once_start_one(self):
         import threading
@@ -432,20 +602,20 @@ class Momentum(unittest.TestCase):
         ts = [threading.Thread(target=tap) for _ in range(4)]
         [t.start() for t in ts]
         [t.join() for t in ts]
-        self.assertEqual((got, len(self.started)), ([[]] * 4, 1))
+        self.assertEqual((got, len(self.opened)), ([[]] * 4, 1))
         self.do("run-now")  # and a late one
-        self.assertEqual(len(self.started), 1)
+        self.assertEqual(len(self.opened), 1)
 
     def test_run_now_is_refused_while_paused(self):
         self.do("run-now")
         self.do("pause")
         with self.assertRaisesRegex(self.Fail, "Resume"):
             self.do("run-now")
-        self.assertEqual((self.do("resume")["state"]["status"], len(self.started)), ("running", 1))
+        self.assertEqual((self.do("resume")["state"]["status"], len(self.opened)), ("running", 1))
 
     def test_run_now_never_gets_past_a_limit_not_by_the_switch_either(self):
         self.limited()
-        ways = [lambda: self.do("run-now"), lambda: self.auto("run-now", id="Momentum")]
+        ways = [lambda: self.do("run-now"), lambda: self.auto("run-now", id="Momentum", folder=self.C.folder())]
         def refused():
             for way in ways:
                 with self.assertRaisesRegex(self.Fail, "Start again"):
@@ -456,10 +626,11 @@ class Momentum(unittest.TestCase):
         self.assertEqual(self.do("on")["state"]["status"], "limit")
         refused()
         self.back()
-        self.assertEqual((self.round(self.clock + H), len(self.started)), ([], 1))
+        self.assertEqual((self.round(self.clock + H), len(self.opened)), ([], 1))
         self.assertEqual(self.do("start-again")["state"]["status"], "waiting")
+        self.rests()
         self.do("run-now")
-        self.assertEqual((self.st, len(self.started)), ("running", 2))
+        self.assertEqual((self.st, len(self.opened)), ("running", 2))
 
     def test_a_limit_in_a_run_by_hand_with_the_switch_off(self):
         self.do("run-now")
@@ -476,9 +647,9 @@ class Momentum(unittest.TestCase):
     def test_start_again_after_switching_off_only_lets_one_start(self):
         self.limited()
         self.do("off")
-        self.assertEqual((self.do("start-again")["state"]["status"], len(self.started)), ("off", 1))
+        self.assertEqual((self.do("start-again")["state"]["status"], len(self.opened)), ("off", 1))
         self.do("run-now")
-        self.assertEqual((self.st, self.M.state()["on"], len(self.started)), ("running", False, 2))
+        self.assertEqual((self.st, self.M.state()["on"], len(self.opened)), ("running", False, 2))
 
     def test_the_switch_during_a_run_by_hand(self):
         rid = self.do("run-now")["run"]["id"]
@@ -497,30 +668,71 @@ class Momentum(unittest.TestCase):
         self.assertIn(a, {x[1] for x in self.spoken("stop")})
 
     def test_paused_while_it_was_starting_its_lead_stops_too(self):
-        was = self.M.fired
-        def fired(*a, **kw):
+        was = self.launch_
+        def launch(*a, **kw):
             self.M.pause()  # another device's tap, before there is a lead to stop
-            was(*a, **kw)
-        with self.mock.patch.object(self.M, "fired", fired):
+            return was(*a, **kw)
+        with self.mock.patch.object(self.C, "launch", launch):
             self.do("run-now")
-        lead = self.run_["lead"]["task"].split("/")[1]
-        self.assertEqual((self.st, [x[1] for x in self.spoken("stop")]), ("paused", [lead]))
+        self.assertEqual((self.st, self.hc), ("paused", [("interrupt", "t1")]))
         self.do("resume")
-        self.assertEqual((self.st, self.spoken("reply")), ("running", [("reply", lead, "Carry on.")]))
+        self.assertEqual((self.st, self.typed), ("running", [("t1", "Carry on.")]))
+
+    def test_paused_or_off_before_its_lead_started_starts_none_and_resume_does(self):
+        self.do("on")
+        self.auto("run-now", id="Momentum", folder=self.C.folder())  # its lead comes with the next round
+        self.do("pause")
+        self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.opened), ("paused", []))
+        self.assertEqual(self.do("resume")["state"]["status"], "running")
+        self.round(self.clock + MIN)
+        self.assertEqual(len(self.opened), 1)
+        self.do("off")
+        self.auto("run-now", id="Momentum", folder=self.C.folder())
+        rid = self.M.state()["run"]
+        self.do("off")
+        self.round(self.clock + MIN)
+        self.assertEqual((len(self.opened), self.M.run_of(rid)["lead"]["status"]), (1, "stopped"))
 
     def test_one_that_cant_start_says_why_and_leaves_nothing_running(self):
         def no(*a, **kw):
             raise self.Fail("claude isn't installed")
-        with self.mock.patch.object(self.au, "begin", no), self.assertRaisesRegex(self.Fail, "couldn't start: claude isn't installed"):
+        with self.mock.patch.object(self.C, "launch", no), self.assertRaisesRegex(self.Fail, "couldn't start: claude isn't installed"):
             self.do("run-now")
         self.assertEqual((self.st, self.M.state()["run"], self.run_["error"]), ("off", None, "claude isn't installed"))
-        with self.mock.patch.object(self.au, "fire", lambda *a, **kw: 1 / 0), self.assertRaises(ZeroDivisionError):
+        with self.mock.patch.object(self.C, "launch", lambda *a, **kw: 1 / 0), self.assertRaises(self.Fail):
             self.do("run-now")
         self.assertEqual((self.st, self.M.state()["run"]), ("off", None))
-        with self.mock.patch.object(self.M, "all_spaces", lambda: []), self.assertRaisesRegex(self.Fail, "needs a space on a git repository"):
-            self.do("run-now")
         self.do("run-now")
         self.assertEqual(self.st, "running")
+
+    # ---- a run an older Shepherdr began, led by a task
+    def old_run(self):
+        self.do("on")
+        with self.M.changing() as (st, _):
+            st["run"], st["status"] = "old-1", "running"
+            self.M._write(self.M.run_path("old-1"), {"id": "old-1", "started": self.clock, "ended": None, "why": "away", "budget": "normal", "agentHours": 0,
+                                                     "lead": {"task": "mini/APP-9", "folder": self.folder, "title": "Momentum", "status": "working"},
+                                                     "pieces": [], "stoppedBy": None, "page": None})
+        self.as_lead = False
+
+    def test_an_old_run_led_by_a_task_goes_on_to_its_end(self):
+        self.old_run()
+        with self.mock.patch.object(self.C, "caller_is_lead", lambda: False):  # its lead is a task's agent
+            a = self.piece()["task"].split("/")[1]
+            self.round(self.clock + MIN)
+            self.assertEqual((self.st, self.C.news_of(), self.opened), ("running", set(), []))
+            self.do("pause")
+            self.assertEqual(({x[1] for x in self.spoken("stop")}, self.hc), ({a, "APP-9"}, []))
+            self.do("resume")
+            self.assertEqual({x[1] for x in self.spoken("reply")}, {a, "APP-9"})
+            self.do("page", "page-9")
+        self.tasks[a].update(state="ready", status="ready")
+        self.tasks["APP-9"].update(state="ready", status="ready")
+        self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.M.run_of("old-1")["page"], self.M.run_of("old-1")["lead"]["status"]), ("waiting", "page-9", "ready"))
+        self.do("run-now")  # and the next one is the space's
+        self.assertEqual((self.run_["lead"]["task"], len(self.opened)), ("chat:momentum", 1))
 
     def test_an_agent_never_starts_one_either_way(self):
         self.do("on")
@@ -528,8 +740,8 @@ class Momentum(unittest.TestCase):
             with self.assertRaisesRegex(self.Fail, "Only the person"):
                 self.do("run-now")
             with self.assertRaisesRegex(self.Fail, "Only the person"):
-                self.auto("run-now", id="Momentum")
-        self.assertEqual((self.st, self.started), ("waiting", []))
+                self.auto("run-now", id="Momentum", folder=self.C.folder())
+        self.assertEqual((self.st, self.opened), ("waiting", []))
 
     def test_the_spaces_are_the_apps_own_list_not_the_older_one(self):
         self.spaces_.stop()
@@ -537,7 +749,7 @@ class Momentum(unittest.TestCase):
         state = os.path.join(self.tmp, "state")
         d = os.path.join(state, "herdr-core", base.SESSION)
         os.makedirs(d)
-        docs = {"herdr-app": {"value": {"spaces": [{"id": "old", "folder": "/old"}]}}, "shepherdr": {"value": {"spaces": [{"id": "new", "folder": "/new"}]}}}
+        docs = {"herdr-app": {"value": {"spaces": [{"id": "old", "folder": "/old"}]}}, "shepherdr": {"value": {"spaces": [{"id": "new", "folder": "/new"}, {"id": "momentum", "folder": "/data/momentum/space"}]}}}
         with open(os.path.join(d, "docs.json"), "w") as f:
             json.dump(docs, f)
         with self.mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
@@ -549,7 +761,7 @@ class Momentum(unittest.TestCase):
         b = lead_brief("r1", "normal")
         self.assertLess(b.index("memory.json"), b.index("Housekeeper"))
         self.assertIn("- far: --space far --folder /srv/app --on vm", b)
-        for words in ("at most 4 pieces and 6 agent-hours", "momentum piece", "never merge", "on another agent", "momentum page", "read a plan's usage"):
+        for words in ("at most 4 pieces and 6 agent-hours", "momentum piece", "never merge", "on another agent", "momentum report", "notes.md", "read a plan's usage"):
             self.assertIn(words, b)
         # what is only the person's machine's stays out of the code
         with open(os.path.join(os.path.dirname(self.M.__file__), "momentum_brief.py")) as f:
