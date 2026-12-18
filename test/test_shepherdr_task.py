@@ -1566,6 +1566,37 @@ class ReadyCardAfterChatReplies(unittest.TestCase):
         self.tick.tick_store(self.store, report)
         self.assertEqual((t["state"], t["summary"], t["proof"]["id"], report["ready_again"]), ("ready", "Notes added.", "p1", ["SHEP-7"]))
 
+    def test_a_status_question_is_ready_again_past_a_job_that_ended(self):
+        """fork: (Finished task stuck on Working) "status?" in a Ready task's chat: Working while it answers, then Ready with its
+        card, though the log told of a job's end before its start. One really running keeps it Working."""
+        import datetime
+        stamp = lambda ago: datetime.datetime.fromtimestamp(time.time() - ago, datetime.timezone.utc).isoformat()
+        note = "<task-notification>\n<task-id>%s</task-id>\n<status>failed</status>\n</task-notification>"
+        start = lambda job, ago: {"type": "user", "timestamp": stamp(ago), "toolUseResult": {"backgroundTaskId": job}, "message": {
+            "role": "user", "content": [{"type": "tool_result", "tool_use_id": "repl_" + job, "content": ""}]}}
+        ended_first = [{"type": "queue-operation", "operation": "enqueue", "timestamp": stamp(61), "content": note % "b5"}, start("b5", 60)]
+        chat = [{"type": "user", "timestamp": stamp(20), "message": {"role": "user", "content": "status?"}},
+                {"type": "assistant", "timestamp": stamp(10), "message": {"role": "assistant", "content": [{"type": "text", "text": "It's ready."}]}}]
+        real = self.agents.own_work
+        for rows, want in ((ended_first, "ready"), (ended_first + [start("b6", 50)], "running")):
+            self.agents._bg_cache.clear()
+            t = self.taken_back()  # fakes own_work: the real one is put back
+            log = os.path.join(t["worktree"], "s.jsonl")
+            with open(log, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows + chat))
+            t["agents"] = [{"address": "t1", "log": log}]
+            t["state"], t["ready_at"] = "ready", int((time.time() - 40) * 1000)
+            t["ready_turns"] = {"t1": 5}
+            t.pop("back", None)
+            with self.mock.patch.object(self.tick, "own_work", real), self.mock.patch.object(self.agents, "live_helpers", lambda key: []), \
+                    self.mock.patch.object(self.tick, "mid_turn_agents", lambda live, detail: live):
+                self.live = self.worker("working", 6)
+                self.tick.back_pass(self.store, t, {})
+                self.assertEqual((t["state"], t["back"]["auto"]), ("running", True))
+                self.live = self.worker("idle", 6)
+                self.tick.settle_back(self.store, t, {})
+            self.assertEqual(t["state"], want)
+
     def test_an_answer_with_new_commits_says_ready_again_itself(self):
         t = self.taken_back(now="def")
         self.live = self.worker("idle", 6)
@@ -1602,6 +1633,26 @@ class ReadyCardAfterChatReplies(unittest.TestCase):
             self.assertIn(words, str(e.exception))
             self.assertIn("isn't merged", str(e.exception))
             self.assertIn("pull request #130 stays open", str(e.exception))
+            self.assertEqual(t["state"], "running")
+        self.assertEqual(merged, [])
+
+    def test_mark_as_done_says_a_job_still_runs(self):
+        """fork: (Finished task stuck on Working) nothing changed, only its agent's job still runs: the refusal says that."""
+        merged = self.merges()
+        for jobs, change, words in ((1, {}, "a background job of its agent is still running"),
+                                    (2, {}, "2 background jobs of its agent are still running"),
+                                    (0, {}, "its agent still has work of its own running"),
+                                    (1, {"now": "def"}, "its work changed since it said ready")):
+            t = self.taken_back(**change)
+            self.live = self.worker("idle", 6)
+            with self.mock.patch.object(self.tick, "own_work", lambda t, live, ready=False: True), \
+                    self.mock.patch.object(self.commands, "own_jobs", lambda t, k: ({f"b{i}": 1 for i in range(jobs)}, None)), \
+                    self.assertRaises(self.commands.Fail) as e:
+                self.commands.cmd_accept(self.args())
+            self.assertIn(f"isn't merged: {words}", str(e.exception))
+            self.assertIn("once it's Ready again; its pull request #130 stays open", str(e.exception))
+            if "now" not in change:
+                self.assertNotIn("changed", str(e.exception))
             self.assertEqual(t["state"], "running")
         self.assertEqual(merged, [])
 
@@ -1767,6 +1818,88 @@ class OwnBackgroundWork(unittest.TestCase):
                               "<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event</summary>\n"
                               "<event>build 3 passed</event>\n</task-notification>"})
         self.assertEqual(list(self.agents.background_jobs(self.log)[0]), ["m1"])
+
+    # fork: (Finished task stuck on Working) ---- a job's end logged before its start, and a stop of one that is gone
+    def moved(self, ago, job="b5", call="repl_1"):
+        """A command Claude Code's REPL tool moved to the background, as 2.1.352 logs it once the script ends."""
+        self.stamp(ago, {"isSidechain": False, "type": "user", "isVirtual": True,
+                         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": call, "content": "", "is_error": False}]},
+                         "toolUseResult": {"stdout": "", "stderr": "", "interrupted": False, "backgroundTaskId": job, "timedOutAfterMs": 1500}})
+
+    def failed(self, ago, job="b5", call="repl_1"):
+        """Its end as the same log has it: in the queue, then as an attachment."""
+        note = (f"<task-notification>\n<task-id>{job}</task-id>\n<tool-use-id>{call}</tool-use-id>\n<output-file>/tmp/x/tasks/{job}.output"
+                f"</output-file>\n<status>failed</status>\n<summary>Background command \"serve\" failed with exit code 143</summary>\n</task-notification>")
+        self.stamp(ago, {"type": "queue-operation", "operation": "enqueue", "content": note})
+        self.stamp(ago, {"isSidechain": False, "type": "attachment", "attachment": {"type": "queued_command", "prompt": note,
+                                                                                  "commandMode": "task-notification"}})
+
+    def stop(self, ago, job, answer, error=True, call="repl_2", name="TaskStop"):
+        self.stamp(ago, {"isSidechain": False, "type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": call, "name": name, "input": {"shell_id" if name == "KillShell" else "task_id": job}}]}})
+        self.stamp(ago, {"isSidechain": False, "type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": call, "content": answer, "is_error": error}]}})
+
+    def test_a_job_whose_end_was_logged_before_its_start_is_over(self):
+        self.failed(-100_726)
+        self.moved(-100_000)
+        self.assertEqual(self.agents.background_jobs(self.log)[0], {})
+        self.say(-90_000, "It's ready.")
+        self.assertFalse(self.agents.own_work(self.task, self.idle, ready=True))
+        # another job, really running, still keeps it Working
+        self.moved(-80_000, "b6", "repl_3")
+        self.assertEqual(list(self.agents.background_jobs(self.log)[0]), ["b6"])
+        self.assertTrue(self.agents.own_work(self.task, self.idle, ready=True))
+        self.assertEqual(self.status(), ("working", None, None))
+
+    def test_a_monitor_or_agent_whose_end_was_logged_first_is_over(self):
+        self.failed(-100_500, "m1")
+        self.monitor(-100_000)
+        self.failed(-90_500, "a1")
+        self.stamp(-90_000, {"type": "user", "toolUseResult": {"isAsync": True, "agentId": "a1"}, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_5", "content": "Async agent launched successfully.\nagentId: a1"}]}})
+        self.assertEqual(self.agents.background_jobs(self.log)[0], {})
+
+    def test_an_end_read_in_an_earlier_look_still_counts(self):
+        self.failed(-100_726)
+        self.assertEqual(self.agents.background_jobs(self.log)[0], {})
+        kept = dict(self.agents._bg_cache)
+        self.moved(-100_000)  # clears the cache, as a new process would: put the earlier look back
+        self.agents._bg_cache.update(kept)
+        self.assertGreater(kept[self.log]["offset"], 0)
+        self.assertEqual(self.agents.background_jobs(self.log)[0], {})
+
+    def test_the_ended_ids_kept_are_bounded(self):
+        with self.mock.patch.object(self.agents, "BG_KEPT", 3):
+            for i in range(6):
+                self.finished(-100_000 + i, f"b{i}")
+            self.agents.background_jobs(self.log)
+            self.assertEqual(list(self.agents._bg_cache[self.log]["gone"]), ["b3", "b4", "b5"])
+
+    def test_a_stop_answered_no_such_task_ends_that_job_only(self):
+        for name, answer in (("TaskStop", "No task found with ID: b5"), ("KillShell", "No shell found with ID: b5"),
+                             ("TaskStop", "<tool_use_error>No task found with ID: b5</tool_use_error>")):
+            del self.lines[1:]
+            self.moved(-100_000)
+            self.moved(-99_000, "b6", "repl_3")
+            self.assertEqual(sorted(self.agents.background_jobs(self.log)[0]), ["b5", "b6"])
+            self.stop(-50_000, "b5", answer, name=name)
+            jobs, ended = self.agents.background_jobs(self.log)
+            self.assertEqual((list(jobs), bool(ended)), (["b6"], True), answer)
+
+    def test_any_other_answer_to_a_stop_ends_nothing(self):
+        for answer, error in (("The user doesn't want to take this action right now.", True), ("No task found with ID: b6", True),
+                              ("No task found with ID: b5", False), ("Couldn't ask: No task found with ID: b5, try again", True)):
+            del self.lines[1:]
+            self.moved(-100_000)
+            self.stop(-50_000, "b5", answer, error)
+            self.assertEqual(list(self.agents.background_jobs(self.log)[0]), ["b5"], answer)
+        # the same words from a command, not from a stop
+        del self.lines[1:]
+        self.moved(-100_000)
+        self.stamp(-50_000, {"isSidechain": False, "type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_7", "content": "No task found with ID: b5", "is_error": True}]}})
+        self.assertEqual(list(self.agents.background_jobs(self.log)[0]), ["b5"])
 
     def test_its_status_line_says_it_waits_on_ci_or_review(self):
         self.say(-200_000, "Pushed.")

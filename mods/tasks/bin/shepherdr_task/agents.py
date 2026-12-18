@@ -901,6 +901,8 @@ FG_MAX_MS = 15 * 60000
 # Only lines with one of these are parsed: a log's screenshots are megabytes of lines that aren't.
 BG_HINTS = ("<task-notification>", "task_id", "backgroundTaskId", "timeoutMs", "isAsync", "in background with ID",
             "Monitor started", "Async agent launched", "session_id", "session ID",
+            # fork: (Finished task stuck on Working) an agent's stop of a job, and its answer that there is no such job
+            '"shell_id"', "No task found with ID", "No shell found with ID",
             # Codex (SHEP-207): a poll's result without its session id, a wait on a code-mode cell
             "exit_code", "Process exited", "cell_id", "cell ID", "exec_command", "Unknown process id",
             # Codex 0.163+: its own word that a command ended (#1093)
@@ -910,6 +912,9 @@ BG_STARTED = re.compile(r"Command running in background with ID: (\w+)|Monitor s
 BG_ENDED = re.compile(r"<task-id>(\w+)</task-id>(?:(?!</task-notification>)[\s\S])*?<status>(\w+)</status>")
 # #1270: a Monitor's expiry notice has no <status>, only its event "[Monitor expired after 15m ...]"
 BG_EXPIRED = re.compile(r"<task-id>(\w+)</task-id>(?:(?!</task-notification>)[\s\S])*?\[Monitor expired\b")
+# fork: (Finished task stuck on Working) a TaskStop's (or the older KillShell's) whole answer when Claude Code has no such job
+BG_UNKNOWN = re.compile(r"(?:<tool_use_error>)?No (?:task|shell) found with ID: ([\w-]+)(?:</tool_use_error>)?")
+BG_KEPT = 500  # how many ended jobs' ids (and open stops) a log's reading remembers, the newest
 CODEX_RUNNING = re.compile(r"Process running with session ID (\d+)")
 CODEX_GONE = re.compile(r"Unknown process id:? (\d+)", re.I)
 # Codex 0.163+ code mode (SHEP-207): a script starts commands and polls them with tools.exec_command /
@@ -1018,12 +1023,24 @@ def open_tool(log):
     return max(mine, key=lambda x: x[1]) if mine else None
 
 
+def _bg_keep(kept, key, value):
+    """fork: (Finished task stuck on Working) remembers it, newest last, the oldest beyond BG_KEPT forgotten."""
+    kept.pop(key, None)
+    kept[key] = value
+    while len(kept) > BG_KEPT:
+        kept.pop(next(iter(kept)))
+
+
 def _bg_scan(lines, seen):
     """background_jobs()'s reading of new lines, into seen: {running, calls, ended, open}. Tool
     calls open and done are read off the raw line (an image's result is megabytes of JSON)."""
     running, calls, ended = seen["running"], seen["calls"], seen["ended"]
     cells = seen.setdefault("cells", {})  # Codex code-mode cell id -> the session ids its wait polls
     opened = seen.setdefault("open", {})
+    # fork: (Finished task stuck on Working) Claude Code's jobs that ended, by id: a job's end can be logged before the line
+    # that announces its start (a command its REPL tool moved to the background is told of when the script ends, minutes
+    # later), and an id is never used again. stops: its TaskStop calls not answered yet, by call id.
+    gone, stops = seen.setdefault("gone", {}), seen.setdefault("stops", {})
     for raw in lines:
         # Claude Code keeps a copy of each request it sends (api-request-blob): every call and
         # result so far again, never news of one.
@@ -1048,11 +1065,28 @@ def _bg_scan(lines, seen):
             if "<task-notification>" in raw and (d.get("type") in ("queue-operation", "attachment") or claude_user_words(d) is not None):
                 for m in [*BG_ENDED.finditer(raw), *BG_EXPIRED.finditer(raw)]:
                     running.pop(m.group(1), None)
+                    _bg_keep(gone, m.group(1), at)  # fork: (Finished task stuck on Working)
                     ended = max(ended, at)
             r = d.get("toolUseResult")
             if isinstance(r, dict) and r.get("task_id") and "stopped" in str(r.get("message") or "").lower():
                 running.pop(str(r["task_id"]), None)
+                _bg_keep(gone, str(r["task_id"]), at)  # fork: (Finished task stuck on Working)
                 ended = max(ended, at)
+            # fork: (Finished task stuck on Working) its stop of a job answered that there is no such job: it isn't running
+            if d.get("type") in ("assistant", "user") and not d.get("isSidechain"):
+                said = d["message"].get("content") if isinstance(d.get("message"), dict) else None
+                for c in said if isinstance(said, list) else []:
+                    if not isinstance(c, dict):
+                        continue
+                    if c.get("type") == "tool_use" and c.get("name") in ("TaskStop", "KillShell") and isinstance(c.get("input"), dict):
+                        _bg_keep(stops, c.get("id"), str(c["input"].get("task_id") or c["input"].get("shell_id") or ""))
+                    elif c.get("type") == "tool_result" and c.get("tool_use_id") in stops:
+                        asked = stops.pop(c["tool_use_id"])
+                        m = BG_UNKNOWN.fullmatch(_text(c.get("content")).strip()) if c.get("is_error") else None
+                        if m and m.group(1) == asked:
+                            if running.pop(asked, None) is not None:
+                                ended = max(ended, at)
+                            _bg_keep(gone, asked, at)
             if d.get("type") == "user" and '"tool_result"' in raw and not d.get("isSidechain"):
                 ids = []
                 if isinstance(r, dict):
@@ -1063,7 +1097,8 @@ def _bg_scan(lines, seen):
                         m = BG_STARTED.match(_text(c.get("content")).strip())
                         ids += [next(g for g in m.groups() if g)] if m else []
                 for i in filter(None, ids):
-                    running.setdefault(str(i), at)
+                    if str(i) not in gone:  # fork: (Finished task stuck on Working) its end was logged first
+                        running.setdefault(str(i), at)
                 # a Monitor that isn't persistent expires after its timeoutMs (#1270)
                 if isinstance(r, dict) and r.get("taskId") and isinstance(r.get("timeoutMs"), (int, float)) \
                         and r["timeoutMs"] > 0 and not r.get("persistent"):
