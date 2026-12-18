@@ -140,7 +140,7 @@ function Quick({ close, bare }: { close: () => void; bare: boolean }) {
     <div className="mqm">
       <div className="mqh" role="status">
         <Sign s={s.status} />
-        <div className="n"><b>{w.title}</b><p>{w.text}{s.status === 'running' && openPieces(now.run).length > 0 && ' They are in Tasks.'}</p></div>
+        <div className="n"><b>{w.title}</b><p>{w.text}{s.status === 'running' && openPieces(now.run).length > 0 && ' See them in Tasks.'}</p></div>
         {(phone || bare) && <Switch now={now} />}
       </div>
       <div className="mqa"><ActBtn s={s} /></div>
