@@ -1,6 +1,6 @@
 // fork: (Shepherdr review, part two) the call's steps against the service's own (service/momentum/call.ts), over a link that can drop:
 // a call thrown away stays away, and an answer that never got there is back in the box.
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,8 @@ beforeEach(() => {
   setUI({ mcall: true })
 })
 afterEach(async () => { link = 'up'; if (flowNow().kept || flowNow().draft) await throwAway(); globalThis.fetch = real; setUI({ mcall: false }); rmSync(dir, { recursive: true, force: true }) })
+// flow.ts loads the voice call, with no page here for it to listen to; voice/call.test.ts must load its own, with its page
+afterAll(() => { delete require.cache[require.resolve('../voice/call.ts')] })
 async function inWrapUp() {
   addNote('Checks matter most')
   await done()
