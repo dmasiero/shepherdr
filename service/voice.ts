@@ -161,10 +161,15 @@ export type CallDeps = {
   diagMs?: number;
   /** the tailnet device the page is on (a handoff to Shepherdr Wake finds the call by it, SHEP-251) */
   from?: string | null;
+  /** fork: (Alignment Call) a wrap-up by voice: its own opening (prompt and first words), each line said by either side,
+   *  no app tools and no updates from the app */
+  talk?: { opening: () => object; said: (who: "you" | "momentum", text: string) => void };
 };
 
 /** The voice agent's socket: a signed address for the "Herdr chat" agent of the person's key. */
-async function dialElevenLabs(hub: Hub) {
+export async function dialElevenLabs(hub: Hub) {
+  // fork: (Alignment Call) a throwaway service's fake voice, on this machine only
+  if (/^ws:\/\/127\.0\.0\.1:\d+\//.test(process.env.SHEPHERDR_VOICE_FAKE ?? "")) return process.env.SHEPHERDR_VOICE_FAKE!;
   const k = await keyFor(hub);
   if ("error" in k) throw new Error(k.error);
   const id = await agentId(k.key, k.agent);
@@ -259,7 +264,7 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
     statsAt = t;
   }, deps.diagMs ?? DIAG_MS);
   const watch = setInterval(() => {
-    if (ended) return;
+    if (ended || deps.talk) return; // fork: (Alignment Call) no app news in a wrap-up
     hear.onScreen(where);
     hear.tick();
     const t = Date.now();
@@ -270,7 +275,7 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
     const signed_url = await (deps.dial ?? (() => dialElevenLabs(hub)))();
     if (ended) return;
     ws = new WebSocket(signed_url);
-    ws.onopen = () => { said = here(); toVoice(opening(said)); };
+    ws.onopen = () => { said = here(); toVoice(deps.talk ? deps.talk.opening() : opening(said)); }; // fork: (Alignment Call)
     ws.onmessage = async (e) => {
       if (ended) return;
       let m: any;
@@ -285,10 +290,13 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
       else if (m.type === "user_transcript") {
         // SHEP-326: only the state goes to the page, never the words: a call shows no text
         turn.seen("user_transcript"); guard.seen("user_transcript"); tell({ type: "state", state: "thinking" });
+        // fork: (Alignment Call) its wrap-up shows and keeps what was said
+        if (deps.talk) { deps.talk.said("you", String(m.user_transcription_event?.user_transcript ?? "")); tell({ type: "said" }); }
       }
       else if (m.type === "agent_response") {
         turn.seen("agent_response");
         guard.seen("agent_response", m.agent_response_event?.agent_response);
+        if (deps.talk) { deps.talk.said("momentum", String(m.agent_response_event?.agent_response ?? "")); tell({ type: "said" }); } // fork: (Alignment Call)
         // a word before a tool ("On it."): the call is still working on it
         tell(busy ? { type: "state", state: "working" } : { type: "state", state: "listening" });
       }
@@ -307,6 +315,8 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
           if (may) hangUp();
           return;
         }
+        // fork: (Alignment Call) a wrap-up only talks: nothing is looked up, sent or changed
+        if (deps.talk) { toVoice({ type: "client_tool_result", tool_call_id: c.tool_call_id, result: "Not on this call: only talk.", is_error: true }); return; }
         turn.seen("client_tool_call");
         tell({ type: "state", state: "working" });
         busy++;
@@ -393,7 +403,16 @@ export function voiceCall(hub: Hub, deps: CallDeps, first: Page) {
           if (diag.event !== "tick") log(`${tag}: ${diag.event}; ${diagWords(diag)}`);
           return;
         }
-        if (m?.type !== "where") return;
+        // fork: (Alignment Call) typed in a spoken wrap-up: the voice answers it
+        if (m?.type === "say" && deps.talk) {
+          const text = typeof m.text === "string" ? m.text.trim().slice(0, 8000) : "";
+          if (!text) return;
+          guard.seen("user_transcript"); turn.seen("user_transcript");
+          deps.talk.said("you", text); tell({ type: "said" });
+          toVoice({ type: "user_message", text });
+          return;
+        }
+        if (m?.type !== "where" || deps.talk) return;
         where = { ...where, ...pageWhere(m) };
         // told once it settles (a tap through a few screens is one note)
         if (saying) clearTimeout(saying);

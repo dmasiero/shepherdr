@@ -57,7 +57,7 @@ const RATE = 16000
 export const RETRY_MS = 55_000
 
 /** onEnded: the call ended by itself (why: in plain words, "the connection was lost"), or after the person's yes (no why) */
-type Handlers = { chatKey: string | null; onError: (message: string) => void; onNav: (nav: Nav) => NavAck | Promise<NavAck>; onOpen: () => void; onEnded: (why: string | null) => void; onHanded: (id: string) => void }
+type Handlers = { chatKey: string | null; onError: (message: string) => void; onNav: (nav: Nav) => NavAck | Promise<NavAck>; onOpen: () => void; onEnded: (why: string | null) => void; onHanded: (id: string) => void; /** fork: (Alignment Call) its wrap-up by voice: the call it is, and a line was said */ wrap?: { id: string; said: () => void } | null }
 /** the lock screen's call controls: hang up, and mute (on: true mutes) */
 export type Controls = { title: string; hangUp: () => void; mute: (on: boolean) => void }
 
@@ -109,6 +109,13 @@ export function stepsAside(nav: Nav, ok: boolean, fullBefore: boolean, fullAfter
 /** what the page shows now, for the voice agent's "here" and "this task" (sent as it changes) */
 export function sendWhere(where: Record<string, unknown>) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'where', ...where }))
+}
+
+/** fork: (Alignment Call) words typed in a spoken wrap-up, for the voice to answer; false: no line to say them on */
+export function sayTyped(text: string) {
+  if (ws?.readyState !== WebSocket.OPEN) return false
+  ws.send(JSON.stringify({ type: 'say', text }))
+  return true
 }
 
 /** what this page did with an open: it shows it now (ok), or why not; and what it shows now */
@@ -355,6 +362,7 @@ function connect(resume: boolean) {
   const q = new URLSearchParams()
   if (h.chatKey) q.set('chat', h.chatKey)
   if (resume && callId) q.set('resume', callId)
+  if (h.wrap) q.set('wrap', h.wrap.id) // fork: (Alignment Call)
   const url = new URL(`api/voice${q.size ? `?${q}` : ''}`, location.href)
   url.protocol = url.protocol.replace('http', 'ws')
   const sock = (ws = new WebSocket(url))
@@ -373,6 +381,7 @@ function connect(resume: boolean) {
     // SHEP-251: the call moved (to Shepherdr Wake as the phone locked, or to another page): this page lets go quietly,
     // no end, no reconnect; the call goes on there and this page may take it back by its id
     if (m.type === 'handed') return handedOn(h)
+    if (m.type === 'said') h.wrap?.said() // fork: (Alignment Call)
     // back on the call: as it was, the agent says so
     if (m.type === 'resumed') { retryUntil = 0; retries = 0; phase = 'listening'; phaseAt = Date.now(); wakeAudio() }
     // the voice agent asked to show something: shown here, on this very page, and said back (the agent says it's on
@@ -471,9 +480,9 @@ if (typeof document !== 'undefined') {
 
 
 /** resume: the id of a call this page handed on (SHEP-251), taken back */
-export async function startCall(chatKey: string | null, onError: (message: string) => void = () => undefined, onNav: (nav: Nav) => NavAck | Promise<NavAck> = () => ({ ok: false, why: 'this page can\'t open things' }), onOpen: () => void = () => undefined, onEnded: (why: string | null) => void = () => undefined, lock: Controls | null = null, onHanded: (id: string) => void = () => undefined, resume: string | null = null) {
+export async function startCall(chatKey: string | null, onError: (message: string) => void = () => undefined, onNav: (nav: Nav) => NavAck | Promise<NavAck> = () => ({ ok: false, why: 'this page can\'t open things' }), onOpen: () => void = () => undefined, onEnded: (why: string | null) => void = () => undefined, lock: Controls | null = null, onHanded: (id: string) => void = () => undefined, resume: string | null = null, wrap: Handlers['wrap'] = null) {
   stopCall()
-  const h: Handlers = { chatKey, onError, onNav, onOpen, onEnded, onHanded }
+  const h: Handlers = { chatKey, onError, onNav, onOpen, onEnded, onHanded, wrap }
   on = h
   controls = lock
   over = false

@@ -13,12 +13,22 @@ import { cspOf } from '../../service/mcp/records.ts'
 import { loopbackLink, notRunning } from '../../service/local-pages.ts'
 // fork: (Videos spin instead of playing) the day's videos with the service's own headers (sandbox, Range)
 import { served } from '../../service/media.ts'
+// fork: (Alignment Call) its recap and wrap-up, with stand-ins for whisper, Claude and the voice
+import { demoCalls } from './call.ts'
 import { VIEW_ID } from './data.ts'
 import { artifacts, catalog, chats as seed, config, EV, heavyChat, momentum as momentumDay, snapshot } from './data.ts'
 // fork: (Momentum) the memory changes by the service's own rules, in the demo's hands only
-import { addRuns, applyPatch, empty } from '../../service/momentum/memory.ts'
+import { addRuns, applyPatch, changeItem, empty, mergeCall } from '../../service/momentum/memory.ts'
 const freshMomentum = () => { const d = structuredClone(momentumDay); addRuns(d.memory, d.runs); return d }
 let momentum = freshMomentum()
+// fork: (Alignment Call) a call saves into the same memory, and shows among its calls
+const callDemo = demoCalls({ read: () => momentum.memory, apply: (c) => { momentum.memory = mergeCall(momentum.memory, c) }, remove: (id) => { momentum.memory = changeItem(momentum.memory, id, { text: '' }) } })
+async function callRoute(req: Request, path: string): Promise<Response> {
+  const r = await callDemo.route(req, path)
+  const saved = r.ok && req.method === 'POST' ? ((await r.clone().json()) as any).saved : null
+  if (saved) momentum.calls = [saved, ...momentum.calls.filter((c) => c.id !== saved.id)]
+  return r
+}
 async function momentumDemo(req: Request, path: string): Promise<Response> {
   const none = /(?:^|;\s*)demo-case=empty/.test(req.headers.get('cookie') ?? '')
   const id = path.split('/').pop()
@@ -386,6 +396,7 @@ Bun.serve<Sock['data'], never>({
     }
     if (path.startsWith('/demo/local-page')) return new Response('<!doctype html><meta name="viewport" content="width=device-width"><title>Workbench</title><h1 style="font:600 20px system-ui;margin:24px">Workbench · Waiting for you</h1>', { headers: { 'content-type': 'text/html' } })
     if (path === '/api/me') return Response.json({ login: 'sam', off: [] })
+    if (path.startsWith('/api/momentum/call')) return callRoute(req, path) // fork: (Alignment Call)
     // the # list's spaces (service/main.ts reachOf): every space but Everything, this machine's and the others'
     // the / list's commands (service/main.ts, core/slash.js): Claude Code's, and one of the person's own
     if (path === '/api/commands') return Response.json({ commands: commandList('claude', [{ name: 'ship', about: 'Commit, push and open a pull request' }]) })

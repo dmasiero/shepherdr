@@ -50,7 +50,11 @@ import * as files from "./files.ts";
 import { memoryRoute, momentumData } from "./momentum/memory.ts"; // fork: Momentum
 import * as SPm from "../core/spaces.js";
 import { createScreens, SCREEN_PASSWORD } from "./screens.ts";
-import { voiceCall, callToResume, callsOn, handOff, type ChatView } from "./voice.ts";
+import { voiceCall, callToResume, callsOn, handOff, dialElevenLabs, type ChatView } from "./voice.ts";
+import { AlignmentCalls } from "./momentum/call.ts"; // fork: (Alignment Call)
+import { distil } from "./momentum/distil.ts";
+import { oneWav, transcribe } from "./momentum/whisper.ts";
+import { speak } from "./momentum/speak.ts";
 import type { HearIO } from "./voice-hear.ts";
 import type { VoiceIO } from "./voice-tools.ts";
 import { Artifacts, artifactAction, artifactRoute } from "./artifacts.ts";
@@ -1015,6 +1019,14 @@ async function deviceFrom(req: Request, via: "tailnet" | "local" | "proxy") {
   return ip ? await deviceOf(ip) : null;
 }
 
+// fork: (Alignment Call) /api/momentum/call: what was said, written down on this machine, its recap, and the memory after it
+const calls = new AlignmentCalls({
+  spaces: () => [...new Set((compat.last?.places ?? []).map((p) => p.name).filter((n) => n && n !== "~"))],
+  words: async (pieces, spaces) => transcribe(await oneWav(pieces), spaces, { secret: (name) => secretValue(name, hub) }),
+  distil: (a) => distil(a),
+  speak: (text) => speak(text, () => dialElevenLabs(hub)),
+});
+
 const server = Bun.serve<{ who: string }>({
   hostname: "127.0.0.1",
   port: PORT,
@@ -1086,7 +1098,10 @@ const server = Bun.serve<{ who: string }>({
       const resume = (url.searchParams.get("resume") ?? "").slice(0, 64);
       // the device it is on: Shepherdr Wake takes a call over from its own device's page only (SHEP-251)
       const from = await deviceFrom(req, pass.via);
-      return srv.upgrade(req, { data: { who: pass.who, from, voice: { key, resume } } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
+      // fork: (Alignment Call) its wrap-up by voice
+      const wrap = (url.searchParams.get("wrap") ?? "").slice(0, 64);
+      if (wrap && !calls.draft(wrap)) return new Response("no such call", { status: 404 });
+      return srv.upgrade(req, { data: { who: pass.who, from, voice: { key, resume, wrap } } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
     }
     if (socket) {
       // the device a page is on (a wake word reaches only its own device's pages, SHEP-240)
@@ -1165,6 +1180,8 @@ const server = Bun.serve<{ who: string }>({
     if (path === "/api/dictate/live" && req.method === "POST") {
       try { return json({ token: await liveToken(hub) }); } catch (err) { return json({ error: (err as Error).message }, 400); }
     }
+    // fork: (Alignment Call)
+    if (path === "/api/momentum/call" || path.startsWith("/api/momentum/call/")) return pluginOn("momentum-call") ? calls.route(req, path) : json({ error: "The Alignment Call is off" }, 404);
     if (path === "/api/commands") {
       // the "/" list above the box (core/slash.js): its CLI's commands, and for Claude Code the person's own
       const a = compat.addrOf(url.searchParams.get("chat") ?? ""), t: any = a ? hub.terminals.get(a) : null;
@@ -1346,7 +1363,8 @@ const server = Bun.serve<{ who: string }>({
         return;
       }
       if (d.voice) d.bridge = voiceCall(hub, { io: voiceIO, hear: hearIO, where: { client: "web", call: d.voice.key, machine: me?.host ?? null },
-        who: String(d.who ?? ""), from: d.from ?? null }, page);
+        who: String(d.who ?? ""), from: d.from ?? null,
+        ...(d.voice.wrap ? { talk: { opening: () => calls.wrapOpening(d.voice.wrap), said: (who, text) => calls.heard(d.voice.wrap, who, text) } } : {}) }, page); // fork: (Alignment Call)
       else if (d.term) d.bridge = terminalBridge(hub, d.term, page, !!d.own);
       else if (d.screen) d.bridge = screens.screenRelay(d.screen, page);
       else if (d.desktop) d.bridge = screens.desktopRelay(d.desktop, { send: (b: Uint8Array) => { ws.sendBinary(b); }, close: () => ws.close(), buffered: () => ws.getBufferedAmount() });

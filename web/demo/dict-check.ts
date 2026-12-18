@@ -20,7 +20,7 @@ import { chrome } from './tap-check.ts'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 
 /** a mono 16 kHz wav: a tone that swells and fades like syllables, so the level comes and goes */
-function voiceWav(secs = 20): Buffer {
+export function voiceWav(secs = 20): Buffer {
   const rate = 16000
   const n = rate * secs
   const b = Buffer.alloc(44 + n * 2)

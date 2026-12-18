@@ -27,6 +27,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "onebox", name: "One box for the tiles" },
   // fork: Momentum's memory and run reports (web/plugins/momentum-memory)
   { id: "momentum-memory", name: "Momentum memory" },
+  // fork: the Alignment Call, Momentum's direction (web/plugins/momentum-call)
+  { id: "momentum-call", name: "Alignment Call" },
   { id: "search", name: "Search", always: true }, { id: "alerts", name: "Alerts", always: true },
   { id: "files", name: "Files", offByDefault: true },
   { id: "diff", name: "Diff viewer", offByDefault: true },

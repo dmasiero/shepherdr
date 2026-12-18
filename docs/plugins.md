@@ -15,6 +15,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | terminal | yes | Your own terminal in a space or a task, and "View as terminal" | No Terminal menu items |
 | screens | yes | An agent's browser and desktop: watch, Take over, Hand back | No Screen menu item, live picture or card |
 | voice | yes | Voice over the whole app, dictation in the message box, and Settings › Voice (the ElevenLabs key) | No voice or mic button, no Voice page |
+| momentum-call | yes | Alignment Call: talk or type for as long as you like, get a recap, rank what comes first, and save it to Momentum's memory. Start it from the palette or Everything's menu | No Alignment Call, and its part of the service answers nothing |
 | schedules | yes | Tasks › Scheduled | No Scheduled tab |
 | reactions | yes | Emoji reactions on messages | No emoji row in a message's menu |
 | mcp-apps | yes | MCP Apps: the view of an MCP tool an agent called, drawn in the chat ([mcp-apps.md](mcp-apps.md)) | Calls show as plain steps |

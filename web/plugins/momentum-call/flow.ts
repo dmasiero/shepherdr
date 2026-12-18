@@ -1,0 +1,319 @@
+// The Alignment Call, step by step: talk (or type) for as long as you like, the recap, a short wrap-up, saved to
+// Momentum's memory. It lives beside the page, not in a view, so leaving the screen and coming back finds it as it was.
+// Until "I'm done" the call is on this device (sound.ts); from then on the service holds it (service/momentum/call.ts).
+import { useSyncExternalStore } from 'react'
+import { getState, holdReload, notice, setUI, subscribe as onApp } from '@client/kernel.ts'
+import { keepAwake } from '@client/awake.ts'
+import { isDictating } from '@client/dictate.tsx'
+import { everything } from '@shared/view.ts'
+import { sayTyped, startCall } from '../voice/call.ts'
+import { endCall } from '../voice/client.tsx'
+import { stepOf, type Change, type Draft, type Step } from './steps.ts'
+import { deviceStore, Recorder, type Kept, type MicState, type SoundStore } from './sound.ts'
+
+export interface Flow {
+  step: Step
+  kept: Kept | null
+  mic: MicState
+  trouble: string | null
+  /** what went wrong, said beside Try again; the recording or the draft is kept */
+  error: string | null
+  draft: Draft | null
+  busy: 'sending' | 'reply' | 'saving' | null
+  mode: 'spoken' | 'written'
+  saved: { focuses: { id: string; space: string | null; text: string }[]; changes: Change[] } | null
+}
+const MODE = 'shepherdr.mcall.mode'
+const OPEN = 'shepherdr.mcall.open'
+const keepIn = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v) } catch { /* a private window */ } }
+const readIn = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
+const fresh = (): Flow => ({ step: 'before', kept: null, mic: 'off', trouble: null, error: null, draft: null, busy: null, saved: null, mode: readIn(MODE) === 'written' ? 'written' : 'spoken' })
+
+let flow: Flow = fresh()
+const listeners = new Set<() => void>()
+const set = (p: Partial<Flow>) => { flow = { ...flow, ...p }; for (const l of listeners) l(); holds() }
+export const useFlow = () => useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => flow, () => flow)
+export const flowNow = () => flow
+
+let store: SoundStore | null = null
+const device = () => (store ??= deviceStore())
+let recorder: Recorder | null = null
+export const micSample = () => recorder?.sample() ?? { level: 0, who: null }
+export const secsNow = () => recorder?.secs() ?? flow.kept?.secs ?? 0
+
+/** the screen stays on while it records; the page never reloads itself while anything is on its way */
+let awake: (() => void) | null = null
+let noReload: (() => void) | null = null
+function holds() {
+  const rec = flow.mic === 'on' || flow.mic === 'asking'
+  if (rec && !awake) awake = keepAwake()
+  if (!rec && awake) { awake(); awake = null }
+  const any = rec || !!flow.busy
+  if (any && !noReload) noReload = holdReload()
+  if (!any && noReload) { noReload(); noReload = null }
+}
+
+/* ---------- the service ---------- */
+
+class Answer extends Error {}
+const at = (id = '') => `api/momentum/call${id ? `/${id}` : ''}`
+async function ask<T>(path: string, init?: RequestInit): Promise<T> {
+  let r: Response
+  try { r = await fetch(path, init && { ...init, headers: { 'x-shepherdr': '1', ...init.headers } }) } catch { throw new Error("Can't reach Shepherdr.") }
+  const body = (await r.json().catch(() => null)) as ({ error?: string } & T) | null
+  // the service's own no, and not a proxy's 502 page
+  if (!r.ok) throw body?.error ? new Answer(body.error) : new Error("Can't reach Shepherdr.")
+  if (!body) throw new Error("Can't reach Shepherdr.")
+  return body
+}
+const post = <T = { call: Draft }>(id: string, body: object) => ask<T>(at(id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const words = (e: unknown) => (e instanceof Error && e.message ? e.message : 'That did not work.')
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+function got(d: Draft, step: Step = stepOf(d)) { set({ draft: d, step, error: d.error, kept: null }) }
+
+/** looks again until the service is done with what it does */
+let looking = false
+async function look() {
+  if (looking) return
+  looking = true
+  try {
+    for (;;) {
+      const id = flow.draft?.id
+      if (!id || flow.step === 'saved') return
+      let r: { call: Draft | null; saved?: boolean }
+      try { r = await ask(at(id)) } catch { await wait(2000); if (!getState().ui.mcall) return; continue }
+      if (flow.draft?.id !== id || flow.busy === 'saving') return
+      if (!r.call) return r.saved ? set({ ...fresh(), step: 'saved', saved: { focuses: flow.draft.focuses.map((f) => ({ ...f })), changes: flow.draft.changes } }) : set(fresh())
+      // a wrap-up already on screen stays there
+      got(r.call, flow.step === 'wrap' ? 'wrap' : stepOf(r.call))
+      if (!r.call.busy) return
+      await wait(1000)
+    }
+  } finally { looking = false }
+}
+
+/** hands the recording over; its sound goes from this device only once the service says it has the words */
+async function deliver() {
+  const k = flow.kept
+  if (!k || flow.busy) return
+  set({ busy: 'sending', error: null, step: 'reading' })
+  try {
+    for (;;) {
+      // sent before, and only the answer was lost: never sent or written down twice
+      const r = await ask<{ call: Draft | null; busy?: string | null; saved?: boolean }>(at(k.id))
+      if (r.busy === 'words') { await wait(1000); continue }
+      let d = r.call
+      if (!d && !r.saved) {
+        const form = new FormData()
+        form.set('meta', JSON.stringify({ at: k.at, secs: Math.round(k.secs), notes: k.notes }))
+        for (const p of await device().sound(k.id)) form.append('sound', p, 'sound')
+        d = (await ask<{ call: Draft }>(`${at(k.id)}/present`, { method: 'POST', body: form })).call
+      }
+      await device().drop(k.id).catch(() => undefined)
+      recorder = null
+      if (d) got(d)
+      else set(fresh())
+      return void look()
+    }
+  } catch (e) {
+    set({ error: `${words(e)}${e instanceof Answer ? '' : ' Your recording is kept on this device.'}` })
+  } finally { set({ busy: null }) }
+}
+
+/* ---------- talking ---------- */
+
+const newId = () => `${new Date().toISOString().slice(0, 10)}-${crypto.randomUUID().slice(0, 8)}`
+function ensure(): Recorder {
+  if (recorder && recorder.call === flow.kept) return recorder
+  const call = flow.kept ?? { id: newId(), at: Date.now(), secs: 0, pieces: 0, notes: [], done: false }
+  recorder = new Recorder(device(), call, {
+    state: (mic) => set({ mic }),
+    trouble: (trouble) => {
+      const was = flow.trouble
+      set({ trouble })
+      // the screen may be off or in a pocket: felt and seen at once
+      if (trouble && trouble !== was) { navigator.vibrate?.([200, 100, 200]); if (document.visibilityState !== 'visible' || !getState().ui.mcall) notice(trouble, { tone: 'error' }) }
+    },
+    tick: () => { for (const l of ticks) l() },
+  })
+  set({ kept: call })
+  return recorder
+}
+const ticks = new Set<() => void>()
+/** the recording's time, told as it goes by */
+export const useSecs = () => useSyncExternalStore((l) => (ticks.add(l), listeners.add(l), () => { ticks.delete(l); listeners.delete(l) }), () => Math.floor(secsNow()), () => 0)
+
+export function record() {
+  if (getState().ui.call || isDictating()) return void notice('The microphone is in use. Finish that first.')
+  const r = ensure()
+  set({ step: 'present', error: null })
+  void r.start()
+}
+export const pause = () => recorder?.pause()
+export function addNote(text: string) {
+  const t = text.trim()
+  if (!t) return
+  const r = ensure()
+  r.call.notes = [...r.call.notes, { s: Math.floor(r.secs()), text: t }]
+  void r.keep().then((ok) => { if (!ok) notice("That note couldn't be saved on this device. Keep this page open until you're done.", { tone: 'error' }) })
+  set({ step: 'present' })
+}
+export async function done() {
+  const r = ensure()
+  set({ step: 'reading', error: null })
+  await r.stop()
+  r.call.done = true
+  await r.keep()
+  await deliver()
+}
+/** back from a recording that couldn't be written down, to say more */
+export function more() {
+  if (!flow.kept) return
+  ensure().call.done = false
+  void recorder!.keep()
+  set({ step: 'present', error: null })
+}
+
+/* ---------- the recap and the wrap-up ---------- */
+
+export function setMode(mode: Flow['mode']) { keepIn(MODE, mode); set({ mode }) }
+export function again() {
+  if (flow.kept) return void deliver()
+  const d = flow.draft
+  if (!d) return
+  if (d.ending) return void end()
+  if (!d.recap.length) return act({ action: 'recap' }, 'reading')
+  act({ action: 'reply', text: '' }, 'wrap')
+}
+/** asked of the service; its progress is looked at meanwhile (the answer itself can take a minute) */
+function act(body: object, step: Step) {
+  const d = flow.draft
+  if (!d || flow.busy) return
+  set({ busy: 'reply', error: null, step })
+  void post(d.id, body).then((r) => { if (flow.draft?.id === d.id) got(r.call, step === 'wrap' ? 'wrap' : undefined) }, (e) => { if (flow.draft?.id === d.id) set({ error: words(e) }) })
+    .finally(() => { set({ busy: null }); if (flow.error) void look() })
+}
+export function reply(text: string) {
+  const t = text.trim(), d = flow.draft
+  if (!t || !d || flow.busy) return false
+  // on the voice call: the voice answers it
+  if (getState().ui.call) return sayTyped(t)
+  set({ draft: { ...d, wrapup: [...d.wrapup, { who: 'you', text: t }], suggest: [] } })
+  act({ action: 'reply', text: t }, 'wrap')
+  return true
+}
+export function move(i: number, by: -1 | 1) {
+  const d = flow.draft
+  if (!d || flow.busy || !d.focuses[i + by]) return
+  const order = d.focuses.map((_, n) => n)
+  ;[order[i], order[i + by]] = [order[i + by]!, order[i]!]
+  set({ draft: { ...d, focuses: order.map((n) => d.focuses[n]!) } })
+  void post(d.id, { action: 'order', order }).catch((e) => { notice(words(e), { tone: 'error' }); void look() })
+}
+export function wrapUp(voice: boolean) {
+  set({ step: 'wrap', error: null })
+  if (voice) talk()
+}
+/** the wrap-up by voice: the same call as Talk to Shepherdr's, about this list only */
+export function talk() {
+  const d = flow.draft
+  if (!d || flow.busy || getState().ui.call) return
+  if (isDictating()) return void notice('The microphone is in use. Finish that first.')
+  setUI({ call: true, callMuted: false })
+  if (getState().snap?.demo) return
+  const off = (why: string | null) => { endCall(); if (why) set({ error: why }); void look() }
+  void startCall(null, (m) => off(m), () => ({ ok: false, why: 'not on this call' }), () => undefined,
+    // its own hang-up, after your yes: the call is done; anything else leaves the wrap-up open, to go on by typing
+    (why) => { endCall(); if (why) { set({ error: null }); notice(`Voice ended: ${why}.`); void look() } else void end() },
+    { title: 'Alignment Call', hangUp: () => { endCall(); void look() }, mute: () => undefined }, () => endCall(), null,
+    { id: d.id, said: () => void look() }).catch(() => off('Audio could not start on this device.'))
+}
+export async function end(asIs = false) {
+  const d = flow.draft
+  if (!d || flow.busy) return
+  if (getState().ui.call) endCall()
+  set({ busy: 'saving', error: null, step: 'wrap' })
+  try {
+    const r = await post<{ focuses: NonNullable<Flow['saved']>['focuses']; changes: Change[] }>(d.id, { action: 'end', asIs })
+    set({ ...fresh(), step: 'saved', saved: { focuses: r.focuses, changes: r.changes } })
+  } catch (e) {
+    set({ busy: null, error: words(e), draft: { ...d, ending: true } })
+    if (!(e instanceof Answer)) void look()
+  }
+}
+/** the whole call thrown away, here and on the service */
+export async function throwAway() {
+  const id = flow.draft?.id, k = flow.kept
+  try {
+    await recorder?.stop()
+    if (k) await device().drop(k.id)
+    if (id) await post(id, { action: 'drop' })
+  } catch (e) { return void notice(words(e), { tone: 'error' }) }
+  recorder = null
+  flow = fresh()
+  setUI({ mcall: false })
+  notice('The call is thrown away')
+}
+
+/* ---------- on and off the screen ---------- */
+
+/** a call is kept, here or on the service: the button says Continue */
+export const going = () => !!(flow.kept || flow.draft) && flow.step !== 'saved'
+
+let placed = { at: '', pane: null as string | null, task: null as string | null }
+export function open() {
+  const { ui, snap } = getState()
+  if (ui.mcall || !snap) return
+  if (ui.call) return void notice('End your voice call first.')
+  if (flow.step === 'saved') flow = fresh()
+  // it takes Everything's chat's place; a phone's screen it covers whole
+  const home = everything(snap)?.id ?? ui.at
+  setUI({ mcall: true, at: home, max: null, artWide: false, drawer: false, search: false, settings: null, momentum: null })
+  const now = getState().ui
+  placed = { at: now.at, pane: now.pane, task: now.task }
+  keepIn(OPEN, '1')
+  if (going()) { if (flow.draft) void look(); return }
+  void find()
+}
+/** the call that was going: this device's recording first, else the one the service holds (from any device) */
+export async function find() {
+  const k = await device().newest().catch(() => null)
+  if (going()) return
+  if (k) {
+    set({ kept: k, step: 'present', mic: 'paused' })
+    if (k.done) void deliver()
+    return
+  }
+  const r = await ask<{ call: Draft | null }>(at()).catch(() => null)
+  if (r?.call && !going() && flow.step === 'before') { got(r.call); void look() }
+}
+export const leave = () => setUI({ mcall: false })
+
+function left() {
+  keepIn(OPEN, null)
+  if (getState().ui.call && flow.step === 'wrap') endCall()
+  if (flow.step === 'saved') return void set(fresh())
+  if (recorder && (flow.mic === 'on' || flow.mic === 'asking' || flow.mic === 'paused')) void recorder.stop()
+  if (going()) notice(flow.step === 'present' ? 'Your call is paused and kept' : 'Your call is kept')
+}
+
+/** once, as the app starts: follows the screen, finds a kept call, and puts an open one back after a reload */
+export function watch() {
+  let was = getState().ui.mcall
+  let found = false
+  onApp(() => {
+    const { ui, snap } = getState()
+    if (snap && !found) {
+      found = true
+      if (readIn(OPEN)) open()
+      else void find()
+    }
+    const on = getState().ui.mcall
+    if (was && !on) { was = false; return left() }
+    was = on
+    // another space, a task or an artifact took its place: the call steps aside, paused and kept
+    if (on && ui.mcall && placed.at && (ui.at !== placed.at || ui.max || ui.artWide || (ui.phone && (ui.pane !== placed.pane || ui.task !== placed.task)))) leave()
+  })
+  addEventListener('online', () => { if (flow.kept?.done && flow.error) void deliver() })
+}

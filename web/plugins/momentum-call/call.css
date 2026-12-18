@@ -1,0 +1,38 @@
+/* fork: the Alignment Call (web/plugins/momentum-call), from the Momentum mockups */
+.mcfull{position:fixed;left:0;right:0;top:0;height:var(--app-h,100dvh);z-index:-1;background:var(--canvas);padding-top:env(safe-area-inset-top)}
+.mc{display:flex;flex-direction:column;height:100%;min-height:0}
+.mc>.scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.mcsteps{display:flex;gap:8px;flex:none;width:100%;max-width:752px;margin:0 auto;padding:0 16px 10px}
+.mcsteps span{flex:1;padding-top:8px;border-top:2px solid var(--control2);color:var(--muted);font-size:13px;line-height:18px}
+.mcsteps .on{border-color:var(--fg);color:var(--fg);font-weight:600}.mcsteps .was{border-color:var(--muted)}
+.mccw{width:100%;max-width:752px;margin:0 auto;padding:8px 16px 24px}
+.mcfoot{flex:none;width:100%;max-width:752px;margin:0 auto;padding:8px 16px 16px}
+.mcfull .mcfoot{padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.mcfoot .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}.mcfoot .mcsides{justify-content:space-between}.mcfoot .mcretry{margin-bottom:8px}
+.mcstart{display:grid;justify-items:center;gap:12px;padding:72px 0 24px;text-align:center}
+.mcstart h2{font-size:24px;line-height:32px;font-weight:600}.mcstart p{max-width:420px;color:var(--muted);font-size:16px;line-height:24px}
+.mcrecb{display:grid;place-items:center;width:80px;height:80px;margin:20px 0 4px;border-radius:50%;background:#dc2626;color:#fff}.mcrecb .i{width:32px;height:32px}.mcrecb:active{opacity:.85}
+.mcpres{gap:8px;padding:48px 0 32px}.mcpres b{display:inline-flex;align-items:center;gap:8px;font-size:18px;line-height:26px}
+.mcbig{font-size:56px;line-height:64px;font-weight:600;font-variant-numeric:tabular-nums}
+.mcwave{display:block;position:relative;width:min(100%,360px);height:72px;margin:12px 0}.mcwave canvas,.mcline canvas{position:absolute;inset:0;width:100%;height:100%}.mcwave.off{color:var(--muted)}
+.mcline{display:block;position:relative;flex:1;min-width:0;height:28px}
+.mcdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--red);animation:mcdot 1.6s infinite}.mcdot.off{background:var(--muted);animation:none}
+@keyframes mcdot{50%{opacity:.35}}
+.mcstart .mcbad,.mcbad{display:flex;align-items:flex-start;gap:8px;max-width:480px;padding:10px 12px;border-radius:12px;background:var(--raised);color:var(--fg);font-size:15px;line-height:22px;text-align:left;overflow-wrap:anywhere}.mcbad .i{flex:none;margin-top:3px}
+.mcnote{margin:0 0 14px;padding:8px 12px;border-radius:12px;background:var(--raised);font-size:16px;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere}
+.mcnote time{display:block;color:var(--muted);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.mcrec{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;padding:0 8px 8px 14px}.mcrec .sp{flex:1}.mcrec .mcline~.sp{display:none}
+.mcplayer{display:flex;align-items:center;gap:12px;margin:4px 0 20px;padding:10px 16px 10px 10px;border-radius:999px;background:var(--raised)}
+.mctrack{flex:1;min-width:0;height:4px;border-radius:2px;background:var(--control2);overflow:hidden}.mctrack i{display:block;height:100%;background:var(--fg)}
+.mctm{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.mcsay p{margin:0 0 12px;color:var(--muted);font-size:18px;line-height:28px;transition:color .3s}.mcsay p.now{color:var(--fg)}.mcsay p.was{color:var(--sub)}
+.mccw>.mcmsgs{min-height:0;padding:0}.mcmsgs .card.mcnow{width:100%;max-width:560px;margin-bottom:8px}
+.mcfo{display:flex;align-items:flex-start;gap:10px;padding:4px 0;color:var(--sub)}.mcfo .n{flex:1;min-width:0;overflow-wrap:anywhere}.mcfo .sp2{color:var(--muted);font-size:var(--sec)}.mcfo>.i{flex:none;margin-top:calc((var(--uil) - 16px)/2)}
+.mcrk{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;margin-top:calc((var(--uil) - 20px)/2);border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);color:var(--sub);font-size:12px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+.mcud{display:flex;flex:none;margin:-4px -8px -4px 0}.mcud .ib:disabled{opacity:.3}
+.mccard{display:grid;gap:8px;margin-top:12px;padding:14px 16px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2)}.mccard .t{font-weight:600}.mccard .s{color:var(--muted)}
+.mcsaved{padding:32px 0 16px}
+.mcsugs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.btn.mcred{background:#c92a2a;color:#fff}
+@media(prefers-reduced-motion:reduce){.mcdot{animation:none}}
+:root[data-motion="reduced"] .mcdot{animation:none}

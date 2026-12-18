@@ -262,6 +262,8 @@ export interface UI {
   scr: ScreenAt | null
   /** the Screen view fills the device: a step of its own, so the system's Back leaves it */
   scrFull: boolean
+  /** fork: (Alignment Call) the call is on screen: in the middle on a desktop, the whole screen on a phone */
+  mcall: boolean
   /** repo: on Everywhere's Tasks page, the repo whose task settings it shows (Config.repos key, SHEP-335); none: Everywhere's */
   settings: { scope: string; sec: string | null; repo?: string | null } | null
   search: boolean
@@ -360,6 +362,7 @@ let state: State = {
     artV: null,
     artBack: null,
     artWide: false,
+    mcall: false, // fork: Alignment Call
     tab: 'Now',
     drawer: false,
     sideOff: false,
@@ -406,7 +409,7 @@ export const getState = () => state
 
 /** what makes a step in the browser's history: Back closes a task, a pane, the settings */
 const ART_ROUTE = ['at', 'pane', 'task', 'art', 'max'] as const
-const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'tiles', 'art', 'max', 'artWide', 'scrFull', 'settings', 'drawer', 'search', 'momentum']
+const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'tiles', 'art', 'max', 'artWide', 'scrFull', 'mcall', 'settings', 'drawer', 'search', 'momentum']
 
 export function setUI(patch: Partial<UI> | ((ui: UI) => Partial<UI>)) {
   const ui = state.ui
@@ -485,8 +488,8 @@ if (typeof window !== 'undefined')
 
 /* ---------- the address bar and Back ---------- */
 
-type Step = Pick<UI, 'at' | 'pane' | 'task' | 'tiles' | 'art' | 'max' | 'artWide' | 'scrFull' | 'settings' | 'drawer' | 'search' | 'momentum'>
-const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, tiles: ui.tiles, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, settings: ui.settings, drawer: ui.drawer, search: ui.search, momentum: ui.momentum ?? null })
+type Step = Pick<UI, 'at' | 'pane' | 'task' | 'tiles' | 'art' | 'max' | 'artWide' | 'scrFull' | 'mcall' | 'settings' | 'drawer' | 'search' | 'momentum'>
+const stepOf = (ui: UI): Step => ({ at: ui.at, pane: ui.pane, task: ui.task, tiles: ui.tiles, art: ui.art, max: ui.max, artWide: ui.artWide, scrFull: ui.scrFull, mcall: ui.mcall, settings: ui.settings, drawer: ui.drawer, search: ui.search, momentum: ui.momentum ?? null })
 
 function urlOf(s: Step) {
   const q = new URLSearchParams()
@@ -514,7 +517,7 @@ function writeUrl(replace: boolean) {
   if (deeper) history.pushState({ shep: 2, step }, '', urlOf(step))
   else history.replaceState({ shep: 2, step }, '', urlOf(step))
 }
-const depth = (s: Step) => (s.drawer || s.search ? 1 : 0) + (s.momentum ? 1 : 0) + (s.settings ? 1 + (s.settings.sec ? 1 : 0) : 0) + (s.pane ? 1 : 0) + (s.tiles.length || (s.task || s.art ? 1 : 0)) + (s.max ? 1 : 0) + (s.artWide ? 1 : 0) + (s.scrFull && s.pane === 'screen' ? 1 : 0)
+const depth = (s: Step) => (s.drawer || s.search ? 1 : 0) + (s.momentum ? 1 : 0) + (s.settings ? 1 + (s.settings.sec ? 1 : 0) : 0) + (s.pane ? 1 : 0) + (s.tiles.length || (s.task || s.art ? 1 : 0)) + (s.max ? 1 : 0) + (s.artWide ? 1 : 0) + (s.scrFull && s.pane === 'screen' ? 1 : 0) + (s.mcall ? 1 : 0)
 
 if (typeof window !== 'undefined') {
   // The chat and terminal position themselves when a history entry comes back.
@@ -522,7 +525,7 @@ if (typeof window !== 'undefined') {
   addEventListener('popstate', (e) => {
     const st = (e as PopStateEvent).state as { shep?: number; step?: Step } | null
     const q = new URLSearchParams(location.search)
-    const step: Partial<Step> = st?.shep === 2 && st.step ? (st.step.tiles && has('tiles') ? st.step : { ...st.step, tiles: [] }) : { tiles: [], at: q.get('place') ?? state.ui.at, task: taskOfUrl(q), art: q.get('artifact'), pane: paneOfUrl(q), max: MQ?.matches ? null : q.get('max'), artWide: false, scrFull: false, settings: null, drawer: false, search: false }
+    const step: Partial<Step> = st?.shep === 2 && st.step ? (st.step.tiles && has('tiles') ? st.step : { ...st.step, tiles: [] }) : { tiles: [], at: q.get('place') ?? state.ui.at, task: taskOfUrl(q), art: q.get('artifact'), pane: paneOfUrl(q), max: MQ?.matches ? null : q.get('max'), artWide: false, scrFull: false, mcall: false, settings: null, drawer: false, search: false }
     state = { ...state, ui: { ...state.ui, ...step, artBack: null, jump: q.get('focus'), chatLink: null } }
     written = JSON.stringify(stepOf(state.ui))
     stayOnShown()

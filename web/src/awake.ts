@@ -20,14 +20,30 @@ let lock: Lock | null = null
 let asking = false
 const listeners = new Set<() => void>()
 
+/** fork: (Alignment Call) parts that need the screen on for a while (a recording), whatever the setting says */
+let needs = 0
+const wanted = () => on || needs > 0
+/** the screen stays on until the returned release is called */
+export function keepAwake(): () => void {
+  needs++
+  void hold()
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    needs--
+    if (!wanted()) letGo()
+  }
+}
+
 async function hold() {
   const wl = wakeLock()
-  if (!on || !wl || asking || (lock && !lock.released) || document.visibilityState !== 'visible') return
+  if (!wanted() || !wl || asking || (lock && !lock.released) || document.visibilityState !== 'visible') return
   asking = true
   try {
     lock = await wl.request('screen')
     // turned off while it was asked
-    if (!on) void lock.release()
+    if (!wanted()) void lock.release()
   } catch {
     // refused (battery saver, a page not on screen): asked again when it comes back
   } finally {
@@ -49,7 +65,7 @@ export function setAwake(v: boolean) {
   } catch {
     /* a private window: until it closes */
   }
-  if (v) void hold()
+  if (wanted()) void hold()
   else letGo()
   for (const l of listeners) l()
 }
