@@ -331,6 +331,32 @@ class Momentum(unittest.TestCase):
             self.round(self.clock + MIN)
         self.assertEqual((self.st, self.run_["pieces"]), ("waiting", []))
 
+    def test_switched_off_or_paused_while_a_piece_was_starting_stops_it_too(self):
+        for tap, late in (("pause", False), ("off", False), ("pause", True), ("off", True)):
+            with self.subTest(tap=tap, late=late):
+                if self.st != "off":
+                    self.do("off")
+                self.do("run-now")
+                rid, was, self.said = self.run_["id"], self.call, []
+
+                def starts(m, a):
+                    v = was(m, a)
+                    if a[0] == "start":
+                        self.as_lead = False  # the person's tap
+                        self.do(tap)
+                        self.as_lead = True
+                        if late:
+                            raise self.M.NoAnswer("shepherdr-task didn't answer.")
+                    return v
+                with self.mock.patch.object(self.M, "call", starts), self.redirect(self.io.StringIO()):
+                    try:
+                        self.piece()
+                    except self.Fail:
+                        self.assertTrue(late)
+                ref = f"W-{len(self.tasks)}"
+                self.assertEqual([x[1] for x in self.spoken("stop")], [ref])
+                self.assertNotEqual(self.M.run_of(rid)["pieces"][0]["status"], "starting")
+
     def test_one_still_queued_when_the_hours_are_used_doesnt_start_any_more(self):
         self.do("budget", "light")
         self.running()

@@ -542,16 +542,27 @@ def piece(args):
         rid = run["id"]
 
     def record(fields):
-        with changing() as (_, run):
-            if run and run["id"] == rid:
-                for i, p in enumerate(run["pieces"]):
-                    if p.get("slot") == slot:
-                        if fields is None:
-                            run["pieces"].pop(i)
-                        else:
-                            p.update(fields)
-                        return state()["status"]
-        return None
+        with changing() as (st, run):
+            mine = run if run and run["id"] == rid else run_of(rid)  # fork: (Shepherdr review) switched off meanwhile: no longer the current one
+            for i, p in enumerate((mine or {}).get("pieces", [])):
+                if p.get("slot") == slot:
+                    if fields is None:
+                        mine["pieces"].pop(i)
+                    else:
+                        p.update(fields)
+                    break
+            if mine is run:
+                return st["status"]
+            if mine:
+                _write(run_path(rid), mine)
+            return "off"
+    def stop_if(after, x):
+        """The person paused it, or switched it off (or a limit came), while this one was starting: it stops with the rest."""
+        if after not in ("paused", "off", "limit"):
+            return
+        halt([x], only_queued=after == "limit")
+        if after == "off":
+            record({"status": "paused"})  # its run is over: halt marks the current one's pieces only
     pick = [*(["--agent", args.agent] if args.agent else []), *(["--model", args.model] if args.model else [])]
     try:
         v = call(args.on, ["add", args.title, "--prompt", prompt, "--folder", folder, "--space", args.space, "--effort", effort, *pick])
@@ -565,7 +576,8 @@ def piece(args):
     try:
         v = call(args.on, ["start", ref, "--folder", v["folder"], "--space", args.space, *(["--parent", me] if me and not args.on else [])])
     except NoAnswer as e:
-        record({"status": "working", "lookedAt": now(), "late": True})  # its agent may be at work: it counts until a look says otherwise
+        late = {**named, "status": "working", "lookedAt": now(), "late": True}  # its agent may be at work: it counts until a look says otherwise
+        stop_if(record(late), late)
         raise Fail(f"{ref} was added, but its start gave no answer ({e}). It still counts against the budget: look at the run's file in a few "
                    "minutes before you start it again.")
     except Fail as e:
@@ -576,12 +588,7 @@ def piece(args):
     model = args.model or next((argv[i + 1] for i, w in enumerate(argv[:-1]) if w in ("--model", "-m")), None)
     got = {**named, "folder": v["folder"], "agent": last.get("agent") or args.agent or None, "model": model,
            "status": "queued" if v.get("queued") else "working", "lookedAt": now()}
-    after = record(got)
-    if after in ("paused", "off", "limit"):
-        # the person paused it (or a limit came) while this one was starting: it stops with the rest
-        with changing() as (_, run):
-            mine = [p for p in (run or {"pieces": []})["pieces"] if p["task"] == got["task"]]
-        halt(mine or [got], only_queued=after == "limit")
+    stop_if(record(got), got)
     return {**got, "title": args.title, "effort": effort, "kind": args.kind, "left": left_words()}
 
 
