@@ -1,6 +1,4 @@
 // fork: (Momentum switch and runs) Momentum's switch and runs as files and the API carry them (momentum.py writes them).
-import type { Snapshot, Task } from './types.ts'
-
 export type Budget = 'light' | 'normal' | 'heavy'
 export type MomentumStatus = 'off' | 'waiting' | 'running' | 'paused' | 'limit'
 
@@ -78,14 +76,6 @@ export function navWords(s: MomentumState): string {
   return { off: 'Off', waiting: 'On', running: 'Running', paused: 'Paused', limit: s.limit && !s.limit.plan ? 'Stopped' : 'Plan limit' }[s.status]
 }
 
-/** a piece's task as the page has it: "<machine>/<ref>", or a bare ref for the serving machine's own */
-export function taskFor(snap: Pick<Snapshot, 'host' | 'tasks'>, task: string): Task | undefined {
-  const cut = task.lastIndexOf('/')
-  const machine = cut < 0 ? snap.host : task.slice(0, cut)
-  const ref = task.slice(cut + 1)
-  return snap.tasks.find((t) => t.id === (machine === snap.host ? ref : `${machine}:${ref}`))
-}
-
 /** "today at 13:10", "yesterday at 9:05", "Tue 15 Dec at 17:45" */
 export function at(ms: number, now = Date.now()): string {
   const d = new Date(ms), day = (x: number) => new Date(x).setHours(0, 0, 0, 0)
@@ -106,7 +96,7 @@ export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state'
       title: 'Waiting for you to be away',
       text: `Starts after ${awayWords(s.awayMinutes)} without you.${last?.error ? ` The last run stopped early: ${last.error.replace(/\.$/, '')}.` : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
     }
-  if (s.status === 'running') return { title: 'Running now', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.` }
+  if (s.status === 'running') return { title: 'Running now', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.${run?.stoppedBy === 'budget' ? ' Its budget is used: nothing new starts, and the tasks at work wrap up.' : ''}` }
   if (s.status === 'paused') {
     const n = openPieces(run).length
     return { title: 'Paused', text: `${n ? `${tasks(n)} stopped where ${n === 1 ? 'it was. It carries' : 'they were. They carry'}` : 'It carries'} on the next time you're away, or now.` }

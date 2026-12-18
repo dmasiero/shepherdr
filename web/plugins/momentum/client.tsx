@@ -8,9 +8,10 @@ import { available } from '@client/commands.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { Btn, Cnt, I, IB, Row, Seg, Tgl } from '@client/ui.tsx'
 import { open as openOf, TaskAgentSummary } from '@plugins/tasks/client.tsx'
+import { taskFor } from '@plugins/momentum-memory/words.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { etaOf, taskLine } from '@shared/view.ts'
-import { bannerWords, dayWords, navWords, openPieces, pieceLine, showBanner, statusWords, taskFor, type Budget, type MomentumPiece, type MomentumShown, type MomentumStatus } from '@shared/momentum-switch.ts'
+import { bannerWords, dayWords, navWords, openPieces, pieceLine, showBanner, statusWords, type Budget, type MomentumPiece, type MomentumShown, type MomentumStatus } from '@shared/momentum-switch.ts'
 import { refreshAlign, tap, useMomentum, type Align } from './store.ts'
 
 /** another Momentum plugin's command, when it is there to run */
@@ -57,7 +58,7 @@ function Piece({ p, align, close }: { p: MomentumPiece; align: Align | null; clo
   const line = pieceLine(p, pct) ?? (t ? [taskLine(t), p.status === 'working' && pct ? `${pct}%` : ''].filter(Boolean).join(' · ') : '')
   return (
     <button type="button" className="row row2 tk" disabled={!t} onClick={() => { close(); openOf(t!) }}>
-      {t ? <StatusIcon t={t} time={p.status === 'working' && etaOf(t) ? 'under' : 'none'} /> : <I n="clock" c="c-mute" />}
+      {t && p.status === 'paused' && !pct ? <I n="pause" /> : t ? <StatusIcon t={t} time={p.status === 'working' && etaOf(t) ? 'under' : 'none'} /> : <I n="clock" c="c-mute" />}
       <span className="n">
         <span className="l1">{p.title}</span>
         {line && <span className="l2">{line}</span>}

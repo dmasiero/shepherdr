@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { at, bannerWords, navWords, openPieces, pieceLine, showBanner, statusWords, taskFor, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
+import { at, bannerWords, navWords, openPieces, pieceLine, showBanner, statusWords, type MomentumPiece, type MomentumRun, type MomentumState } from '@shared/momentum-switch.ts'
+import { taskFor } from '../momentum-memory/words.ts'
 
 const NOW = new Date(2026, 11, 16, 15, 30).getTime(), min = 60_000
 const s = (status: MomentumState['status'], x: Partial<MomentumState> = {}): MomentumState => ({ on: status !== 'off', budget: 'normal', status, run: null, since: NOW, awayMinutes: 30, ...x })
@@ -47,7 +48,12 @@ test('words for a time and a piece', () => {
   expect(pieceLine(piece('working'), 65)).toBeNull()
 })
 
-test("a piece's task is found on this machine and on another", () => {
-  const snap = { host: 'mini', tasks: [{ id: 'A-1' }, { id: 'vm:A-1' }] } as any
-  expect([taskFor(snap, 'mini/A-1')?.id, taskFor(snap, 'A-1')?.id, taskFor(snap, 'vm/A-1')?.id, taskFor(snap, 'x/A-1')?.id]).toEqual(['A-1', 'A-1', 'vm:A-1', undefined])
+test("a piece's task is found on this machine, by the name the app shows for it too, and on another", () => {
+  const snap = { host: 'k-1', machines: [{ machine: 'k-1', name: 'mini', here: true }, { machine: 'vm', name: 'vm' }], tasks: [{ id: 'A-1', on: 'k-1' }, { id: 'vm:A-1', on: 'vm' }] } as any
+  expect(['mini/A-1', 'k-1/A-1', 'vm/A-1', 'x/A-1'].map((x) => taskFor(snap, x)?.id)).toEqual(['A-1', 'A-1', 'vm:A-1', undefined])
+})
+
+test('a run whose budget is used says so', () => {
+  expect(statusWords({ state: s('running'), run: { ...run('working'), stoppedBy: 'budget' }, last: null }, NOW).text).toContain('Its budget is used')
+  expect(statusWords({ state: s('running'), run: run('working'), last: null }, NOW).text).not.toContain('budget')
 })

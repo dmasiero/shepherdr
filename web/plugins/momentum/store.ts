@@ -19,7 +19,8 @@ const EVERY = 5000
 let timer: ReturnType<typeof setInterval> | null = null
 
 export async function refresh() {
-  if (data.busy || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
+  // a page out of sight asks once, so it knows when it is looked at; then only while it is seen
+  if (data.busy || (data.now && typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
   const now = (await ask('api/momentum')) as MomentumShown | null
   if (now?.state && !data.busy) put({ now })
 }
