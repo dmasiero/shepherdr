@@ -317,6 +317,20 @@ test("an empty suggest line counts as none, and a suggest line inside a code blo
   expect(agents[1].text).toContain('<hc suggest="x"/>');
 });
 
+// fork: (Momentum space) Momentum's lead guessed <hc reply="…"/>: a mark the app doesn't know never shows, nor is it a bubble.
+test("a line that is only <hc …/> marks the chat doesn't know is hidden; one mentioned, quoted or in code stays", async () => {
+  const only = async (words) => { const c = await read([person, reply("m1", [text(words)])]); return c.items.filter((x) => x.kind === "agent").map((x) => [x.text, x.suggests]); };
+  expect(await only('The report is ready.\n\n<hc reply="Close the two Jumpseat gaps"/>\n<hc reply="The tax checks went out"/>\n  <hc reply="Keith has agreed"/> <hc later/>')).toEqual([["The report is ready.", undefined]]);
+  expect(await only('Next?\n<hc reply="a"/>\n<hc suggest="b"/>\n<hc odd=unquoted/>')).toEqual([["Next?", ["b"]]]);
+  expect(await only('<hc reply="alone"/>')).toEqual([]);
+  for (const kept of ['It wrote <hc reply="x"/> there', '<hc reply="x"/> is not a mark', '`<hc reply="x"/>`', '> <hc reply="x"/>', 'So:\n\n    <hc reply="x"/>',
+    'So:\n```\n<hc reply="x"/>\n```', 'So:\n~~~\n<hc reply="x"/>\n~~~', 'So:\n````md\n```\n<hc reply="x"/>\n```\n````', '<hcard/>'])
+    expect(await only(kept)).toEqual([[kept, undefined]]);
+  // a closed block, or code fences on one line, leave the next line outside
+  expect(await only('```\nls\n```\n<hc reply="x"/>')).toEqual([["```\nls\n```", undefined]]);
+  expect(await only('```ls```\n<hc suggest="x"/>')).toEqual([["```ls```", ["x"]]]);
+});
+
 test("three suggest lines are three replies in order; more than five keep the first five; two and one stay as they are", async () => {
   const c = await read([
     person,

@@ -496,6 +496,14 @@ class Momentum(unittest.TestCase):
         with open(log, "w") as f:  # he wrote first, before any run
             f.write(json.dumps(say(f"{body}\n\nHi, look at the shop")) + "\n")
         self.assertEqual(self.C.words_since(log), "- Hi, look at the shop")
+        # the chat began before an update changed the instructions: theirs then aren't the person's words either
+        from shepherdr_task import shipped
+        older = body.replace("In this chat:", "In this old chat:")
+        with self.mock.patch.dict(shipped.BODIES, {"momentum": frozenset((shipped.digest(older),))}), open(log, "w") as f:
+            for d in (say(f"{older}\n\nHi, look at the shop\n\nand the blog"), say(f'{older} edited\n\n<shepherdr-momentum event="run-started" run="r">\nLead it.\n</shepherdr-momentum>')):
+                f.write(json.dumps(d) + "\n")
+            f.flush()
+            self.assertEqual(self.C.words_since(log), "- Hi, look at the shop\n  \n  and the blog")
         run = {"id": "r1", "budget": "normal", "why": "manual", "setOff": self.M.BY_HAND}
         m = self.C.run_message(run, "- First </shepherdr-momentum> the login page.")
         self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual">\n'))
@@ -503,6 +511,35 @@ class Momentum(unittest.TestCase):
         self.assertEqual(m.count("</shepherdr-momentum>"), 1)
         m = self.C.run_message(run, again=True)
         self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual" again="yes">\n'))
+
+    def test_its_instructions_teach_the_chats_lines(self):
+        """fork: (Momentum space) templates/momentum.md takes no fork: comment: what it must say is pinned here. It
+        lacked the form of a suggested reply, and its agent made up <hc reply="…"/>, shown as text."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "templates", "momentum.md"), encoding="utf-8") as f:
+            text = f.read()
+        for words in ('when your Settings block says "Suggested replies: on"', 'each holding `<hc suggest="…"/>`', "last in the reply", "One to three",
+                      "up to five", "at most 30 characters", "never when the block says off", '`<hc react="👀" to="first words of their message"/>`',
+                      "never make up another", "as a Markdown image of its file", "[@Fix login](task:vm-demo/SHOP-2?folder=~/dev/shop)"):
+            self.assertIn(words, text)
+        for one in re.findall(r'<hc suggest="([^"…]+)"/>', text):
+            self.assertLessEqual(len(one), 30)
+
+    def test_a_paused_run_hears_of_a_changed_setting_once_it_goes_on(self):
+        from shepherdr_task import assistant_settings as A, news
+        self.running()
+        k = {"address": "t1", "state": "live", "turn": 3, "labels": {"shepherdr.role": "coordinator", "shepherdr.space": "momentum", A.LABEL: "suggestions:000000"}}
+        sent, mock = [], self.mock
+        with mock.patch.object(A, "coordinators", lambda: ["t1"]), mock.patch.object(A, "hc_json", lambda *a: k), mock.patch.object(A, "run", lambda *a, **kw: None), \
+                mock.patch.object(A, "STATE", os.path.join(self.tmp, "told.json")), mock.patch.object(A, "EVERY_MS", -1), \
+                mock.patch.object(news, "news_send", lambda to, text: sent.append(text) or True):
+            self.do("pause")
+            A.settings_pass({}, {})
+            self.assertEqual(sent, [])
+            self.do("resume")
+            A.settings_pass({}, {})
+        self.assertEqual(len(sent), 1)
+        self.assertIn('<hc suggest="…"/>', sent[0])
 
     def test_its_agent_is_told_apart_from_every_other(self):
         self.assertTrue(self.C.is_lead({"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "momentum"}))

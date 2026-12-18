@@ -6311,6 +6311,27 @@ class AssistantSettings(unittest.TestCase):
         self.assertEqual(report["settings"], [{"to": "t5", "changed": ["review", "reactions"]}])
         self.assertEqual(self.terminals["t5"]["labels"]["shepherdr.reactions"], "off")
 
+    def test_momentums_own_line_says_how_a_suggested_reply_is_written_and_a_running_chat_hears_it_once(self):
+        """fork: (Momentum space) only its line carries the form: no other Assistant is told anything new."""
+        line = lambda space: next(r["text"] for r in self.aset.rows(space) if r["key"] == "suggestions")  # noqa: E731
+        self.assertIn('last in the reply: <hc suggest="…"/>; shown as bubbles', line("momentum"))
+        for other in ("sp1", None):
+            self.assertNotIn("<hc", line(other))
+        self.assistant("t5", "momentum")
+        self.assertIn('<hc suggest="…"/>', self.line(self.aset.session_note("t5"), "Suggested replies"))
+        # one told before the update: its label has the hash of the line as it was
+        import hashlib
+        was = self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"])
+        was["suggestions"] = hashlib.sha1(line("sp1").encode()).hexdigest()[:6]
+        self.terminals["t5"]["labels"]["shepherdr.settings"] = ",".join(f"{k}:{v}" for k, v in was.items())
+        for _ in range(2):
+            self.write({})
+            self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertRegex(self.sent[0][1], r'^<shepherdr-setting name="suggestions" value="on" [^>]*>Suggested replies is now on .*<hc suggest="…"/>.*</shepherdr-setting>$')
+        self.write({"everywhere": {"agents": {"suggestions": False}}})
+        self.assertEqual(line("momentum"), "off (no suggested replies)")
+
     def test_old_instructions_are_ignored_and_a_told_assistant_hears_once_they_are_gone(self):
         """SHEP-319: Settings › Instructions is gone. A file still holding them (or a stored Autopilot or Tasks-at-once)
         breaks nothing and none of it reaches the block; an Assistant told some before is told once they no longer

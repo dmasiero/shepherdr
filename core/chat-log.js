@@ -235,6 +235,22 @@ function tagOf(line) {
   const t = tagAt(line);
   return t && !t.rest ? t.a : null;
 }
+// fork: (Momentum space) whether a line is only <hc …/> marks (one or more), whatever they say: an agent's made-up one
+// (<hc reply="…"/>) is never shown as text. Four spaces in is a code block, "> " a quote: those are words.
+function onlyMarks(line) {
+  if (!/^ {0,3}<hc\s/.test(line)) return false;
+  if (/^\s*(?:<hc\s[^<>]*\/>\s*)+$/.test(line)) return true;
+  let t = tagAt(line);
+  while (t?.rest) t = tagAt(t.rest);
+  return Boolean(t);
+}
+// fork: (Momentum space) the code block a line leaves open: its fence ("```", "~~~~"), or null outside one
+function fenceAfter(line, open) {
+  const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!m) return open;
+  if (!open) return m[1][0] === "`" && m[2].includes("`") ? null : m[1];
+  return m[1][0] === open[0] && m[1].length >= open.length && !m[2].trim() ? null : open;
+}
 // A message's start, as a reaction names it: its first words, on one line, quotes made curly.
 export function excerpt(text, n = 60) {
   const one = String(text ?? "").replace(/[`*_#>]/g, "").replace(/\s+/g, " ").trim().replace(/"/g, "”");
@@ -1055,11 +1071,11 @@ export class Conversation {
     const out = [];
     // the newest words decide: a suggestion belongs to the reply it ends, never to an earlier block's words
     this.suggestion = null;
-    let fenced = false;
+    let fenced = null; // fork: (Momentum space) the open code block's fence (fenceAfter)
     for (const line of String(text).split("\n")) {
       // The suggestion line: kept for the reply (takeSuggest), never shown. An empty one counts as none; in a code
       // block it is just words.
-      if (line.trim().startsWith("```")) fenced = !fenced;
+      fenced = fenceAfter(line, fenced);
       const sug = !fenced ? tagOf(line) : null;
       if (sug && "suggest" in sug) {
         const one = unattr(sug.suggest).replace(/\s+/g, " ").trim();
@@ -1078,7 +1094,7 @@ export class Conversation {
       }
       const a = tagOf(line);
       // <no-reply> too (an Assistant's answer to task news it has nothing to add to).
-      if (!(a && "no-reply" in a) && !/^<hc\s+no-reply\s*\/>/.test(line.trim()) && !/^<\/?no-reply\b/.test(line.trim())) out.push(line);
+      if (!(a && "no-reply" in a) && !/^<hc\s+no-reply\s*\/>/.test(line.trim()) && !/^<\/?no-reply\b/.test(line.trim())) { if (fenced || !onlyMarks(line)) out.push(line); } // fork: (Momentum space) a mark it doesn't know: hidden
       else if (this.pilot) { this.pilot.quiet = true; if (a?.why) this.pilot.why = unattr(a.why); }
     }
     const said = out.join("\n").trim();
