@@ -7,6 +7,7 @@ before it:
                runs, and the Settings block a task's brief ends with.
   templates    The instructions agents start with: ~/.config/herdr-core/templates, and the built-in
                ones.
+  log_places   fork: how far each agent's session log was read, kept from one tick to the next (FORK.md).
   agents       Live agents: a task's terminals, its status and what its agent last said or asks.
   provider     Provider errors: a turn the model's provider cut off, in a few words.
   sessions     Agent sessions: the Claude Code or Codex session a task's agent runs, so it can

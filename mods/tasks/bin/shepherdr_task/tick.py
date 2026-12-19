@@ -989,4 +989,10 @@ def cmd_tick(args):
         leftover_pass(report)
     except Exception as e:  # never stops the queue
         report["leftovers_error"] = str(e)
+    try:
+        # fork: (Shepherdr rests when idle) how far each agent's log was read: the next tick goes on from there
+        from .agents import keep_places
+        keep_places()
+    except Exception as e:  # never stops the queue
+        report["places_error"] = str(e)
     say(args, report, "; ".join(f"{k}: {v}" for k, v in report.items() if v) or "Nothing to do.")
