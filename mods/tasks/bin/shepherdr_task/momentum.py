@@ -19,6 +19,12 @@ Status: off | waiting | running | paused | limit.
   person taps Start again, and no absence does it for them. Never another agent instead.
 - paused: the person's Pause all. Each agent was stopped as their Stop does (files and conversation kept); their Resume
   or their next absence carries them on.
+
+fork: (Off lets running work finish) switched off while a run is on, the run finishes: run["finishing"] (since when) is set and the status
+stays. The pieces at work go on, none starts any more (one still queued is taken back), the lead is told and writes its
+report, then the run ends at off. Switched on again before that, it goes on as a normal run. Paused or at a limit it
+stays so: nothing is at work, the person's Resume or Start again still carries on what was cut short, and no more.
+Stop run ("stop") is the other one: every agent stopped at once, the run over, the switch off.
 Agent-hours are Momentum's own count: the time its pieces' agents were seen working. No plan's usage is ever read.
 """
 import contextlib
@@ -43,10 +49,18 @@ RUN_NOW = "run now"            # the why of the person's own start ("away" is th
 BY_HAND = "Set off by: the person tapped Run now, so they may be around while it runs. Everything else is as written: the same budget, the same rules."
 WRAP_UP = ("From Momentum, not typed by the person: this run's budget of working time is used up. Wrap up now: finish or undo the "
            "step you are on, commit what is good, and hand it in with your usual ready, saying plainly what is left. Start nothing new.")
+# fork: (Off lets running work finish) what the lead hears of the switch, while its run goes on; in a tag, so never as the person's words
+SWITCHED_OFF = ('<shepherdr-news event="switched-off">The person turned Momentum\'s switch off. The pieces at work go on and finish, but start '
+                "nothing new: no more pieces in this run, and one still waiting for a free place doesn't start. Once they are ready, stopped or "
+                "wait for the person, write and hand in your report as usual; that ends the run. If no piece was started at all, write no "
+                "report: say so in one line and end your turn.</shepherdr-news>")
+SWITCHED_ON = ('<shepherdr-news event="switched-on">The person turned Momentum\'s switch on again before this run ended: it goes on as a normal '
+               "run, with the budget and the rules it had. You may start pieces again.</shepherdr-news>")
 NAME = "Momentum"
 LOOK_AWAY_MS = 60 * 1000       # how often a piece on another machine is looked at
 MOST_BETWEEN_MS = 2 * 60 * 1000  # a longer gap between two looks (asleep, restarted) counts as this much work at most
 QUIET_MS = 30 * 60 * 1000      # nothing at work and a lead that only waits: the run is over after this
+OFF_QUIET_MS = 2 * 60 * 1000   # the same, once switched off with no piece ever started
 CALL_S = 90
 PROVIDER_STOPS = ("Rate limited", "Signed out", "Provider refused it")
 CARRY_ON_MS = 10 * 60 * 1000   # fork: (Shepherdr review, part two) how long an absence goes on trying to carry a paused run on, once a minute
@@ -392,6 +406,8 @@ def carry_on(away=False, again=False):
         if not (st["status"] == "limit" or st.get("limit") if again else st["status"] == "paused") or (away and not st["on"]):
             raise Fail("There is nothing to start again." if again else "Momentum isn't paused.")
         xs = [x for x in everyone(run) if x.get("held") or (again and x.get("status") == "limit")] if run else []
+        if run and run.get("finishing"):  # fork: (Off lets running work finish) one that never began stays in To do: the switch is off
+            xs = [x for x in xs if x.get("held") != "queued"]
         if not xs:  # nothing was cut short: the next absence, or Run now, starts a new run
             st.pop("limit", None)
             if run and any(x.get("status") in ("working", "needs", "starting") for x in everyone(run)) and not run.get("ended"):
@@ -437,15 +453,60 @@ def set_schedule_kept(live=True):
 
 
 def switch(on):
+    """The switch itself. fork: (Off lets running work finish) off never stops what is at work: that is stop_run()."""
     if on:
         if state()["on"]:
             return []
         set_schedule_kept()
+        back = []
         with changing() as (st, run):
             st["on"] = True
             if not run or run.get("ended") and st["status"] != "limit":  # a run started by hand goes on as it is
                 put(st, "limit" if st.get("limit") else "waiting")
+            elif run.pop("finishing", None):  # it goes on as a normal run
+                put(st, st["status"])
+                if not run.get("ended"):
+                    run["tell"] = (run.get("tell") or []) + [SWITCHED_ON]
+                if st["status"] == "running" and not run.get("wrapped"):
+                    back = [x for x in run["pieces"] if x.get("held") == "queued"]  # paused, at a limit: Resume or Start again does it
+        return start_queued(back)
+    with changing() as (st, run):
+        begun = run and not (chat.is_chat(run.get("lead")) and run["lead"]["status"] == "starting")
+        if begun and st["status"] in ("running", "paused", "limit"):
+            st["on"], st["kept"] = False, now()  # they were just asked: no banner about this run any more
+            put(st, st["status"])  # a round looking right now looks again
+            st.pop("carryOn", None)
+            if not run.get("finishing"):
+                run["finishing"] = now()
+                if not run.get("ended"):
+                    run["tell"] = (run.get("tell") or []) + [SWITCHED_OFF]
+            waits = [x for x in run["pieces"] if x["status"] == "queued" and not x.get("held")]
+        else:
+            begun = False
+    if not begun:
+        return stop_run()  # none is on, or its lead hasn't started: nothing is at work, and nothing will be
+    set_schedule_kept(False)
+    if waits:
+        halt(waits, only_queued=True)  # one that can't be reached now: the next rounds try again
+    return []
+
+
+def start_queued(xs):
+    """The ones taken back while the run was only finishing start again: the ones it couldn't, in words."""
+    if not xs:
         return []
+    done = each(xs, lambda x: tell_task(x, "start"))
+    with changing() as (_, run):
+        for x, got in done:
+            for p in everyone(run) if run else []:
+                if same(p, x) and not isinstance(got, Fail):
+                    p.pop("held", None)
+                    p["status"], p["lookedAt"] = "queued" if got.get("queued") else "working", now()
+    return failed_words([(x, e) for x, e in done if isinstance(e, Fail)])
+
+
+def stop_run():
+    """fork: (Off lets running work finish) the person's Stop run: each one at work stopped at once, the run over, the switch off."""
     with changing() as (st, run):
         st["on"] = False  # a limit stays: switching off and on is no way past it
         st.pop("carryOn", None)
@@ -534,6 +595,8 @@ def piece(args):
             raise Fail({"paused": "Momentum is paused: start nothing new.", "off": "Momentum is off: start nothing new.",
                         "limit": "A plan's limit was reached: start nothing new until the person taps Start again. Never use another agent "
                                  "instead. Let what still works finish, then write the report."}.get(st["status"], "No run is on."))
+        if run.get("finishing"):
+            raise Fail("The person turned Momentum off: start nothing new in this run. Let the ones at work finish, then write the report.")
         why = over_budget(run)
         if why:
             raise Fail(f"Not started: {why}. Let the ones at work finish, then write the report.")
@@ -553,15 +616,16 @@ def piece(args):
                         p.update(fields)
                     break
             if mine is run:
-                return st["status"]
+                return "finishing" if st["status"] == "running" and run.get("finishing") else st["status"]
             if mine:
                 _write(run_path(rid), mine)
             return "off"
     def stop_if(after, x):
-        """The person paused it, or switched it off (or a limit came), while this one was starting: it stops with the rest."""
-        if after not in ("paused", "off", "limit"):
+        """The person paused or stopped it (or a limit came) while this one was starting: it stops with the rest. Only
+        switched off: it counts as at work and finishes, unless it still waits for a free place."""
+        if after == "finishing" and x["status"] != "queued" or after not in ("paused", "off", "limit", "finishing"):
             return
-        halt([x], only_queued=after == "limit")
+        halt([x], only_queued=after in ("limit", "finishing"))
         if after == "off":
             record({"status": "paused"})  # its run is over: halt marks the current one's pieces only
     pick = [*(["--agent", args.agent] if args.agent else []), *(["--model", args.model] if args.model else [])]
@@ -717,6 +781,8 @@ def momentum_pass(report=None):
                 run["pieces"].remove(p)  # not even its task was there
         if st["status"] == "limit" or run.get("wrapped"):  # or its hours are used: one still queued starts no more
             hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
+        if run.get("finishing"):  # fork: (Off lets running work finish) nor does one once the switch is off
+            hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
         # over: the lead has handed in (or stopped) and no piece is at work or about to be
         busy = [p for p in run["pieces"] if p["status"] in ("working", "starting") or (p["status"] == "queued" and not p.get("held"))]
         lead = (run.get("lead") or {}).get("status")
@@ -730,8 +796,10 @@ def momentum_pass(report=None):
             run.pop("goneSince", None)
         elif not run.get("goneSince"):
             run["goneSince"] = at
+        # fork: (Off lets running work finish) switched off before it started a piece, and told so: there is no report to wait for
+        quiet = OFF_QUIET_MS if run.get("finishing") and not run["pieces"] and not run.get("tell") else QUIET_MS
         back = lead == "stopped" and run.get("goneSince") and at - run["goneSince"] <= chat.GONE_MS
-        if not busy and not back and (lead in ("ready", "done", "stopped", "paused", "limit") or at - run.get("quietSince", at) > QUIET_MS):
+        if not busy and not back and (lead in ("ready", "done", "stopped", "paused", "limit") or at - run.get("quietSince", at) > quiet):
             if run["lead"]["status"] == "stopped":
                 run["error"] = next((str(v.get("stopped_why")) for x, v in looks if same(x, run["lead"]) and isinstance(v, dict) and v.get("stopped_why")), "its agent stopped")
             end_run(st, run)
@@ -750,8 +818,17 @@ def momentum_pass(report=None):
 def tell_lead(rid, lead, lines):
     """Other machines' pieces' news to the lead, as news.py tells it of the ones here: only while it is idle, else next time."""
     from .news import news_send
-    k = chat.terminal(lead)
-    if k and news_send(k["address"], "\n".join(lines)):
+    if lead.get("status") == "limit":
+        return  # fork: (Off lets running work finish) nothing is sent to an agent its provider refuses: after Start again
+    if chat.is_chat(lead):
+        k = chat.terminal(lead)
+        sent = bool(k) and news_send(k["address"], "\n".join(lines))
+    else:  # an old run's lead is a task
+        try:
+            sent = bool(tell_task(lead, "reply", "\n".join(lines), "--auto"))
+        except Fail:
+            sent = False
+    if sent:
         with changing() as (_, run):
             if run and run["id"] == rid:
                 run["tell"] = (run.get("tell") or [])[len(lines):]
@@ -761,7 +838,7 @@ def tell_lead(rid, lead, lines):
 
 # ---- the command ------------------------------------------------------------------------------------------
 
-PERSON = {"on", "off", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"}
+PERSON = {"on", "off", "stop", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"}
 
 
 def shown():
@@ -792,6 +869,8 @@ def cmd_momentum(args):
     failed = []
     if what in ("on", "off"):
         failed = switch(what == "on")
+    elif what == "stop":
+        failed = stop_run()
     elif what == "run-now":
         failed = run_now()
     elif what == "pause":
@@ -805,4 +884,5 @@ def cmd_momentum(args):
     elif what == "keep":
         keep()
     v = {**shown(), **({"failed": failed} if failed else {})}
-    say(args, v, f"Momentum: {v['state']['status']}." + "".join(f"\n{x['title']}: {x['why']}" for x in failed))
+    rest = " The switch is off: what is at work finishes, nothing new starts." if what == "off" and v["state"]["status"] == "running" else ""
+    say(args, v, f"Momentum: {v['state']['status']}.{rest}" + "".join(f"\n{x['title']}: {x['why']}" for x in failed))

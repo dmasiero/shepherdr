@@ -89,6 +89,7 @@ export function stopWords(r: Run): string {
   if (r.stoppedBy === 'limit') return 'The run stopped because a task hit its plan limit. Nothing new starts until you tap Start again.'
   if (r.stoppedBy === 'paused') return 'The run stopped because you paused it. The tasks keep what they have.'
   if (r.stoppedBy === 'back') return 'The run stopped because you came back.'
+  if (r.ended && r.finishing) return 'You turned Momentum off during this run: its tasks finished, and no more started.' // fork: (Off lets running work finish)
   return r.ended ? 'The run stopped because it had nothing left to do.' : 'The run is still going.'
 }
 

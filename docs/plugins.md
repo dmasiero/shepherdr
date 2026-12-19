@@ -23,7 +23,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | back | yes | Back to the last task (an experiment): ⌥\` (Alt+\`) flips between the last two tasks or chats you looked at, across spaces; ⌥⇧\` lists the recent ones. Kept on this device only | Neither key |
 | tiles | yes | Task tiles on desktop (an experiment): up to three task chats side by side in the Tasks pane ([below](#task-tiles)) | One task at a time, no Open beside or its keys |
 | onebox | yes | One box for the tiles (an experiment): with two or more task chats side by side, one message box under the space's chat writes to whichever you choose ([below](#one-box-for-the-tiles)) | Every tile has its own box |
-| momentum | yes | Momentum (an experiment): a switch in the top bar and a space of its own under Everything. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no space, no page in Settings. A run already on goes on: switch Momentum off first |
+| momentum | yes | Momentum (an experiment): a switch in the top bar and a space of its own under Everything. On, it starts a few pieces of work once you have been away 30 minutes, within a budget, and shows them when you are back ([below](#momentum)) | No switch, no space, no page in Settings. A run already on goes on: switch Momentum off first, or tap Stop run to end it at once |
 | momentum-memory | yes | Momentum's memory and its runs' reports ([below](#momentums-memory)) | No memory page, no run report; runs and calls go on |
 | recaps | yes | Recap in a chat's menu and the palette: a short recap, asked only when you pick it | No Recap row (an agent's own recaps still show) |
 | files | yes, off until switched on | Files: the shown space's folder as a tree, on its machine ([below](#files)) | No Files button, pane or bar item |
@@ -139,7 +139,7 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   Resume or Start again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts,
   Files and Changes.
 - Run now, in the menu, in Settings › Momentum and in the palette ("Run Momentum now"), starts one run at once: the same
-  run as an absence starts. With the switch off it does that one run and leaves the switch off; Stop run ends it. It isn't
+  run as an absence starts. With the switch off it does that one run and leaves the switch off; Stop run ends it at once. It isn't
   offered while a run is on or paused, or after a plan's limit, and only you can do it, never an agent. The banner doesn't
   ask about a run you started, unless you were away long enough since to have started one (switch on). The next absence
   after it starts a run as before.
@@ -162,9 +162,16 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   starts and the pieces at work are told to wrap up.
 - When a piece stops at its plan's limit, nothing new starts until you tap Start again, also after switching off
   and on. It never moves to another agent.
+- Switching off while a run is on stops nothing: the pieces at work finish, no new one starts (one still waiting for a
+  free place goes back to To do), the report comes, then Momentum rests at Off. The top bar says how many are finishing.
+  On again before that: the same run goes on as a normal one.
+- Stop run, there whenever the switch is off and a run is on, ends it at once: every agent stops, files and
+  conversation are kept, and no report comes.
+- Switched off while paused or at a plan's limit, the run stays as it is: Resume or Start again finishes what had begun,
+  and starts nothing new; Stop run ends it. Nothing carries it on by itself.
 - Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
-  or your next absence, carries on. Switching off stops them too, and ends the run.
-- From a terminal: `shepherdr-task momentum show|on|off|run-now|pause|resume|budget|away`.
+  or your next absence (switch on), carries on.
+- From a terminal: `shepherdr-task momentum show|on|off|stop|run-now|pause|resume|budget|away`.
 - Kept in Shepherdr's data folder under `momentum/`: `state.json`, `runs/<id>.json`, `chat.json` (its chat's
   conversations) and `space/` (its folder, with `notes.md`).
 

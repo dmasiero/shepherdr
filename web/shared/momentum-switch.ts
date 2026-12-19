@@ -15,6 +15,8 @@ export interface MomentumPiece {
   status: 'starting' | 'queued' | 'working' | 'needs' | 'paused' | 'limit' | 'stopped' | 'ready' | 'done'
   hours: number
   folder?: string
+  /** what a pause (or the switch going off) did to it: "queued" never began, and is back in To do */
+  held?: 'stopped' | 'queued'
 }
 
 export interface MomentumRun {
@@ -30,6 +32,8 @@ export interface MomentumRun {
   /** chat: led from Momentum's space; else the task that led it, before 2026-12-18 */
   lead?: { task: string; status: string; chat?: string | boolean }
   error?: string
+  /** fork: (Off lets running work finish) since when it only finishes: the switch went off while it was on */
+  finishing?: number
 }
 
 export interface MomentumState {
@@ -67,6 +71,27 @@ export const showBanner = (s: MomentumState) => !!s.awayAt && (s.status === 'run
 /** Run now is offered: nothing runs or is paused, and no limit waits for Start again (momentum.py cant_run refuses too) */
 export const canRun = (s: MomentumState) => (s.status === 'off' || s.status === 'waiting') && !s.limit
 
+/* ---------- fork: (Off lets running work finish) ---------- */
+type Now = Pick<MomentumShown, 'state' | 'run'>
+/** switched off while its run was on: the tasks at work finish, nothing new starts, then it rests at Off */
+export const finishing = ({ state: s, run }: Now) => !s.on && s.status === 'running' && !!run?.finishing
+/** how many the bar and its sign count: the ones still to finish once switched off, else every one not handed in */
+export const counted = (now: Now) => (finishing(now) ? now.run!.pieces.filter((p) => p.status === 'working' || p.status === 'starting').length : openPieces(now.run).length)
+/** the words in the top bar, to the left of the switch */
+export function barWords(now: Now): string {
+  const n = counted(now)
+  if (finishing(now)) return n ? `${n} finishing, then Off` : 'Finishing, then Off'
+  return `${navWords(now.state)}${now.state.status === 'running' && n ? ` ${n}` : ''}`
+}
+/** said after the switch went off */
+export function offWords(now: Now): string {
+  const n = counted(now)
+  if (finishing(now)) return n ? `Momentum is off. ${tasks(n)} ${n === 1 ? 'finishes' : 'finish'}, nothing new starts.` : 'Momentum is off. Its run wraps up, nothing new starts.'
+  if (now.state.status === 'paused') return 'Momentum is off. Its run stays paused.'
+  if (now.state.status === 'limit') return 'Momentum is off. Its run stays stopped.'
+  return 'Momentum is off'
+}
+
 const tasks = (n: number) => `${n} ${n === 1 ? 'task' : 'tasks'}`
 export function bannerWords(s: MomentumState, run: MomentumRun | null): string {
   const n = openPieces(run).length
@@ -100,10 +125,15 @@ export function statusWords({ state: s, run, last }: Pick<MomentumShown, 'state'
       title: 'Waiting for you to be away',
       text: `Starts after ${awayWords(s.awayMinutes)} without you.${early ? early : last?.ended ? ` The last run ended ${at(last.ended, now)}, with ${pieces(last.pieces.length)}.` : ''}`,
     }
+  if (finishing({ state: s, run })) {
+    const n = counted({ state: s, run })
+    if (n) return { title: `Off, ${tasks(n)} finishing`, text: `${n === 1 ? 'It finishes what it is' : 'They finish what they are'} on, then you get the report. Nothing new starts.` }
+    return run!.pieces.length ? { title: 'Off, its report comes next', text: 'No task is at work any more. Nothing new starts.' } : { title: 'Off, wrapping up', text: 'No task had started yet, and nothing new starts.' }
+  }
   if (s.status === 'running') return { title: openPieces(run).length ? `Running ${tasks(openPieces(run).length)}` : 'Choosing what to work on', text: `Started ${at(run?.started ?? s.since, now)}${run?.why === 'away' ? `, once you had been away ${awayWords(s.awayMinutes)}` : ''}.${run?.stoppedBy === 'budget' ? ' Its budget is used: nothing new starts, and the tasks at work wrap up.' : ''}${s.on ? '' : ' The switch is off, so nothing starts by itself after it.'}` }
   if (s.status === 'paused') {
     const n = openPieces(run).length
-    return { title: 'Paused', text: `${n ? `${tasks(n)} stopped where ${n === 1 ? 'it was. It carries' : 'they were. They carry'}` : 'It carries'} on ${s.on ? "the next time you're away, or now" : 'when you tap Resume'}.` }
+    return { title: 'Paused', text: `${n ? `${tasks(n)} stopped where ${n === 1 ? 'it was. It carries' : 'they were. They carry'}` : 'It carries'} on ${s.on ? "the next time you're away, or now" : 'when you tap Resume'}.${run?.finishing ? ' Nothing new starts.' : ''}` }
   }
   const l = s.limit, codex = l?.agent === 'codex'
   if (l && !l.plan) return { title: 'Stopped by its provider', text: `“${l.title}” was refused ${at(l.at, now)}${l.why ? `: ${l.why.replace(/\.$/, '')}` : ''}. Nothing new starts until you tap Start again.` }
@@ -117,6 +147,7 @@ export const when = (ms: number, now = Date.now()) => { const w = at(ms, now).re
 export function pieceLine(p: MomentumPiece, pct?: number | null): string | null {
   if (p.status === 'starting') return 'Starting'
   if (p.status === 'queued') return 'Waits for a free place'
+  if (p.status === 'paused' && p.held === 'queued') return 'Not started'
   if (p.status === 'paused') return pct ? `Paused at ${pct}%, work kept` : 'Paused, work kept'
   if (p.status === 'limit') return 'Stopped at its limit, work kept'
   return null

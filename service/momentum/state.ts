@@ -54,12 +54,15 @@ export function pieces(): Map<string, string> {
 /** Whether a run is at work now (its row says so) */
 export const atWork = () => { const s = shown(); return s.state.status === "running" && !!s.run && !s.run.ended; };
 
-const ACTIONS = new Set(["on", "off", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"]);
+const ACTIONS = new Set(["on", "off", "stop", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"]);
 
-/** A tap as shepherdr-task's arguments, or null for one it doesn't know. */
-export function argsOf(body: any): string[] | null {
+/** A tap as shepherdr-task's arguments, or null for one it doesn't know. now: the switch as it is.
+ *  fork: (Off lets running work finish) "off" lets a run finish, "stop" ends it at once. A page from before that (no finish: true) sends
+ *  "off" for both: with the switch off already it can only be its Stop run. */
+export function argsOf(body: any, now?: Pick<MomentumState, "on" | "status">): string[] | null {
   const a = body?.action;
   if (typeof a !== "string" || !ACTIONS.has(a)) return null;
+  if (a === "off" && body.finish !== true && now && !now.on && ["running", "paused", "limit"].includes(now.status)) return ["momentum", "stop"];
   if (a === "budget") return typeof body.budget === "string" && Object.hasOwn(BUDGETS, body.budget) ? ["momentum", a, body.budget] : null;
   if (a === "away") return [15, 30, 60].includes(body.minutes) ? ["momentum", a, String(body.minutes)] : null;
   return ["momentum", a];
@@ -70,7 +73,7 @@ type Ran = { code: number; stdout: string; stderr: string };
 export async function momentumRoute(req: Request, task: (args: string[]) => Promise<Ran>): Promise<Response> {
   if (req.method === "GET") return Response.json(shown());
   if (req.method !== "POST") return Response.json({ error: "GET or POST" }, { status: 405 });
-  const args = argsOf(await req.json().catch(() => null));
+  const args = argsOf(await req.json().catch(() => null), shown().state);
   if (!args) return Response.json({ error: "Momentum doesn't know that." }, { status: 400 });
   const r = await task([...args, "--json"]);
   let out: any = null;

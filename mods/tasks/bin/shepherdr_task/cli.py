@@ -613,9 +613,9 @@ def main():
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=analytics.cmd_analytics)
     # fork: (Momentum switch and runs)
-    c = sub.add_parser("momentum", help="Momentum's switch and its runs (show; the person's: on, off, run-now, pause, resume, start-again, budget, away, "
+    c = sub.add_parser("momentum", help="Momentum's switch and its runs (show; the person's: on, off (what is at work finishes), stop (at once), run-now, pause, resume, start-again, budget, away, "
                        "keep; its lead's: piece, report)")
-    c.add_argument("what", nargs="?", default="show", choices=["show", "on", "off", "run-now", "pause", "resume", "start-again", "budget", "away", "keep", "piece", "page", "report"])
+    c.add_argument("what", nargs="?", default="show", choices=["show", "on", "off", "stop", "run-now", "pause", "resume", "start-again", "budget", "away", "keep", "piece", "page", "report"])
     c.add_argument("title", nargs="?", help="piece: its title; report: the report's artifact id (the run ends once its pieces rest); budget: light or normal; away: 15, 30 or 60 minutes")
     c.add_argument("--kind", help="piece: focus or housekeeper")
     c.add_argument("--focus", help="piece: the focus it is for, its id in memory.json")
