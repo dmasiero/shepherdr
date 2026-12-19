@@ -13111,6 +13111,39 @@ class AwaySchedules(unittest.TestCase):
             at = t0 + minutes * 60000
             self.assertIs(away.due(a, away.last_seen(cache, at, True, gone), at), fired)
 
+    def test_an_error_inside_the_check_starts_nothing_that_round(self):
+        """fork: (Four Shepherdr suspicions) the person is in the app another machine serves, this machine's own record is
+        hours old. A check that breaks (no thread to ask with) knows nothing: read by this machine's record alone, the
+        schedule fired while they were there. It waits for a round that knows."""
+        import threading
+        from shepherdr_task import analytics, home
+        H, t0, au, mock = self.H, self.t0, self.au, self.mock
+        self.clock = t0
+        os.makedirs(au.STORE, exist_ok=True)
+        self.auto("add", title="While I'm out", prompt="x", when="away 6h")
+        self.A.record("message.sent", at=t0 + 60000, chat="c1", how="typed")
+        there = {"t": t0 + 7 * H}
+        for p in (mock.patch.object(au, "SEEN", os.path.join(self.tmp, ".seen.json")), mock.patch.object(home, "home_pass", lambda r: None),
+                  mock.patch.object(analytics, "_others", lambda: ["main"]), mock.patch.object(analytics, "_theirs", lambda m, argv: dict(there)),
+                  *(mock.patch.object(au, n, lambda *a, **k: None) for n in (
+                      "stopped_pass", "archive_pass", "news_pass", "end_done_pass", "memory_guard", "lost_logs_pass", "cli_check_pass", "machines_pass"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+        def look(at, broken=False):
+            self.clock = at
+            report, start = {"started": [], "done": [], "attention": [], "fired": []}, threading.Thread.start
+            def no(t):
+                raise RuntimeError("can't start new thread")
+            with mock.patch.object(threading.Thread, "start", no if broken else start):
+                au.one_pass(report)
+            return [f["why"] for f in report["fired"]]
+        self.assertEqual(look(t0 + 7 * H + 60000), [])
+        self.assertEqual(look(t0 + 7 * H + 5 * 60000, broken=True), [], "they are in the app on the other machine")
+        self.assertEqual(look(t0 + 7 * H + 8 * 60000), [])
+        self.assertEqual(look(t0 + 13 * H + 60000), ["away"])  # away for real: it still fires, once
+        self.assertEqual(look(t0 + 13 * H + 5 * 60000), [])
+
     def test_last_answers_for_another_machine(self):
         self.A.record("message.sent", at=self.t0, chat="c1", how="typed")
         out = self.io.StringIO()
