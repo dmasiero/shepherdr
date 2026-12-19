@@ -541,6 +541,7 @@ BODIES = {
         "f5c145253fd2ff0a8ba0",
     )),
     "momentum": frozenset((
+        "822f2276e4a379b6c689",
         "e8637f198e0a4ead1e63",
         "fe50b7874ceee9a3fec9",
     )),

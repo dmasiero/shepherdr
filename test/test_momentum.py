@@ -492,6 +492,7 @@ class Momentum(unittest.TestCase):
         self.assertEqual((self.round(self.clock + 9 * H), len(self.opened), len(said), self.spoken("stop")), ([], 1, 1, []))
 
     def test_the_next_absence_starts_nothing_while_it_finishes(self):
+        self.told()
         rid = self.running()
         self.piece()
         self.do("off")
@@ -509,6 +510,7 @@ class Momentum(unittest.TestCase):
         self.assertEqual(([x[1] for x in self.spoken("stop")], self.hc), ([a], [("interrupt", "t1")]))
 
     def test_a_piece_starting_as_it_goes_off_finishes(self):
+        self.told()
         for late in (False, True):
             with self.subTest(late=late):
                 if self.st != "off":
