@@ -1029,6 +1029,7 @@ def background_jobs(log):
             chunk = chunk[nl + 1:] if nl >= 0 else b""
         end = chunk.rfind(b"\n") + 1  # a last line still being written waits for its end
         c["offset"] += end
+        c["mark"] = log_places.mark(log, c["offset"])  # fork: (Shepherdr fixes, one merge) of what was read, not of what is there later
         _bg_scan(chunk[:end].decode("utf-8", "replace").split("\n"), c)
     # #1270: a Monitor past its own timeout has ended, its notice or not
     until = c.get("until") or {}

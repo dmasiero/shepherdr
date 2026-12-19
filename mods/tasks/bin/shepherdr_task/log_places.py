@@ -43,10 +43,15 @@ def _kept():
     return _read["logs"]
 
 
-def _mark(log, offset):
-    with open(log, "rb") as f:
-        f.seek(max(0, offset - BEFORE))
-        return hashlib.sha1(f.read(min(offset, BEFORE))).hexdigest()
+def mark(log, offset):
+    """The bytes just before a place, as one word; None when the log can't be read. Taken as the log is read: at the
+    tick's end it could be another log's, written over this one meanwhile."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, offset - BEFORE))
+            return hashlib.sha1(f.read(min(offset, BEFORE))).hexdigest()
+    except OSError:
+        return None
 
 
 def _plain(seen):
@@ -61,7 +66,7 @@ def recall(log, st, version):
         if not version or r["version"] != version:
             return None
         seen = json.loads(r["seen"])
-        if seen["ino"] != st.st_ino or st.st_size < seen["offset"] or _mark(log, seen["offset"]) != r["mark"]:
+        if seen["ino"] != st.st_ino or st.st_size < seen["offset"] or not seen["mark"] or mark(log, seen["offset"]) != seen["mark"]:
             return None
         seen["open"] = {k: tuple(v) for k, v in seen["open"].items()}
         return seen
@@ -84,9 +89,9 @@ def keep(cache, version):
                 new[log] = r
                 continue
             # only what comes back exactly as it was (a key that isn't text wouldn't)
-            if seen.get("cut") or len(text) > BIGGEST or json.loads(text) != _plain(seen):
+            if seen.get("cut") or not seen.get("mark") or len(text) > BIGGEST or json.loads(text) != _plain(seen):
                 continue
-            new[log] = {"version": version, "mark": _mark(log, seen["offset"]), "at": at, "seen": text}
+            new[log] = {"version": version, "at": at, "seen": text}
         except (OSError, ValueError, TypeError):
             continue
     if all(old.get(log) is r for log, r in new.items()):
