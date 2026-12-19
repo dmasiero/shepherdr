@@ -965,6 +965,21 @@ class Momentum(unittest.TestCase):
         self.do("run-now")
         self.assertEqual(self.opened[-1][1], "- Skip the blog today.")
 
+    def test_stop_run_while_a_resume_is_under_way_stops_the_ones_it_reached(self):
+        self.running()
+        a = self.piece()["task"].split("/")[1]
+        self.do("pause")
+        was, done = self.call, []
+
+        def call(m, argv):
+            if argv[0] == "reply" and not done:
+                done.append(1)
+                self.do("stop")  # it reads paused still, so this stops nothing there
+            return was(m, argv)
+        with self.mock.patch.object(self.M, "call", call):
+            self.do("resume")
+        self.assertEqual((self.st, self.tasks[a].get("stopped_by"), self.lead["status"]["state"]), ("off", "you", "idle"))
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)
