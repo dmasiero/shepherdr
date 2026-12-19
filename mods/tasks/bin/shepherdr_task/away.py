@@ -24,6 +24,7 @@ SAID = [r"(?:(?:when(?:ever)?|once|after|if) )?(?:i'?ve|i have|you'?ve|you have|
         r"(?:after being away|away|idle) (?:for )?(\d+) ?" + UNITS]
 MAX_MINUTES = 30 * 24 * 60
 LOOK_MS = 2 * 60 * 1000  # how often other machines are asked for their newest own event
+UNSURE = "unsure"  # fork: (Four Shepherdr suspicions) the check itself broke: nothing is known this round, so no away schedule fires in it
 
 
 def parse_away(text):
