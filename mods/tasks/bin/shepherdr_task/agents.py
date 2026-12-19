@@ -6,6 +6,7 @@ import os
 import re
 import time
 
+from . import log_places  # fork: (Shepherdr rests when idle)
 from .base import hc_json, HOME, now, RANK, SHELLS, run
 
 
@@ -951,6 +952,7 @@ WAITS_ON_PERSON_ANY = re.compile(
     r"confirm\w*|bestätig\w*|freigabe|подтвержд\w*|одобр\w*|decis\w*|décision|entscheid\w*|решени\w*|"
     r"respuesta|resposta|réponse|antwort\w*|ответ\w*)\b", re.I)
 _bg_cache = {}
+_reader = {}  # fork: (Shepherdr rests when idle) _reader_version()
 
 
 def says_it_waits(text):
@@ -979,6 +981,22 @@ def _text(x):
     return ""
 
 
+def _reader_version():
+    """fork: (Shepherdr rests when idle) this file's code: what it kept of a log (log_places.py) counts for the same code
+    only. None when it can't be read: nothing is kept then."""
+    if "version" not in _reader:
+        try:
+            _reader["version"] = log_places.reader_version(__loader__.get_source(__name__))
+        except Exception:
+            _reader["version"] = None
+    return _reader["version"]
+
+
+def keep_places():
+    """fork: (Shepherdr rests when idle) the tick's last step: how far it read each log, for the next tick."""
+    return log_places.keep(_bg_cache, _reader_version())
+
+
 def background_jobs(log):
     """(running, last_ended): its agent's background jobs still running by its session log ({id:
     started ms}), and when the last one ended (ms, or 0). Read as the log grows: only what was
@@ -989,6 +1007,10 @@ def background_jobs(log):
     except (OSError, TypeError):
         return {}, 0
     c = _bg_cache.get(log)
+    if not c:  # fork: (Shepherdr rests when idle) where the last tick's process got to, not its start again
+        c = log_places.recall(log, st, _reader_version())
+        if c:
+            _bg_cache[log] = c
     if not c or c["ino"] != st.st_ino or st.st_size < c["offset"]:
         c = {"ino": st.st_ino, "offset": max(0, st.st_size - BG_LOG_BYTES), "running": {}, "ended": 0, "calls": {}, "cells": {}, "cut": True}
         _bg_cache[log] = c
