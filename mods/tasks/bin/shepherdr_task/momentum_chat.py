@@ -173,15 +173,42 @@ def own_words(w):
     return w
 
 
+def person_lines(log):
+    """fork: (Four Shepherdr suspicions) everything written to its agent in this conversation, the whole log, a line at a
+    time (agents.log_tail reads its newest 256 KB, which a long answer fills); a message Claude Code took in while it
+    answered too, logged as a queued_command."""
+    from .agents import from_person
+    try:
+        f = open(log, "rb") if log else None
+    except OSError:
+        f = None
+    if not f:
+        return
+    with f:
+        for raw in f:
+            if not any(x in raw for x in (b'"user"', b'"user_message"', b'"queued_command"')):
+                continue
+            try:
+                d = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue  # still being written
+            if not isinstance(d, dict):
+                continue
+            a = d.get("attachment")
+            if d.get("type") == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command":
+                if d.get("isSidechain") or a.get("commandMode") != "prompt" or (a.get("origin") or {}).get("kind", "human") != "human":
+                    continue
+                d = {"type": "user", "message": {"content": a.get("prompt")}}
+            w = from_person(d)
+            if w:
+                yield w
+
+
 def words_since(log):
     """What the person wrote in this conversation, oldest first: Shepherdr's own messages (the run's start, news) and
     the instructions left out."""
-    from .agents import from_person, log_tail
     out = []
-    for d in log_tail(log) if log else []:
-        w = from_person(d)
-        if not w:
-            continue
+    for w in person_lines(log):
         w = own_words(w.strip())  # he wrote first: his words follow the instructions
         w = re.sub(r"<(shepherdr-[\w-]+)\b[^>]*>[\s\S]*?</\1\s*>|<system-reminder>[\s\S]*?</system-reminder>|<hc\b[^>]*/>", "", w).strip()
         if not w or w.startswith("<") or w == CARRY_ON or (out and out[-1] == w):
