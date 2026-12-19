@@ -153,7 +153,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   in their own spaces. They end Ready; nothing is merged.
 - Write there what matters next, during a run or between two: the next run takes it up. Talking never starts a run.
 - Each run starts a new conversation, so a long chat never wears out. The earlier runs stay above it, and the new one
-  gets the memory, the journal, its own notes and what you wrote since the last run. While the chat is in the middle of
+  gets the memory, the journal, its own notes and what you wrote since the last run, also when the chat's terminal was
+  closed or the machine restarted meanwhile. While the chat is in the middle of
   an answer, a run waits for it (30 minutes at most).
 - The space's menu has the Alignment Call, the memory, the last run, Momentum's settings and the agent it runs on. It
   can't be renamed, moved, archived or removed; switching the plugin off puts it away, with everything kept.
@@ -170,7 +171,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - Switched off while paused or at a plan's limit, the run stays as it is: Resume or Start again finishes what had begun,
   and starts nothing new; Stop run ends it. Nothing carries it on by itself.
 - Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
-  or your next absence (switch on), carries on.
+  or your next absence (switch on), carries on; one that can't be reached then is tried again once a minute for ten
+  minutes.
 - From a terminal: `shepherdr-task momentum show|on|off|stop|run-now|pause|resume|budget|away`.
 - Kept in Shepherdr's data folder under `momentum/`: `state.json`, `runs/<id>.json`, `chat.json` (its chat's
   conversations) and `space/` (its folder, with `notes.md`).
