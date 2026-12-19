@@ -737,6 +737,97 @@ class Momentum(unittest.TestCase):
         m = self.C.run_message(run, again=True)
         self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual" again="yes">\n'))
 
+    # fork: (Four Shepherdr suspicions) what they wrote goes along whatever became of the terminal they wrote it in
+    def talk(self, name, *words):
+        """The chat's agent writes its conversation to this log (its resume record says so); words: the person's, added."""
+        path = os.path.join(self.tmp, name + ".jsonl")
+        self.lead["labels"]["shepherdr.resume"] = json.dumps({"kind": "claude", "session": name, "log": path})
+        with open(path, "a") as f:
+            for w in words:
+                f.write(json.dumps({"type": "user", "message": {"content": w}}) + "\n")
+        return path
+
+    def fresh(self, address):
+        """Another agent in the space, started by the person's message there (service/actions.ts startFresh)."""
+        self.lead = {"address": address, "state": "live", "turn": 1, "status": {"state": "idle"}, "foreground": {"name": "claude"},
+                     "labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "momentum", "shepherdr.agent": "claude"}}
+
+    def test_what_they_wrote_goes_along_when_its_terminal_is_gone(self):
+        self.do("run-now")
+        log = self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        self.lead = None  # closed, or the machine restarted
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.")
+        self.talk("two")
+        self.finish()
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "", "told once, not at every run after")
+        self.assertTrue(os.path.exists(log))
+
+    def test_what_they_wrote_to_two_agents_between_runs_all_goes_along(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        self.fresh("t50")  # the old one is gone: their next message started another
+        self.talk("two", "And no refactors.")
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.\n- And no refactors.")
+
+    def test_one_started_and_gone_between_two_runs_is_remembered(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.fresh("t50")
+        self.talk("two", "Leave the shop alone.")
+        self.round(self.clock + 2 * MIN)  # a scheduler look, no run on
+        self.lead = None
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- Leave the shop alone.")
+
+    def test_a_lead_replaced_in_its_run_hears_what_they_wrote_to_the_one_before(self):
+        self.do("run-now")
+        self.talk("one", "Skip the blog today.")
+        self.round(self.clock + MIN)
+        self.do("pause")
+        say = self.C.say
+        self.lead = None
+        self.do("resume")
+        self.assertEqual(self.opened[-1][1:], ("- Skip the blog today.", True))
+        self.assertIs(self.C.say, say)
+
+    def test_a_start_that_failed_keeps_their_words_for_the_next(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        self.lead = None
+        def no(*a, **kw):
+            raise self.Fail("hc run failed")
+        with self.mock.patch.object(self.C, "launch", no), self.assertRaises(self.Fail):
+            self.do("run-now")
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.")
+
+    def test_a_list_an_older_shepherdr_kept_tells_only_the_last_runs_words(self):
+        self.do("run-now")
+        self.talk("one", "Old words.")
+        self.finish()
+        self.clock += MIN
+        self.do("run-now")
+        self.talk("two", "New words.")
+        self.finish()
+        path = os.path.join(self.M.momentum_dir(), "chat.json")
+        with open(path) as f:
+            d = json.load(f)
+        with open(path, "w") as f:  # as it was kept before: no word of what a run was told
+            json.dump({"logs": [{k: v for k, v in x.items() if k in ("kind", "path", "at", "terminal")} for x in d["logs"]]}, f)
+        self.lead = None
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- New words.")
+
     def test_its_instructions_teach_the_chats_lines(self):
         """fork: (Momentum space) templates/momentum.md takes no fork: comment: what it must say is pinned here. It
         lacked the form of a suggested reply, and its agent made up <hc reply="…"/>, shown as text."""
