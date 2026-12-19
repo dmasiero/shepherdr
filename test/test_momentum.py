@@ -867,6 +867,47 @@ class Momentum(unittest.TestCase):
             self.round(self.clock + MIN)  # the same absence: paused stays paused
         self.assertEqual((self.st, len(self.spoken("reply"))), ("paused", n))
 
+    def off_while_tried(self):
+        """Three pieces paused, the third still queued; taken up while the first and the third can't be reached, then off."""
+        self.told()
+        self.running()
+        a, b, c = (self.piece()["task"].split("/")[1] for _ in range(3))
+        self.tasks[c].update(state="queued", status="queued")
+        self.round(self.clock + MIN)
+        self.do("pause")
+        self.said.clear()
+        self.down = {a, c}
+        self.do("resume")
+        self.do("off")
+        return a, b, c
+
+    def test_switched_off_meanwhile_what_had_begun_is_still_tried_and_nothing_new_starts(self):
+        """Off lets running work finish: the one cut short is that, the one that never began isn't."""
+        a, b, c = self.off_while_tried()
+        self.down = set()
+        for _ in range(3):
+            self.round(self.clock + 2 * MIN)
+        self.assertEqual((self.st, [p["status"] for p in self.run_["pieces"]]), ("running", ["working", "working", "paused"]))
+        self.assertEqual(([x[1] for x in self.spoken("reply") if x[1] == a][-1:], self.tasks[c]["state"]), ([a], "todo"))
+
+    def test_switched_off_and_on_meanwhile_a_queued_one_is_started_once(self):
+        a, b, c = self.off_while_tried()
+        self.down = {a}
+        was = self.call
+
+        def starts(m, argv):  # no free place yet: it queues
+            v = was(m, argv)
+            if argv[0] == "start":
+                self.tasks[c].update(state="queued", status="queued")
+                return {**v, "queued": True}
+            return v
+        with self.mock.patch.object(self.M, "call", starts):
+            self.do("on")
+            for _ in range(3):
+                self.round(self.clock + 2 * MIN)
+        self.assertEqual([x[0] for x in self.spoken("start", "reply") if x[1] == c].count("reply"), 0)
+        self.assertEqual(self.run_["pieces"][2]["status"], "queued")
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)

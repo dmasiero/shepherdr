@@ -530,6 +530,7 @@ def start_queued(xs):
             for p in everyone(run) if run else []:
                 if same(p, x) and not isinstance(got, Fail):
                     p.pop("held", None)
+                    p.pop("again", None)  # fork: (Four Shepherdr suspicions) started: no longer one to try again
                     p["status"], p["lookedAt"] = "queued" if got.get("queued") else "working", now()
     return failed_words([(x, e) for x, e in done if isinstance(e, Fail)])
 
@@ -817,6 +818,8 @@ def momentum_pass(report=None):
                 p.pop("held", None)
             elif st["status"] != "running" or run.get("wrapped") or at - p["again"]["since"] > CARRY_ON_MS:
                 p.pop("again")
+            elif run.get("finishing") and p.get("held") == "queued":
+                p.pop("again")  # switched off meanwhile: one that never began starts no more
             elif at - p["again"]["tried"] >= LOOK_AWAY_MS and any(same(p, x) for x in answered):
                 p["again"]["tried"] = at
                 retry.append(dict(p))
