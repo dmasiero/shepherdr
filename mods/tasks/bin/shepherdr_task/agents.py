@@ -802,6 +802,8 @@ def moved_on(req, at):
         p = d.get("payload") or {}
         if d.get("type") in ("event_msg", "response_item"):
             _codex_cells(p, cells, waits)
+            if p.get("type") in ("task_complete", "turn_aborted"):
+                cells.clear()  # fork: (Four Shepherdr suspicions) an older turn's cell, its end never logged, holds no later turn's ask
             when = _ms(d.get("timestamp")) if d.get("timestamp") else None
             if when is None or when < at + HELD_SETTLE_MS:
                 continue
