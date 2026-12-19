@@ -135,6 +135,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 
 ## Momentum
 
+<!-- fork: (Momentum switch and runs), (Momentum space), (Four Shepherdr suspicions) this part -->
+
 - The switch is in the top bar, the same as every other switch. To its left: what it is doing and one button (Pause all,
   Resume or Start again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts,
   Files and Changes.
