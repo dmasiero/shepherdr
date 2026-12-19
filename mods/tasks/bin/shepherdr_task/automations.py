@@ -15,7 +15,7 @@ import time
 from . import analytics, rename
 from .base import ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
 from .when import parse_at, parse_monthly, monthly_next, monthly_words, MONTH_HOW  # fork: (SHEP-133) monthly
-from .away import due as away_due, last_seen, parse_away, span, away_trigger  # fork: (Away trigger for schedules)
+from .away import due as away_due, last_seen, parse_away, span, away_trigger, UNSURE  # fork: (Away trigger for schedules)
 from .momentum import fire_run, momentum_pass  # fork: (Momentum switch and runs)
 from .settings import bare, check_automatic_agent, check_effort, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
 from .agents import agent_running, live_agents, starting, status_of, task_status
@@ -942,7 +942,8 @@ def from_events(s, a, feeds):
 def automations_pass(s, seen, report, feeds=None, last_own=None):
     """Fires this folder's automations that are due: their time came (once), or an event they hear
     (once per event). feeds: the --from folders' tasks now (feeds_for). last_own (fork: Away trigger for schedules):
-    the person's newest own event across their machines (away.last_seen); None reads this machine's record."""
+    the person's newest own event across their machines (away.last_seen); None reads this machine's record, UNSURE
+    (the check broke) fires no away schedule this round."""
     autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and not a.get("space_paused")]
     if not autos:
         return
@@ -960,7 +961,7 @@ def automations_pass(s, seen, report, feeds=None, last_own=None):
             a["next_run"] = next_run(a["every"], now())
             s.dirty = True
             whys.append(("time", None))
-        if is_away(a) and away_due(a, last_own, now()):
+        if is_away(a) and last_own != UNSURE and away_due(a, last_own, now()):
             # fork: (Away trigger for schedules) once per absence: kept with the list, so a restart never fires it again
             a["away_fired"] = now()
             s.dirty = True
@@ -1032,7 +1033,7 @@ def one_pass(report):
             last_own = last_seen(seen_all, now(), any(is_away(a) and not a.get("paused") and not a.get("space_paused")
                                                       for d in lists for a in d.get("automations") or []))
         except Exception as e:  # never stops the scheduler
-            last_own = None
+            last_own = UNSURE  # fork: (Four Shepherdr suspicions) not this machine's record alone: they may be on another one
             print(f"{time.strftime('%H:%M:%S')} away: {e}", flush=True)
         heard = seen_all.setdefault("_heard", {})
         for k, d in feeds.items():

@@ -602,6 +602,69 @@ class Momentum(unittest.TestCase):
         self.do("off")
         self.assertNotIn("carryOn", self.M.state())
 
+    # fork: (Four Shepherdr suspicions) a paused run taken up again when only some of it can be reached
+    def partly(self, away=True):
+        """Two pieces paused, then carried on while the first can't be reached: (its ref, the other's)."""
+        self.running()
+        a, b = (self.piece()["task"].split("/")[1] for _ in range(2))
+        self.do("pause")
+        self.said.clear()
+        self.down = {a}
+        if away:
+            self.t0 = self.t0 + 60 * MIN  # they were back, and left again
+            self.round(self.t0 + 31 * MIN)
+        else:
+            self.assertEqual([x["title"] for x in self.do("resume")["failed"]], ["Fix it"])
+        self.assertEqual((self.st, [p["status"] for p in self.run_["pieces"]]), ("running", ["paused", "working"]))
+        return a, b
+
+    def test_a_piece_that_couldnt_be_reached_is_tried_again_and_the_others_are_left_alone(self, away=True):
+        a, b = self.partly(away)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual(self.run_["pieces"][0]["status"], "paused")
+        self.down = set()
+        self.round(self.clock + 2 * MIN)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["working", "working"])
+        self.assertEqual([x[1] for x in self.spoken("reply") if x[1] == b], [b])  # told once, as before
+        self.assertEqual(self.tasks[a]["status"], "working")
+        self.assertFalse([p for p in self.run_["pieces"] if p.get("held") or p.get("again")])
+
+    def test_also_after_their_own_resume(self):
+        self.test_a_piece_that_couldnt_be_reached_is_tried_again_and_the_others_are_left_alone(away=False)
+
+    def test_it_stops_trying_that_piece_after_a_while_and_its_run_ends(self):
+        a, b = self.partly()
+        self.tasks[b].update(state="ready", status="ready")
+        self.report()
+        self.round(self.clock + MIN)
+        self.assertEqual(self.st, "running")  # still trying: not over yet
+        for _ in range(20):
+            self.round(self.clock + MIN)
+        self.assertEqual((self.st, bool(self.run_["ended"])), ("waiting", True))
+        n = len(self.said)
+        self.down = set()
+        self.round(self.clock + MIN)
+        self.assertEqual(len(self.said), n)
+
+    def test_one_they_took_up_themself_meanwhile_isnt_told_again(self):
+        a, b = self.partly()
+        self.down = set()
+        self.tasks[a].update(status="working")  # they wrote to it in its own chat
+        self.tasks[a].pop("stopped_by")
+        self.round(self.clock + 2 * MIN)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual([x for x in self.spoken("reply") if x[1] == a][1:], [])
+
+    def test_paused_again_meanwhile_it_stays_paused(self):
+        self.partly()
+        self.do("pause")
+        n = len(self.spoken("reply"))
+        self.down = set()
+        for _ in range(3):
+            self.round(self.clock + MIN)  # the same absence: paused stays paused
+        self.assertEqual((self.st, len(self.spoken("reply"))), ("paused", n))
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)
@@ -673,6 +736,122 @@ class Momentum(unittest.TestCase):
         self.assertEqual(m.count("</shepherdr-momentum>"), 1)
         m = self.C.run_message(run, again=True)
         self.assertTrue(m.startswith('<shepherdr-momentum event="run-started" run="r1" why="manual" again="yes">\n'))
+
+    # fork: (Four Shepherdr suspicions) what they wrote goes along whatever became of the terminal they wrote it in
+    def talk(self, name, *words):
+        """The chat's agent writes its conversation to this log (its resume record says so); words: the person's, added."""
+        path = os.path.join(self.tmp, name + ".jsonl")
+        self.lead["labels"]["shepherdr.resume"] = json.dumps({"kind": "claude", "session": name, "log": path})
+        with open(path, "a") as f:
+            for w in words:
+                f.write(json.dumps({"type": "user", "message": {"content": w}}) + "\n")
+        return path
+
+    def fresh(self, address):
+        """Another agent in the space, started by the person's message there (service/actions.ts startFresh)."""
+        self.lead = {"address": address, "state": "live", "turn": 1, "status": {"state": "idle"}, "foreground": {"name": "claude"},
+                     "labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "momentum", "shepherdr.agent": "claude"}}
+
+    def test_what_they_wrote_goes_along_when_its_terminal_is_gone(self):
+        self.do("run-now")
+        log = self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        self.lead = None  # closed, or the machine restarted
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.")
+        self.talk("two")
+        self.finish()
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "", "told once, not at every run after")
+        self.assertTrue(os.path.exists(log))
+
+    def test_what_they_wrote_to_two_agents_between_runs_all_goes_along(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        self.fresh("t50")  # the old one is gone: their next message started another
+        self.talk("two", "And no refactors.")
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.\n- And no refactors.")
+
+    def test_one_started_and_gone_between_two_runs_is_remembered(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.fresh("t50")
+        self.talk("two", "Leave the shop alone.")
+        self.round(self.clock + 2 * MIN)  # a scheduler look, no run on
+        self.lead = None
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- Leave the shop alone.")
+
+    def test_a_lead_replaced_in_its_run_hears_what_they_wrote_to_the_one_before(self):
+        self.do("run-now")
+        self.talk("one", "Skip the blog today.")
+        self.round(self.clock + MIN)
+        self.do("pause")
+        say = self.C.say
+        self.lead = None
+        self.do("resume")
+        self.assertEqual(self.opened[-1][1:], ("- Skip the blog today.", True))
+        self.assertIs(self.C.say, say)
+
+    def test_a_start_that_failed_keeps_their_words_for_the_next(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        self.lead = None
+        def no(*a, **kw):
+            raise self.Fail("hc run failed")
+        with self.mock.patch.object(self.C, "launch", no), self.assertRaises(self.Fail):
+            self.do("run-now")
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.")
+
+    def test_a_list_an_older_shepherdr_kept_tells_only_the_last_runs_words(self):
+        self.do("run-now")
+        self.talk("one", "Old words.")
+        self.finish()
+        self.clock += MIN
+        self.do("run-now")
+        self.talk("two", "New words.")
+        self.finish()
+        path = os.path.join(self.M.momentum_dir(), "chat.json")
+        with open(path) as f:
+            d = json.load(f)
+        with open(path, "w") as f:  # as it was kept before: no word of what a run was told
+            json.dump({"logs": [{k: v for k, v in x.items() if k in ("kind", "path", "at", "terminal")} for x in d["logs"]]}, f)
+        self.lead = None
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- New words.")
+
+    def test_their_words_are_found_however_much_the_chat_wrote_after_them(self):
+        """fork: (Four Shepherdr suspicions) only the newest 256 KB were read: a long answer after their message lost it."""
+        log = os.path.join(self.tmp, "long.jsonl")
+        with open(log, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "First the login page."}}) + "\n")
+            for _ in range(600):
+                f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 980}]}}) + "\n")
+            f.write('{"type": "user", "message": {"content": "cut in ha')  # still being written
+        self.assertGreater(os.path.getsize(log), 2 * 262144)
+        self.assertEqual(self.C.words_since(log), "- First the login page.")
+        self.assertEqual(self.C.words_since(os.path.join(self.tmp, "none.jsonl")), "")
+
+    def test_a_message_the_chat_took_in_while_it_answered_counts_too(self):
+        """Claude Code logs one sent in the middle of its turn as a queued_command, not as a user line."""
+        log = os.path.join(self.tmp, "mid.jsonl")
+        queued = lambda prompt, **kw: {"type": "attachment", "attachment": {"type": "queued_command", "prompt": prompt, "commandMode": "prompt", **kw}}  # noqa: E731
+        with open(log, "w") as f:
+            for d in ({"type": "user", "message": {"content": "First the login page."}}, queued("And no refactors."),
+                      queued([{"type": "text", "text": "Nor the shop."}], origin={"kind": "human"}),
+                      queued("<task-notification>done</task-notification>", commandMode="task-notification"),
+                      queued("Not theirs.", origin={"kind": "peer"}),
+                      queued('<shepherdr-news task="A-1" event="ready">"Fix" is ready</shepherdr-news>')):
+                f.write(json.dumps(d) + "\n")
+        self.assertEqual(self.C.words_since(log), "- First the login page.\n- And no refactors.\n- Nor the shop.")
 
     def test_its_instructions_teach_the_chats_lines(self):
         """fork: (Momentum space) templates/momentum.md takes no fork: comment: what it must say is pinned here. It

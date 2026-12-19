@@ -135,6 +135,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 
 ## Momentum
 
+<!-- fork: (Momentum switch and runs), (Momentum space), (Four Shepherdr suspicions) this part -->
+
 - The switch is in the top bar, the same as every other switch. To its left: what it is doing and one button (Pause all,
   Resume or Start again). On a phone: its sign, with how many tasks run, and the switch, in the chat, Tasks, Artifacts,
   Files and Changes.
@@ -153,7 +155,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
   in their own spaces. They end Ready; nothing is merged.
 - Write there what matters next, during a run or between two: the next run takes it up. Talking never starts a run.
 - Each run starts a new conversation, so a long chat never wears out. The earlier runs stay above it, and the new one
-  gets the memory, the journal, its own notes and what you wrote since the last run. While the chat is in the middle of
+  gets the memory, the journal, its own notes and what you wrote since the last run, also when the chat's terminal was
+  closed or the machine restarted meanwhile. While the chat is in the middle of
   an answer, a run waits for it (30 minutes at most).
 - The space's menu has the Alignment Call, the memory, the last run, Momentum's settings and the agent it runs on. It
   can't be renamed, moved, archived or removed; switching the plugin off puts it away, with everything kept.
@@ -163,7 +166,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - When a piece stops at its plan's limit, nothing new starts until you tap Start again, also after switching off
   and on. It never moves to another agent.
 - Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
-  or your next absence, carries on. Switching off stops them too, and ends the run.
+  or your next absence, carries on; one that can't be reached then is tried again once a minute for ten minutes.
+  Switching off stops them too, and ends the run.
 - From a terminal: `shepherdr-task momentum show|on|off|run-now|pause|resume|budget|away`.
 - Kept in Shepherdr's data folder under `momentum/`: `state.json`, `runs/<id>.json`, `chat.json` (its chat's
   conversations) and `space/` (its folder, with `notes.md`).
