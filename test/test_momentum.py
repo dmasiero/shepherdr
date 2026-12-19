@@ -925,6 +925,46 @@ class Momentum(unittest.TestCase):
             self.round(self.clock + 2 * MIN)
         self.assertEqual((self.run_["pieces"][0]["status"], self.tasks[b]["state"]), ("working", "running"))
 
+    def test_stop_run_while_their_words_are_carried_along_keeps_them_for_the_next_run(self):
+        self.do("run-now")
+        self.talk("one")
+        self.finish()
+        self.talk("one", "First the login page.")
+        was = self.C.launch
+
+        def launch(*a, **kw):
+            new = was(*a, **kw)
+            self.do("stop")
+            return new
+        with self.mock.patch.object(self.C, "launch", launch):
+            self.do("run-now")
+        self.assertEqual((self.st, self.lead["status"]["state"]), ("off", "idle"))
+        self.talk("two")
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- First the login page.")
+        self.talk("three")
+        self.finish()
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "")  # and only to the one that did run
+
+    def test_stop_run_while_a_lead_is_replaced_keeps_their_words_too(self):
+        self.do("run-now")
+        self.talk("one", "Skip the blog today.")
+        self.round(self.clock + MIN)
+        self.do("pause")
+        self.lead = None
+        was = self.C.launch
+
+        def launch(*a, **kw):
+            new = was(*a, **kw)
+            self.do("stop")
+            return new
+        with self.mock.patch.object(self.C, "launch", launch):
+            self.do("resume")
+        self.assertEqual(self.st, "off")
+        self.do("run-now")
+        self.assertEqual(self.opened[-1][1], "- Skip the blog today.")
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)
