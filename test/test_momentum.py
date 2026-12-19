@@ -828,6 +828,31 @@ class Momentum(unittest.TestCase):
         self.do("run-now")
         self.assertEqual(self.opened[-1][1], "- New words.")
 
+    def test_their_words_are_found_however_much_the_chat_wrote_after_them(self):
+        """fork: (Four Shepherdr suspicions) only the newest 256 KB were read: a long answer after their message lost it."""
+        log = os.path.join(self.tmp, "long.jsonl")
+        with open(log, "w") as f:
+            f.write(json.dumps({"type": "user", "message": {"content": "First the login page."}}) + "\n")
+            for _ in range(600):
+                f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 980}]}}) + "\n")
+            f.write('{"type": "user", "message": {"content": "cut in ha')  # still being written
+        self.assertGreater(os.path.getsize(log), 2 * 262144)
+        self.assertEqual(self.C.words_since(log), "- First the login page.")
+        self.assertEqual(self.C.words_since(os.path.join(self.tmp, "none.jsonl")), "")
+
+    def test_a_message_the_chat_took_in_while_it_answered_counts_too(self):
+        """Claude Code logs one sent in the middle of its turn as a queued_command, not as a user line."""
+        log = os.path.join(self.tmp, "mid.jsonl")
+        queued = lambda prompt, **kw: {"type": "attachment", "attachment": {"type": "queued_command", "prompt": prompt, "commandMode": "prompt", **kw}}  # noqa: E731
+        with open(log, "w") as f:
+            for d in ({"type": "user", "message": {"content": "First the login page."}}, queued("And no refactors."),
+                      queued([{"type": "text", "text": "Nor the shop."}], origin={"kind": "human"}),
+                      queued("<task-notification>done</task-notification>", commandMode="task-notification"),
+                      queued("Not theirs.", origin={"kind": "peer"}),
+                      queued('<shepherdr-news task="A-1" event="ready">"Fix" is ready</shepherdr-news>')):
+                f.write(json.dumps(d) + "\n")
+        self.assertEqual(self.C.words_since(log), "- First the login page.\n- And no refactors.\n- Nor the shop.")
+
     def test_its_instructions_teach_the_chats_lines(self):
         """fork: (Momentum space) templates/momentum.md takes no fork: comment: what it must say is pinned here. It
         lacked the form of a suggested reply, and its agent made up <hc reply="…"/>, shown as text."""
