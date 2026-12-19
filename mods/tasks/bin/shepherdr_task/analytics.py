@@ -28,7 +28,7 @@ DAY_MAX = 4 * 1024 * 1024
 EVENTS = {
     "app.opened": "the app opened on a device (device: phone, tablet or desktop)",
     "app.link_lost": "the app lost its link to the service",
-    "app.seen": "the app was in use: visible and touched, scrolled or typed in (at most every 5 minutes; a time only)",  # fork: (Away trigger for schedules)
+    "app.seen": "the app was in use: visible and touched, scrolled, typed in or talked to (at most every 5 minutes; a time only)",  # fork: (Away trigger for schedules)
     "message.sent": "a message sent to a chat (how: typed, dictated, bubble or talk)",
     "message.failed": "a message that didn't go through",
     "question.answered": "an agent's question answered (how: pick, typed or talk)",

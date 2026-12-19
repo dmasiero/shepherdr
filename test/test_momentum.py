@@ -560,6 +560,48 @@ class Momentum(unittest.TestCase):
         self.round(self.clock + 11 * MIN)
         self.assertEqual((self.st, self.M.run_of(rid)["error"]), ("waiting", "Its agent is no longer running."))
 
+    def test_a_paused_run_that_cant_be_reached_for_a_moment_still_goes_on_while_they_are_away(self):
+        """fork: (Shepherdr review, part two) the absence carries a paused run on; one try that failed (a link down for seconds) was the only
+        one, and nothing ran for the whole absence."""
+        self.running()
+        self.piece()
+        self.do("pause")
+        self.assertEqual(self.st, "paused")
+        ref = self.run_["pieces"][0]["task"].rpartition("/")[2]
+        def nobody(address, text):
+            raise self.Fail("no answer")
+        with self.mock.patch.object(self.C, "say", nobody):
+            self.down = {ref}
+            self.t0 = self.t0 + 60 * MIN  # they were back, and left again
+            self.round(self.t0 + 31 * MIN)
+            self.assertEqual(self.st, "paused")
+        self.down = set()
+        n = len(self.spoken("reply"))
+        self.round(self.t0 + 31 * MIN + 15000)  # not at once again: each try can take a while
+        self.assertEqual((self.st, len(self.spoken("reply"))), ("paused", n))
+        self.round(self.t0 + 33 * MIN)
+        self.assertEqual(self.st, "running")
+        self.assertEqual([x["status"] for x in self.run_["pieces"]], ["working"])
+
+    def test_it_stops_trying_after_a_while_and_when_they_resume_or_switch_off(self):
+        self.running()
+        self.piece()
+        self.do("pause")
+        self.down = {self.run_["pieces"][0]["task"].rpartition("/")[2]}
+        def nobody(x, text):
+            raise self.Fail("no answer")
+        with self.mock.patch.object(self.C, "say", nobody):
+            self.t0 = self.t0 + 60 * MIN
+            for m in range(31, 50):
+                self.round(self.t0 + m * MIN)
+            n = len(self.spoken("reply"))
+            self.assertTrue(3 < n < 15, n)
+            self.round(self.t0 + 60 * MIN)
+            self.assertEqual(len(self.spoken("reply")), n)
+        self.down = set()
+        self.do("off")
+        self.assertNotIn("carryOn", self.M.state())
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)

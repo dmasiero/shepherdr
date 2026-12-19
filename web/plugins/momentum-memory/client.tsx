@@ -11,7 +11,7 @@ import { useReorder, useStill } from '@client/reorder.tsx'
 import { Btn, cx, Empty, I, IB, Row, Seg, useGrow } from '@client/ui.tsx'
 import { open } from '@plugins/tasks/client.tsx'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
-import { openFocuses, textOf, titleOf, whyOf, type CallRow, type Focus, type Item, type Memory, type Piece, type Run } from '@shared/momentum.ts'
+import { openFocuses, place, textOf, titleOf, whyOf, type CallRow, type Focus, type Item, type Memory, type Piece, type Placed, type Run } from '@shared/momentum.ts'
 import { budgetName, byFocus, cap, dayOf, hours, leftWords, pieceLine, pieceState, runWhen, sourceOf, standing, stopWords, ranked, taskFor } from './words.ts'
 
 /* ---------- what the service has ---------- */
@@ -74,9 +74,15 @@ function change(body: unknown, now?: (m: Memory) => Memory): Promise<boolean> {
 /** the focuses shown together, in the order you put them in */
 const rank = (ids: string[]) => void change({ rank: ids }, (m) => ({ ...m, focuses: ranked(m.focuses, ids) }))
 
-async function mark(f: Focus, status: Focus['status']) {
+/** fork: (Shepherdr review, part two) Undo: open again and where it was among the others, not last (runs take them in order) */
+async function undo(f: Focus, was: Placed) {
+  if (await change({ focus: f.id, status: f.status }) && f.status === 'open' && data.memory) void rank(place(openFocuses(data.memory), was).map((x) => x.id))
+}
+export async function mark(f: Focus, status: Focus['status']) {
+  const open = data.memory ? openFocuses(data.memory) : [], i = open.findIndex((x) => x.id === f.id)
+  const was: Placed = { key: f.id, after: open[i - 1]?.id ?? null, before: open[i + 1]?.id ?? null }
   const ok = await change({ focus: f.id, status })
-  if (ok) notice(status === 'done' ? 'Marked as done' : status === 'dropped' ? 'Taken off the list' : 'Back on the list', status === 'open' ? { tone: 'ok' } : { tone: 'ok', act: { label: 'Undo', run: () => void change({ focus: f.id, status: f.status }) } })
+  if (ok) notice(status === 'done' ? 'Marked as done' : status === 'dropped' ? 'Taken off the list' : 'Back on the list', status === 'open' ? { tone: 'ok' } : { tone: 'ok', act: { label: 'Undo', run: () => void undo(f, was) } })
   return ok
 }
 
