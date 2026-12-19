@@ -26,13 +26,26 @@ test("the switch with its run and the one before; a run's name is never a path",
 });
 
 test("each tap as shepherdr-task's arguments; anything else is refused before it runs", async () => {
-  for (const a of ["on", "off", "run-now", "pause", "resume", "start-again", "keep"]) expect(argsOf({ action: a })).toEqual(["momentum", a]);
+  for (const a of ["on", "off", "stop", "run-now", "pause", "resume", "start-again", "keep"]) expect(argsOf({ action: a })).toEqual(["momentum", a]);
   expect(argsOf({ action: "budget", budget: "light" })).toEqual(["momentum", "budget", "light"]);
   expect(argsOf({ action: "away", minutes: 60 })).toEqual(["momentum", "away", "60"]);
   for (const b of [null, {}, { action: "piece" }, { action: "page" }, { action: "budget", budget: "--on" }, { action: "budget", budget: "toString" }, { action: "away", minutes: "5" }]) expect(argsOf(b)).toBeNull();
   const ran: string[][] = [];
   const r = await momentumRoute(post({ action: "piece" }), async (a) => { ran.push(a); return { code: 0, stdout: "{}", stderr: "" }; });
   expect([r.status, ran.length]).toEqual([400, 0]);
+});
+
+test("off lets the run finish; from an older page with the switch off already it is that page's Stop run", async () => {
+  const live = { on: false, status: "running" as const };
+  expect(argsOf({ action: "off" }, { on: true, status: "running" })).toEqual(["momentum", "off"]);
+  for (const status of ["running", "paused", "limit"] as const) expect(argsOf({ action: "off" }, { on: false, status })).toEqual(["momentum", "stop"]);
+  expect(argsOf({ action: "off" }, { on: false, status: "off" })).toEqual(["momentum", "off"]);
+  expect(argsOf({ action: "off", finish: true }, live)).toEqual(["momentum", "off"]); // two devices' taps never stop it
+  expect(argsOf({ action: "stop" }, live)).toEqual(["momentum", "stop"]);
+  put("state.json", live);
+  const ran: string[][] = [];
+  await momentumRoute(post({ action: "off" }), async (a) => { ran.push(a); return { code: 0, stdout: "{}", stderr: "" }; });
+  expect(ran).toEqual([["momentum", "stop", "--json"]]);
 });
 
 test("a tap's answer: the switch as it is now, the tasks it couldn't reach, or its refusal in words", async () => {

@@ -14,7 +14,7 @@ import { taskFor } from '@plugins/momentum-memory/words.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import type { Snapshot } from '@shared/types.ts'
 import { etaOf, isMomentum, momentumSpace, taskLine } from '@shared/view.ts'
-import { bannerWords, canRun, dayWords, navWords, openPieces, pieceLine, showBanner, statusWords, when, type Budget, type MomentumPiece, type MomentumShown, type MomentumState, type MomentumStatus } from '@shared/momentum-switch.ts'
+import { bannerWords, barWords, canRun, counted, dayWords, finishing, navWords, offWords, openPieces, pieceLine, showBanner, statusWords, when, type Budget, type MomentumPiece, type MomentumShown, type MomentumState, type MomentumStatus } from '@shared/momentum-switch.ts'
 import { current, refreshAlign, tap, useMomentum, type Align } from './store.ts'
 
 /** another Momentum plugin's command, when it is there to run */
@@ -34,7 +34,7 @@ const resume = () => void tap('resume', {}, 'Carrying on where they were')
 // nothing left to carry on (it was switched off since): Run now and the next absence may start one again
 const startAgain = () => void tap('start-again', {}, (v) => (v.state.status === 'running' ? 'Carrying on' : 'Momentum can run again'))
 const runNow = () => tap('run-now', {}, (v) => (v.state.status === 'running' ? 'Momentum is running' : `Momentum: ${navWords(v.state)}`))
-const stopRun = () => void tap('off', {}, 'Stopped. Branches and progress are kept.')
+const stopRun = () => void tap('stop', {}, 'Stopped. Branches and progress are kept.')
 /** the one thing to do about it now */
 interface Act { icon: 'pause' | 'play'; label: string; busy: string; name: string; run: () => void }
 const RUN: Act = { icon: 'play', label: 'Run now', busy: 'run-now', name: 'Starting…', run: () => void runNow() }
@@ -47,13 +47,13 @@ const ACT: Record<MomentumStatus, Act> = {
 
 const liveNow = (s: MomentumState) => s.status === 'running' || s.status === 'paused' || s.status === 'limit'
 
-/** with the switch off, a run started by hand has no switch to stop it with: a Stop beside its button */
+/** with the switch off, a run still on (started by hand, or finishing) has no switch to end it with: a Stop beside its button */
 function ActBtn({ s, small }: { s: MomentumState; small?: boolean }) {
   const { busy } = useMomentum()
   const a = s.limit ? ACT.limit : ACT[s.status]
   return (
     <>
-      {!s.on && liveNow(s) && <Btn small={small} kind="str" disabled={!!busy} onClick={stopRun}>{busy === 'off' ? 'Stopping…' : 'Stop run'}</Btn>}
+      {!s.on && liveNow(s) && <Btn small={small} kind="str" disabled={!!busy} onClick={stopRun}>{busy === 'stop' ? 'Stopping…' : 'Stop run'}</Btn>}
       <Btn small={small} kind={a === RUN || a === ACT.running ? 'str' : 'pri'} disabled={!!busy} onClick={a.run}><I n={a.icon} c="s16" />{busy === a.busy ? a.name : a.label}</Btn>
     </>
   )
@@ -64,11 +64,9 @@ const wordsNow = (now: MomentumShown, busy: string | null) => (busy === 'run-now
 /** the switch itself, the same as every other switch in the app */
 function Switch({ now }: { now: MomentumShown }) {
   const { busy } = useMomentum()
-  const flip = (on: boolean) => {
-    const n = now.state.status === 'running' ? openPieces(now.run).length : 0
-    void tap(on ? 'on' : 'off', {}, on ? 'Momentum is on' : n ? `Momentum is off. ${n} ${n === 1 ? 'task' : 'tasks'} paused, nothing lost.` : 'Momentum is off')
-  }
-  return <span className="mtg"><Tgl on={busy === 'on' ? true : busy === 'off' ? false : now.state.on} disabled={!!busy} onChange={flip} label="Momentum" /></span>
+  // finish: this page has Stop run for the other one (service/momentum/state.ts argsOf)
+  const flip = (on: boolean) => void (on ? tap('on', {}, finishing(now) ? 'Momentum is on. Its run goes on.' : 'Momentum is on') : tap('off', { finish: true }, offWords))
+  return <span className="mtg"><Tgl on={busy === 'on' ? true : busy === 'off' || busy === 'stop' ? false : now.state.on} disabled={!!busy} onChange={flip} label="Momentum" /></span>
 }
 
 function openQuick(from: Element) {
@@ -90,8 +88,8 @@ function Pill() {
   const { now, busy } = useMomentum()
   if (!now) return null
   const s = now.state
-  const n = openPieces(now.run).length
-  const word = busy === 'run-now' ? 'Starting…' : `${navWords(s)}${s.status === 'running' && n ? ` ${n}` : ''}`
+  const n = counted(now)
+  const word = busy === 'run-now' ? 'Starting…' : barWords(now)
   const a = liveNow(s) ? ACT[s.status] : null // Run now is in the menu: the bar stays quiet
   const menu = { type: 'button' as const, 'aria-haspopup': 'dialog' as const, onClick: (e: { currentTarget: Element }) => openQuick(e.currentTarget) }
   return (
@@ -239,7 +237,7 @@ function Page() {
     </div>
   )
 }
-const PageValue = () => { const { now } = useMomentum(); return now ? <>{navWords(now.state)}</> : null }
+const PageValue = () => { const { now } = useMomentum(); return now ? <>{finishing(now) ? 'Finishing' : navWords(now.state)}</> : null }
 
 /** You are back while it runs: keep going, or pause all. In every space's chat, never in a task's. */
 function Banner({ thread }: { thread: Thread }) {

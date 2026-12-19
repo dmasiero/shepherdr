@@ -46,6 +46,7 @@ test('a run in words', () => {
   expect(runWhen(run({ ended: null }), now)).toBe('Today, since 13:10')
   expect(runWhen(run({ started: at(12, 16, 23), ended: at(12, 17, 1, 5) }), now)).toBe('Yesterday, 23:00 to today 1:05')
   expect(stopWords(run({ stoppedBy: 'budget' }))).toContain('Normal budget')
+  expect(stopWords(run({ finishing: 1 }))).toBe('You turned Momentum off during this run: its tasks finished, and no more started.') // fork: (Off lets running work finish)
   expect([stopWords(run()), stopWords(run({ ended: null })), stopWords(run({ stoppedBy: 'back' }))]).toEqual(['The run stopped because it had nothing left to do.', 'The run is still going.', 'The run stopped because you came back.'])
   expect(leftWords(['ready', 'ready', 'ask', 'done'])).toBe('2 pieces are ready for you and 1 has a question.')
   expect([leftWords([]), leftWords(['done']), leftWords(['ready', 'working', 'stopped'])]).toEqual(['Nothing was started.', 'Everything in it is done.', '1 piece is ready for you, 1 is still running and 1 stopped.'])

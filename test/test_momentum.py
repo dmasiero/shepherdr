@@ -156,7 +156,7 @@ class Momentum(unittest.TestCase):
         self.assertEqual(self.M.state()["awayAt"], self.clock)
         self.assertEqual(self.round(self.t0 + 5 * H), [])
         # off and on again counts afresh, and off never fires
-        self.do("off")
+        self.do("stop")
         self.assertEqual((self.st, self.round(self.t0 + 9 * H)), ("off", []))
         self.do("on")
         self.assertEqual(self.round(self.t0 + 9 * H + 29 * MIN), [])
@@ -331,11 +331,11 @@ class Momentum(unittest.TestCase):
             self.round(self.clock + MIN)
         self.assertEqual((self.st, self.run_["pieces"]), ("waiting", []))
 
-    def test_switched_off_or_paused_while_a_piece_was_starting_stops_it_too(self):
-        for tap, late in (("pause", False), ("off", False), ("pause", True), ("off", True)):
+    def test_stopped_or_paused_while_a_piece_was_starting_stops_it_too(self):
+        for tap, late in (("pause", False), ("stop", False), ("pause", True), ("stop", True)):
             with self.subTest(tap=tap, late=late):
                 if self.st != "off":
-                    self.do("off")
+                    self.do("stop")
                 self.do("run-now")
                 rid, was, self.said = self.run_["id"], self.call, []
 
@@ -441,13 +441,213 @@ class Momentum(unittest.TestCase):
         self.do("resume")
         self.assertNotIn(a, {x[1] for x in self.spoken("reply")})
 
-    def test_off_while_running_stops_them_and_keeps_the_run(self):
+    def test_stop_while_running_stops_them_and_keeps_the_run(self):
         rid = self.running()
         a = self.piece()["task"].split("/")[1]
-        v = self.do("off")
+        v = self.do("stop")
         self.assertEqual((v["state"]["status"], v["state"]["lastRun"], v["state"]["run"]), ("off", rid, None))
         self.assertIn(a, {x[1] for x in self.spoken("stop")})
         self.assertTrue(self.M.run_of(rid)["ended"])
+
+    # ---- fork: (Off lets running work finish) switched off while a run is on
+    def told(self):
+        """What its lead hears from Shepherdr (news.news_send: only while it rests), in a list."""
+        said = []
+
+        def send(to, text):
+            if self.lead["status"]["state"] != "idle":
+                return False
+            said.append(text)
+            self.lead["status"] = {"state": "working"}
+            return True
+        p = self.mock.patch("shepherdr_task.news.news_send", send)
+        p.start()
+        self.addCleanup(p.stop)
+        return said
+
+    def test_off_lets_what_is_at_work_finish_the_report_come_and_then_rests_at_off(self):
+        said = self.told()
+        rid = self.running()
+        a, b = (self.piece()["task"].split("/")[1] for _ in range(2))
+        v = self.do("off")
+        self.assertEqual((v["state"]["on"], v["state"]["status"], v["state"]["run"], bool(v["run"]["finishing"])), (False, "running", rid, True))
+        self.assertEqual((self.spoken("stop", "reopen"), self.hc), ([], []))  # nobody was stopped
+        with self.assertRaisesRegex(self.Fail, "turned Momentum off: start nothing new"):
+            self.piece()
+        self.assertEqual((len(self.tasks), said), (2, []))  # its lead is in the middle of a turn
+        self.rests()
+        self.round(self.clock + MIN)
+        self.assertEqual(said, [self.M.SWITCHED_OFF])
+        self.do("off")  # once more, from another device: the same, and it isn't told twice
+        for r in (a, b):
+            self.tasks[r].update(state="ready", status="ready")
+            self.rests()
+            self.round(self.clock + MIN)
+            self.assertEqual(self.st, "running")  # its report is still to come
+        self.report("page-1")
+        self.round(self.clock + MIN)
+        st = self.M.state()
+        self.assertEqual((st["status"], st["on"], st["run"], st["lastRun"], self.M.run_of(rid)["page"], self.M.run_of(rid)["stoppedBy"]), ("off", False, None, rid, "page-1", None))
+        self.back()
+        self.assertEqual((self.round(self.clock + 9 * H), len(self.opened), len(said), self.spoken("stop")), ([], 1, 1, []))
+
+    def test_the_next_absence_starts_nothing_while_it_finishes(self):
+        rid = self.running()
+        self.piece()
+        self.do("off")
+        self.back()
+        self.assertEqual((self.round(self.clock + 2 * H), self.M.state()["run"], len(self.opened)), ([], rid, 1))
+        self.do("run-now")  # nor does a tap start a second beside it
+        self.assertEqual((self.M.state()["run"], len(self.opened)), (rid, 1))
+
+    def test_stop_run_while_it_finishes_stops_them_at_once(self):
+        rid = self.running()
+        a = self.piece()["task"].split("/")[1]
+        self.do("off")
+        v = self.do("stop")
+        self.assertEqual((v["state"]["status"], v["state"]["on"], v["state"]["run"], bool(self.M.run_of(rid)["ended"])), ("off", False, None, True))
+        self.assertEqual(([x[1] for x in self.spoken("stop")], self.hc), ([a], [("interrupt", "t1")]))
+
+    def test_a_piece_starting_as_it_goes_off_finishes(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                if self.st != "off":
+                    self.do("stop")
+                self.do("on")
+                self.do("run-now")
+                was, self.said = self.call, []
+
+                def starts(m, a):
+                    v = was(m, a)
+                    if a[0] == "start":
+                        self.as_lead = False
+                        self.do("off")
+                        self.as_lead = True
+                        if late:
+                            raise self.M.NoAnswer("shepherdr-task didn't answer.")
+                    return v
+                with self.mock.patch.object(self.M, "call", starts), self.redirect(self.io.StringIO()):
+                    try:
+                        self.piece()
+                    except self.Fail:
+                        self.assertTrue(late)
+                self.round(self.clock + 2 * MIN)
+                self.assertEqual((self.spoken("stop", "reopen"), self.st, [p["status"] for p in self.run_["pieces"]]), ([], "running", ["working"]))
+
+    def test_one_still_queued_goes_back_and_starts_when_it_is_on_again(self):
+        said = self.told()
+        rid = self.running()
+        self.piece()
+        b = self.piece()["task"].split("/")[1]
+        self.tasks[b].update(state="queued", status="queued")
+        self.round(self.clock + MIN)
+        self.do("off")
+        self.assertEqual(([x[1] for x in self.spoken("reopen")], [p["status"] for p in self.run_["pieces"]]), ([b], ["working", "paused"]))
+        self.round(self.clock + MIN)
+        self.said.clear()
+        v = self.do("on")
+        self.assertEqual((v["state"]["on"], v["state"]["status"], v["state"]["run"], "finishing" in v["run"]), (True, "running", rid, False))
+        self.assertEqual([x[1] for x in self.spoken("start")], [b])
+        self.rests()
+        self.round(self.clock + MIN)
+        self.assertEqual((said, [p["status"] for p in self.run_["pieces"]]), ([self.M.SWITCHED_OFF + "\n" + self.M.SWITCHED_ON], ["working", "working"]))
+        self.piece()  # a normal run again
+        self.back()
+        self.assertEqual((self.round(self.clock + H), self.M.state()["run"], len(self.opened)), ([], rid, 1))
+        self.finish()
+        self.assertEqual(self.st, "waiting")
+
+    def test_one_whose_start_is_queued_as_it_goes_off_goes_back_too(self):
+        self.running()
+        was = self.call
+
+        def starts(m, a):
+            v = was(m, a)
+            if a[0] == "start":
+                self.tasks[a[1]].update(state="queued", status="queued")
+                self.as_lead = False
+                self.do("off")
+                self.as_lead = True
+                return {**v, "queued": True}
+            return v
+        with self.mock.patch.object(self.M, "call", starts):
+            self.piece()
+        self.assertEqual(([x[1] for x in self.spoken("reopen")], self.run_["pieces"][0]["held"]), (["W-1"], "queued"))
+
+    def test_off_while_paused_stays_paused_and_resume_starts_nothing_new(self):
+        rid = self.running()
+        a = self.piece()["task"].split("/")[1]
+        b = self.piece()["task"].split("/")[1]
+        self.tasks[b].update(state="queued", status="queued")
+        self.round(self.clock + MIN)
+        self.do("pause")
+        v = self.do("off")
+        self.assertEqual((v["state"]["on"], v["state"]["status"], v["state"]["run"]), (False, "paused", rid))
+        self.back()
+        self.assertEqual((self.round(self.clock + 9 * H), self.st, self.spoken("reply")), ([], "paused", []))  # nothing carries it on by itself
+        self.said.clear()
+        self.assertEqual(self.do("resume")["state"]["status"], "running")
+        self.assertEqual(self.spoken("reply", "start"), [("reply", a, "Carry on.")])
+        with self.assertRaisesRegex(self.Fail, "start nothing new"):
+            self.piece()
+        self.finish()
+        self.assertEqual((self.st, self.M.state()["run"]), ("off", None))
+
+    def test_off_at_a_limit_lets_the_others_finish_and_start_again_carries_on_what_it_cut(self):
+        said = self.told()
+        a, b = self.limited()
+        self.do("off")
+        self.round(self.clock + MIN)
+        self.assertEqual((self.st, self.M.state()["on"], self.spoken("stop")), ("limit", False, []))
+        self.assertEqual(self.do("start-again")["state"]["status"], "running")
+        self.assertEqual([x[1] for x in self.spoken("reply")], [a])
+        self.finish()
+        self.assertEqual((self.st, "limit" in self.M.state()), ("off", False))
+        self.assertLessEqual(len(said), 1)
+
+    def test_a_lead_at_its_limit_is_sent_nothing(self):
+        said = self.told()
+        self.running()
+        self.round(self.clock + MIN)
+        back = self.cut_off(code="usage_limit_exceeded")
+        self.round(self.clock + MIN)
+        self.do("off")
+        self.round(self.clock + MIN)
+        back()
+        self.assertEqual((self.st, said), ("limit", []))
+
+    def test_off_before_its_lead_started_ends_it(self):
+        self.do("on")
+        self.auto("run-now", id="Momentum", folder=self.C.folder())
+        self.assertEqual(self.do("off")["state"]["status"], "off")
+        self.round(self.clock + MIN)
+        self.assertEqual(self.opened, [])
+
+    def test_off_with_no_piece_started_waits_for_no_report(self):
+        said = self.told()
+        self.running()
+        self.do("off")
+        self.rests()
+        self.round(self.clock + MIN)
+        self.assertEqual(said, [self.M.SWITCHED_OFF])
+        self.rests()
+        for _ in range(4):
+            self.round(self.clock + MIN)
+        self.assertEqual(self.st, "off")
+
+    def test_an_old_runs_lead_is_told_as_a_task(self):
+        self.old_run()
+        self.do("off")
+        self.round(self.clock + MIN)
+        self.assertEqual([x[1:5] for x in self.said if x[1] == "reply"], [("reply", "APP-9", self.M.SWITCHED_OFF, "--auto")])
+        self.assertNotIn("tell", self.run_)
+
+    def test_its_instructions_say_what_off_means(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "templates", "momentum.md"), encoding="utf-8") as f:
+            text = f.read()
+        for words in ("turn the switch off while a run is on", "Nothing is stopped", "Start nothing new then", "Pause, Stop run or Run now"):
+            self.assertIn(words, text)
 
     # ---- a plan's limit
     def limited(self, by="limit", why="Usage limit reached"):
@@ -719,7 +919,7 @@ class Momentum(unittest.TestCase):
         self.assertEqual((self.C.news_of(), self.C.news_waits()), ({(os.path.realpath(self.folder), a)}, False))
         self.do("pause")
         self.assertTrue(self.C.news_waits())
-        self.do("off")
+        self.do("stop")
         self.assertEqual((self.C.news_of(), self.C.news_waits()), (set(), False))
 
     def test_another_machines_piece_is_told_once_its_lead_rests(self):
@@ -822,7 +1022,9 @@ class Momentum(unittest.TestCase):
                 with self.assertRaisesRegex(self.Fail, "Start again"):
                     way()
         refused()
-        self.assertEqual(self.do("off")["state"]["status"], "off")
+        self.assertEqual(self.do("off")["state"]["status"], "limit")  # fork: (Off lets running work finish) nothing is at work: it stays so
+        refused()
+        self.assertEqual(self.do("stop")["state"]["status"], "off")
         refused()
         self.assertEqual(self.do("on")["state"]["status"], "limit")
         refused()
@@ -845,9 +1047,9 @@ class Momentum(unittest.TestCase):
         self.back()
         self.assertEqual((self.st, self.round(self.clock + 9 * H)), ("off", []))
 
-    def test_start_again_after_switching_off_only_lets_one_start(self):
+    def test_start_again_after_stopping_only_lets_one_start(self):
         self.limited()
-        self.do("off")
+        self.do("stop")
         self.assertEqual((self.do("start-again")["state"]["status"], len(self.opened)), ("off", 1))
         self.do("run-now")
         self.assertEqual((self.st, self.M.state()["on"], len(self.opened)), ("running", False, 2))
@@ -857,14 +1059,16 @@ class Momentum(unittest.TestCase):
         a = self.piece()["task"].split("/")[1]
         v = self.do("on")  # on: the run goes on, and the next absence counts again
         self.assertEqual((v["state"]["on"], v["state"]["status"], v["state"]["run"]), (True, "running", rid))
-        self.assertEqual(self.do("off")["state"]["status"], "off")
+        v = self.do("off")
+        self.assertEqual((v["state"]["on"], v["state"]["status"], v["state"]["run"], self.spoken("stop")), (False, "running", rid, []))
+        self.assertEqual(self.do("stop")["state"]["status"], "off")
         self.assertIn(a, {x[1] for x in self.spoken("stop")})
         self.assertTrue(self.M.run_of(rid)["ended"])
 
     def test_stop_with_the_switch_already_off(self):
         rid = self.do("run-now")["run"]["id"]
         a = self.piece()["task"].split("/")[1]
-        self.do("off")
+        self.do("stop")
         self.assertEqual((self.st, bool(self.M.run_of(rid)["ended"])), ("off", True))
         self.assertIn(a, {x[1] for x in self.spoken("stop")})
 
@@ -888,7 +1092,8 @@ class Momentum(unittest.TestCase):
         self.assertEqual(self.do("resume")["state"]["status"], "running")
         self.round(self.clock + MIN)
         self.assertEqual(len(self.opened), 1)
-        self.do("off")
+        self.do("stop")
+        self.do("on")
         self.auto("run-now", id="Momentum", folder=self.C.folder())
         rid = self.M.state()["run"]
         self.do("off")

@@ -88,6 +88,8 @@ export interface Run {
   pieces: Piece[]
   agentHours: number
   stoppedBy: null | 'budget' | 'limit' | 'paused' | 'back'
+  /** fork: (Off lets running work finish) the switch went off while it was on */
+  finishing?: number
   page?: string | null
 }
 
