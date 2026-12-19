@@ -140,6 +140,15 @@ class LogPlaces(unittest.TestCase):
         self.add(started("b9"), started("b8"))  # another file by its name
         self.assertEqual(sorted(self.tick()[0][0][0]), ["b8", "b9"])
 
+    def test_written_over_between_the_reading_and_the_keeping_is_read_whole(self):
+        """fork: (Shepherdr fixes, one merge) the same file written over, longer, before the tick left its places."""
+        self.add(started("b1"), *[call(i) for i in range(5)])
+        self.fresh()
+        self.look()
+        self.add(started("b7"), *[answered(i) for i in range(40)], mode="w")
+        agents.keep_places()
+        self.assertEqual(list(self.tick()[0][0][0]), ["b7"])
+
     def test_kept_by_another_version_or_broken_is_not_used(self):
         self.add(started("b1"))
         self.tick()

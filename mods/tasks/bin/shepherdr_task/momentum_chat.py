@@ -295,7 +295,8 @@ def say(x, text):
         raise Fail(NO_LEAD)
     xs = untold(run["started"])  # fork: (Four Shepherdr suspicions) with what they wrote to the one that is gone
     new = launch(run, words_in(xs), again=True)  # its terminal is gone for good: a fresh one, on the same run
-    mark_told(xs)
+    if (run_of(state()["run"]) or {}).get("id") == run["id"]:  # fork: (Shepherdr fixes, one merge) else stopped meanwhile: the next run hears them
+        mark_told(xs)
     return new
 
 
@@ -390,7 +391,7 @@ def start(rid):
             return None
         lead["claim"] = now()
         run = json.loads(json.dumps(run))
-    new, error = None, None
+    new, error, xs = None, None, []
     try:
         old = terminal()
         if old and busy(old):
@@ -403,7 +404,6 @@ def start(rid):
         keep_log(old)
         xs = untold((M.run_of(st.get("lastRun")) or {}).get("started") or 0)  # fork: (Four Shepherdr suspicions) also of one that is gone
         new = launch(run, words_in(xs))
-        mark_told(xs)
         if old:
             sh(["hc", "kill", old["address"]])
             sh(["hc", "rm", old["address"]])
@@ -421,6 +421,8 @@ def start(rid):
         wanted = bool(mine) and st["status"] in ("running", "limit")
     if error:
         raise error
+    if mine:  # fork: (Shepherdr fixes, one merge) stopped while it was starting, no run had their words: the next one hears them
+        mark_told(xs)
     if not wanted:
         M.halt([{**run["lead"], "terminal": new}])  # paused or switched off while it was starting: it stops too
     return new

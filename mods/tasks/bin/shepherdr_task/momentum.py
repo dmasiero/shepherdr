@@ -435,6 +435,7 @@ def carry_on(away=False, again=False):
         if not (st["status"] == "limit" or st.get("limit") if again else st["status"] == "paused") or (away and not st["on"]):
             raise Fail("There is nothing to start again." if again else "Momentum isn't paused.")
         xs = [x for x in everyone(run) if x.get("held") or (again and x.get("status") == "limit")] if run else []
+        rid = run["id"] if run else None
         if run and run.get("finishing"):  # fork: (Off lets running work finish) one that never began stays in To do: the switch is off
             xs = [x for x in xs if x.get("held") != "queued"]
         if not xs:  # nothing was cut short: the next absence, or Run now, starts a new run
@@ -452,18 +453,23 @@ def carry_on(away=False, again=False):
         if len(bad) == len(xs):
             raise Fail(f"Couldn't carry on: {bad[0][1]}")
         with changing() as (st, run):
-            if st["status"] not in ("limit", "paused") or not run:
-                return failed_words(bad)  # switched off meanwhile
-            went_on(run, done)
-            for x, _ in bad:  # fork: (Four Shepherdr suspicions) not reached: tried again (momentum_pass), not left paused for good
-                for p in everyone(run):
-                    if same(p, x) and p.get("held") and p["status"] != "limit":
-                        p["again"] = {"since": now(), "tried": now()}
-            run["ended"], run["stoppedBy"] = None, None
-            st.pop("limit", None)
-            put(st, "running")
-            if away:
-                st["awayAt"] = now()
+            over = not run or run["id"] != rid or st["status"] == "off"  # fork: (Shepherdr fixes, one merge) Stop run meanwhile
+            if not over and st["status"] not in ("limit", "paused"):
+                return failed_words(bad)  # another tap carried it on
+            if not over:
+                went_on(run, done)
+                for x, _ in bad:  # fork: (Four Shepherdr suspicions) not reached: tried again (momentum_pass), not left paused for good
+                    for p in everyone(run):
+                        if same(p, x) and p.get("held") and p["status"] != "limit":
+                            p["again"] = {"since": now(), "tried": now()}
+                run["ended"], run["stoppedBy"] = None, None
+                st.pop("limit", None)
+                put(st, "running")
+                if away:
+                    st["awayAt"] = now()
+        if over:
+            halt([x for x, e in done if not isinstance(e, Fail)])  # the ones just told stop too, as the rest did
+            return failed_words(bad)
     else:
         bad = []
     if again:
@@ -532,6 +538,8 @@ def start_queued(xs):
                     p.pop("held", None)
                     p.pop("again", None)  # fork: (Four Shepherdr suspicions) started: no longer one to try again
                     p["status"], p["lookedAt"] = "queued" if got.get("queued") else "working", now()
+                elif same(p, x) and p.get("held"):  # fork: (Shepherdr fixes, one merge) not reached: tried again (momentum_pass), as after a Resume
+                    p["again"] = {"since": now(), "tried": now()}
     return failed_words([(x, e) for x, e in done if isinstance(e, Fail)])
 
 
@@ -813,7 +821,8 @@ def momentum_pass(report=None):
                 run["pieces"].remove(p)  # not even its task was there
         # fork: (Four Shepherdr suspicions) paused ones a Resume couldn't reach: once a minute, for as long as a whole run is tried
         for p in [p for p in everyone(run) if p.get("again")]:
-            if p["status"] in ("working", "ready", "done"):
+            # fork: (Shepherdr fixes, one merge) or it asks them something by now (a chat that was stopped reads "needs" too)
+            if p["status"] in ("working", "ready", "done") or (p["status"] == "needs" and not chat.is_chat(p)):
                 p.pop("again")  # the person took it up in its own chat
                 p.pop("held", None)
             elif st["status"] != "running" or run.get("wrapped") or at - p["again"]["since"] > CARRY_ON_MS:
