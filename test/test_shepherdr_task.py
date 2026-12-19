@@ -2282,6 +2282,28 @@ class NoFalseNeedsYou(unittest.TestCase):
         self.held(dict(ask, transcript_path=self.codex_log(asked + [(at + 110_000, "event_msg", {"type": "task_complete", "turn_id": "u1"})])), ago_s=120)
         self.assertIsNone(self.agents.held_ask("t1"))
 
+    def test_a_cell_an_older_turn_left_running_holds_no_later_ask(self):
+        """fork: (Four Shepherdr suspicions) a turn that ended with a cell still running never says how that cell went. In a
+        later turn a permission's call is cancelled and its model works on (no cell of this turn runs): it went past the
+        ask, yet the old cell held the task on Needs you until the turn ended."""
+        working = [dict(self.idle[0], status={"state": "working"})]
+        at = self.clock - 120_000
+        for end in ("task_complete", "turn_aborted"):
+            older = [(at - 900_000, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": "c16", "input": "npm run dev"}),
+                     (at - 869_000, "response_item", {"type": "custom_tool_call_output", "call_id": "c16",
+                                                      "output": [{"type": "input_text", "text": "Script running with cell ID 16\nWall time 31.0 seconds\nOutput:\n"}]}),
+                     (at - 868_000, "event_msg", {"type": "token_count"}),
+                     (at - 800_000, "event_msg", {"type": end, "turn_id": "u0"})]
+            now_ = [(at - 300, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": "c20", "input": "git push"}),
+                    (at + 30_000, "response_item", {"type": "custom_tool_call_output", "call_id": "c20", "output": "Script failed\ncancelled"}),
+                    (at + 30_001, "event_msg", {"type": "token_count"}),
+                    (at + 40_000, "response_item", {"type": "message", "role": "assistant", "content": []})]
+            ask = {"tool_name": "Bash", "tool_input": {"command": "git push"}, "turn_id": "u1"}
+            self.held(dict(ask, transcript_path=self.codex_log(now_)), ago_s=120)
+            self.assertEqual(self.status(working), ("working", None, None), "without the older turn")
+            self.held(dict(ask, transcript_path=self.codex_log(older + now_)), ago_s=120)
+            self.assertEqual(self.status(working), ("working", None, None), end)
+
     def test_an_ask_from_before_ready_never_holds_a_ready_task(self):
         """#1539: a Codex approval cancelled, its hook still waiting and its log never saying so; then its agent said
         ready: the task stayed Needs you (asks). An ask from before ready is stale (its agent went on to say ready);
