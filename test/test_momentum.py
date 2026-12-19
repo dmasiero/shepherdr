@@ -908,6 +908,23 @@ class Momentum(unittest.TestCase):
         self.assertEqual([x[0] for x in self.spoken("start", "reply") if x[1] == c].count("reply"), 0)
         self.assertEqual(self.run_["pieces"][2]["status"], "queued")
 
+    # fork: (Shepherdr fixes, one merge)
+    def test_on_again_a_piece_that_cant_be_reached_is_tried_again(self):
+        self.told()
+        self.running()
+        b = self.piece()["task"].split("/")[1]
+        self.tasks[b].update(state="queued", status="next")
+        self.round(self.clock + MIN)
+        self.do("off")
+        self.assertEqual(self.run_["pieces"][0].get("held"), "queued")
+        self.down = {b}
+        self.assertEqual([x["title"] for x in self.do("on")["failed"]], ["Fix it"])
+        self.round(self.clock + 2 * MIN)
+        self.down = set()
+        for _ in range(2):
+            self.round(self.clock + 2 * MIN)
+        self.assertEqual((self.run_["pieces"][0]["status"], self.tasks[b]["state"]), ("working", "running"))
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)

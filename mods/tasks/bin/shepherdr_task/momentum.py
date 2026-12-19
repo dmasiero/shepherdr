@@ -532,6 +532,8 @@ def start_queued(xs):
                     p.pop("held", None)
                     p.pop("again", None)  # fork: (Four Shepherdr suspicions) started: no longer one to try again
                     p["status"], p["lookedAt"] = "queued" if got.get("queued") else "working", now()
+                elif same(p, x) and p.get("held"):  # fork: (Shepherdr fixes, one merge) not reached: tried again (momentum_pass), as after a Resume
+                    p["again"] = {"since": now(), "tried": now()}
     return failed_words([(x, e) for x, e in done if isinstance(e, Fail)])
 
 
