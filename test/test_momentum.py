@@ -804,6 +804,69 @@ class Momentum(unittest.TestCase):
         self.do("off")
         self.assertNotIn("carryOn", self.M.state())
 
+    # fork: (Four Shepherdr suspicions) a paused run taken up again when only some of it can be reached
+    def partly(self, away=True):
+        """Two pieces paused, then carried on while the first can't be reached: (its ref, the other's)."""
+        self.running()
+        a, b = (self.piece()["task"].split("/")[1] for _ in range(2))
+        self.do("pause")
+        self.said.clear()
+        self.down = {a}
+        if away:
+            self.t0 = self.t0 + 60 * MIN  # they were back, and left again
+            self.round(self.t0 + 31 * MIN)
+        else:
+            self.assertEqual([x["title"] for x in self.do("resume")["failed"]], ["Fix it"])
+        self.assertEqual((self.st, [p["status"] for p in self.run_["pieces"]]), ("running", ["paused", "working"]))
+        return a, b
+
+    def test_a_piece_that_couldnt_be_reached_is_tried_again_and_the_others_are_left_alone(self, away=True):
+        a, b = self.partly(away)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual(self.run_["pieces"][0]["status"], "paused")
+        self.down = set()
+        self.round(self.clock + 2 * MIN)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual([p["status"] for p in self.run_["pieces"]], ["working", "working"])
+        self.assertEqual([x[1] for x in self.spoken("reply") if x[1] == b], [b])  # told once, as before
+        self.assertEqual(self.tasks[a]["status"], "working")
+        self.assertFalse([p for p in self.run_["pieces"] if p.get("held") or p.get("again")])
+
+    def test_also_after_their_own_resume(self):
+        self.test_a_piece_that_couldnt_be_reached_is_tried_again_and_the_others_are_left_alone(away=False)
+
+    def test_it_stops_trying_that_piece_after_a_while_and_its_run_ends(self):
+        a, b = self.partly()
+        self.tasks[b].update(state="ready", status="ready")
+        self.report()
+        self.round(self.clock + MIN)
+        self.assertEqual(self.st, "running")  # still trying: not over yet
+        for _ in range(20):
+            self.round(self.clock + MIN)
+        self.assertEqual((self.st, bool(self.run_["ended"])), ("waiting", True))
+        n = len(self.said)
+        self.down = set()
+        self.round(self.clock + MIN)
+        self.assertEqual(len(self.said), n)
+
+    def test_one_they_took_up_themself_meanwhile_isnt_told_again(self):
+        a, b = self.partly()
+        self.down = set()
+        self.tasks[a].update(status="working")  # they wrote to it in its own chat
+        self.tasks[a].pop("stopped_by")
+        self.round(self.clock + 2 * MIN)
+        self.round(self.clock + 2 * MIN)
+        self.assertEqual([x for x in self.spoken("reply") if x[1] == a][1:], [])
+
+    def test_paused_again_meanwhile_it_stays_paused(self):
+        self.partly()
+        self.do("pause")
+        n = len(self.spoken("reply"))
+        self.down = set()
+        for _ in range(3):
+            self.round(self.clock + MIN)  # the same absence: paused stays paused
+        self.assertEqual((self.st, len(self.spoken("reply"))), ("paused", n))
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)
