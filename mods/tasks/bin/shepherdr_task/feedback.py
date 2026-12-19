@@ -51,7 +51,8 @@ STOP = set("a an and are as at be but by can could did do does doesnt dont for f
 AGENT_NOTE = ("Feedback for Shepherdr (on in Settings): when Shepherdr itself misbehaves, not the project's own code (a Shepherdr, "
               "shepherdr-task, web app or window feature that doesn't work as meant, a Shepherdr command failing like a bug, the person "
               "frustrated with Shepherdr), run shepherdr-task feedback \"<one line>\" --details \"<goal, what was tried, what went wrong, "
-              "expected, suggested fix>\" once per problem and carry on: it returns at once and the space's Assistant asks the "
+              "expected, suggested fix>\" (single quotes when the words hold a $ or a backtick: the shell changes them in double ones) "  # fork: (Keep dollar amounts on cards)
+              "once per problem and carry on: it returns at once and the space's Assistant asks the "
               "person whether to file it. Never file an issue yourself; no secrets, private paths or whole logs.")
 
 

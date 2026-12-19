@@ -28,7 +28,7 @@ from .github import remote_of  # fork: for gitea.local_merge_refused (gitea.py)
 from . import gitea  # fork: Gitea pull requests through tea (gitea.py)
 from .launch import (
     base_ref, brief, caller_labels, DETACHED, caller_space, current_base, default_branch, default_space, folder_for, handoff, launch,
-    name_tabs, worktree_list,
+    name_tabs, worktree_list, safe_ready,  # fork: safe_ready
     own_path, parent_for, resume_argv, set_branch, setup_for, space_for_folder, tab_title, task_tabs,
 )
 from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, queue_progress, quoted, read_list, Store, store_files
@@ -635,13 +635,34 @@ def folder_desc(t, s):
     return f"{t['worktree']} ({t['branch']})" if t.get("worktree") else s.loc["folder"]
 
 
+# fork: (Keep dollar amounts on cards) what the shell leaves of "$2,480.50" in double quotes: ",480.50", as $2 is empty
+# there ("$0.99" leaves the shell's name: "bash.99"). Only a comma and whole groups of three digits where a word starts.
+LOST_AMOUNT = re.compile(r"(?:^|(?<=[\s(~≈+–—-]))(?:(?:,\d{3})+(?:\.\d+)?(?![\d}\]]|,\S|\.\d)|(?:/[\w./-]+/)?(?:ba|z)?sh\.\d\d(?![\w.]))", re.M)
+
+
+def whole_amounts(args):
+    """fork: refuses ready's words when a dollar amount in them clearly lost its start to the shell, before anything
+    changes, and shows the form that keeps them. "$12" read as "2" can't be seen: the form is the fix."""
+    for what, k in (("summary", "summary"), ("details", "details"), ("AGENTS.md line", "agents_md"), ("--told text", "told")):
+        m = LOST_AMOUNT.search(str(getattr(args, k, None) or ""))
+        if not m:
+            continue
+        cmd = f"{own_path()} ready {shlex.quote(str(args.id))}" + (f" --folder {shlex.quote(args.folder)}" if getattr(args, "folder", None) else "")
+        form = f"{cmd} --told - <<'EOF'\n<the text>\nEOF" if k == "told" else \
+            safe_ready(cmd, "<the summary, on one line>", "- <details, optional, one bullet per line>")
+        raise Fail(f"The {what} has \"{m.group(0)}\", a dollar amount that lost its start: in double quotes the shell reads the "
+                   f"$2 of $2,480.50 as an empty word (and runs anything in backticks). Nothing was changed. Give your words "
+                   f"again like this, with the quotes around EOF, and check every amount:\n{form}")
+
+
 def ready_words(args):
     """The ready summary in one line, refused past SUMMARY_MAX (as Shepherdr's) before anything
     changes; --details, any length, as written."""
+    whole_amounts(args)  # fork: (Keep dollar amounts on cards)
     said = " ".join(str(args.summary or "").split())
     if len(said) > SUMMARY_MAX:
         raise Fail(f"That summary is {len(said)} characters: write a shorter one, {SUMMARY_MAX} at most, in plain words on "
-                   f"what the person now sees or can do (no file names, flags or jargon). Put the detail in --details \"…\" "
+                   f"what the person now sees or can do (no file names, flags or jargon). Put the detail in its details "  # fork: no "…"
                    f"(a few short bullets in plain words, folded on its review card) or in your proof, then run ready again.")
     return said, str(args.details or "").strip()
 
@@ -693,8 +714,9 @@ def quiet_ready(args):
     told = " ".join(str(args.told).split()) if getattr(args, "told", None) is not None else None
     if getattr(args, "nothing", False) and told is not None:
         raise Fail("Say --nothing or --told, not both.")
+    whole_amounts(args)  # fork: (Keep dollar amounts on cards)
     if told is not None and not told:
-        raise Fail("--told takes what you have to say: ready --told \"<the text, as the person should read it>\".")
+        raise Fail("--told takes what you have to say: ready --told - <<'EOF', then the text as the person should read it, then EOF.")  # fork: no "…"
     if told and len(told) > TOLD_MAX:
         raise Fail(f"That is {len(told)} characters: say it in {TOLD_MAX} at most (the rest belongs in an artifact).")
     with open_store(args) as s:
@@ -922,7 +944,7 @@ def review_refusal(s, t, wt):
     delta = (f" Since round on {last[:7]}, have only what changed reviewed (git diff {last[:7]}..HEAD, and any merge's "
              "conflict resolutions), with that round's findings.") if last else ""
     return (f"Review is on and {what} isn't reviewed. Have it reviewed as your brief says, fix what must be fixed, record the "
-            f"round with `{ht} reviewed {ref} --folder {folder} --report \"<findings, a line>\"` (on the commit you'd say "
+            f"round with `{ht} reviewed {ref} --folder {folder} --report - <<'EOF'`, the findings in a line on the next line, then EOF on its own (on the commit you'd say "
             f"ready at), then run ready again.{delta} {rounds - rounds_used(t)} of {rounds} rounds left.")
 
 
@@ -1126,7 +1148,7 @@ def cmd_review_more(args):
             from .news import hold, NO_AGENT, send_or_hold
             note = (f"Your Assistant added one review round to {s.name(t)}: {rounds + 1} in all. Have your final commit reviewed "
                     "(what changed since the last reviewed commit: does it fix that round's findings?), "
-                    f"record it with `{ht} reviewed {s.ref(t)} --folder {folder} --report \"<findings, a line>\"`, then run ready again.")
+                    f"record it with `{ht} reviewed {s.ref(t)} --folder {folder} --report - <<'EOF'`, the findings in a line on the next line, then EOF on its own; then run ready again.")
             r = send_or_hold(live[-1]["address"], note)
             if r == NO_AGENT:
                 # SHEP-324: its agent exited just now: kept for the agent that restarts the task

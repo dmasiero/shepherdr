@@ -195,6 +195,22 @@ def codex_full_trust(argv, folder):
 # One plain word: no expansion, redirect, separator or line break outside quotes, nor $ or ` inside.
 WORD = re.compile(r"""(?:[\w@%+=:,./-]+|'[^']*'|"(?:[^"\\$`]|\\["\\])*")+""")
 UNQUOTE = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)\"""")
+# fork: (Keep dollar amounts on cards) a heredoc whose delimiter is in single quotes, as closing_line teaches it, and
+# nothing after its end: the shell hands its lines over as written, so it can run nothing.
+HEREDOC = re.compile(r"<<'(\w+)'[ \t]*\n(.*)", re.S)
+
+
+def heredoc_only(text):
+    """fork: whether text is one quoted heredoc that ends the command: its first line that is the delimiter is its last."""
+    m = HEREDOC.fullmatch(text)
+    return bool(m) and m.group(1) in m.group(2).split("\n") and m.group(2).split("\n").index(m.group(1)) == m.group(2).count("\n")
+
+
+def safe_ready(command, summary, details=None, agents_md=None):
+    """fork: (Keep dollar amounts on cards) ready with its words where no shell reads them: $2,480.50, `code` and
+    card's all arrive as written. command: shepherdr-task ready <task> --folder <folder>."""
+    return "\n".join([f"{command} --summary - <<'EOF'", summary, *([details] if details else []),
+                      *([f"AGENTS.md: {agents_md}"] if agents_md else []), "EOF"])
 
 
 def own_command(path, text, sandboxed=False):
@@ -215,11 +231,14 @@ def own_command(path, text, sandboxed=False):
             for env in ((pre or "env ") + CLAUDE_PROFILE,) if who == "claude" else (pre,):
                 if env and f"-- {env}{who} " in text:
                     text = text.replace(f"-- {env}{who} ", f"-- env PATH=@shepherdr-reviewer {who} ", 1)
-    words, at, text = [], 0, text.strip()
+    words, at, text, fed = [], 0, text.strip(), False
     while at < len(text):
         if text[at] in " \t":
             at += 1
             continue
+        if text.startswith("<<", at) and heredoc_only(text[at:]):
+            fed = True  # fork: the command's words on its stdin
+            break
         m = WORD.match(text, at)
         if not m:
             return False
@@ -230,6 +249,8 @@ def own_command(path, text, sandboxed=False):
         words[0] = tool_name(words[0], path)
     if len(words) >= 2 and words[0] == "@shepherdr-task" and words[1] in OWN:
         return True
+    if fed:
+        return False  # fork: only shepherdr-task's own verbs take one
     if len(words) >= 2 and words[0] == "@shepherdr-browser" and browser_path():
         return True
     if len(words) >= 2 and words[0] == "@shepherdr-desktop" and desktop_path():
@@ -683,10 +704,16 @@ def closing_line(s, task, parent=None, argv=None):
     It names this shepherdr-task by its full path: only that form runs without asking (own_argv)."""
     done = "finished and committed" if task.get("mode") == "worktree" else "finished"
     ht = own_path()
-    text = (f"When the work is {done}, run `{ht} ready {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} "
-            f"--summary \"<what the person now sees or can do, plain words, at most {SUMMARY_MAX} characters>\"` (optionally "
-            f"`--details \"<a few short bullets in plain words, one per line: what changed for the person first, then how it was checked>\"`; with `--agents-md \"<one line>\"` when you learned something "
-            f"about setting up or testing this repo that its AGENTS.md lacks). The person marks it as done from there; never mark it done yourself.")
+    # fork: (Keep dollar amounts on cards) the words go in a quoted heredoc: in "…" the shell took the $2 of $2,480.50
+    form = safe_ready(f"{ht} ready {s.ref(task)} --folder {shlex.quote(s.loc['folder'])}",
+                      f"<what the person now sees or can do, plain words, at most {SUMMARY_MAX} characters, on this one line>",
+                      "- <details, optional: a few short bullets in plain words, one per line: what changed for the person first, then how it was checked>",
+                      "<optional last line: what you learned about setting up or testing this repo that its AGENTS.md lacks>")
+    text = (f"When the work is {done}, run this as one command, your words in place of each <…> (leave out an optional line you don't need):\n"
+            f"```sh\n{form}\n```\n"
+            "Keep <<'EOF' with its quotes: your words then arrive exactly as you write them ($ amounts, backticks, quotes, apostrophes). "
+            "Other flags (--proof <id>, --pr <n>) go before the <<. It runs without asking, like the commands below. The person marks "
+            "the task as done from there; never mark it done yourself.")
     if task.get("mode") == "worktree":
         # SHEP-320: tasks run in parallel, also on the same files: catching up with its base is part of finishing
         base = task.get("base") or "main"
@@ -697,7 +724,7 @@ def closing_line(s, task, parent=None, argv=None):
     on, rounds = review_limits(s, task)
     if on:
         text += (f" Review is on: after each review round, record it on the commit it reviewed with `{ht} reviewed {s.ref(task)} "
-                 f"--folder {shlex.quote(s.loc['folder'])} --report \"<its findings in a line>\"` (add `--commit <sha>` if you committed fixes since; at most {rounds} rounds, "
+                 f"--folder {shlex.quote(s.loc['folder'])} --report - <<'EOF'`, its findings in a line on the next line, then EOF on its own (add `--commit <sha>` before the << if you committed fixes since; at most {rounds} rounds, "
                  f"the number the person asked for: never more); ready refuses a final commit no round was recorded on while "
                  f"rounds are left. Once all {rounds} are used, fix the last round's must-fix findings and say ready without "
                  f"another round, writing in --details that the last fix wasn't reviewed again.")
@@ -713,6 +740,10 @@ def closing_line(s, task, parent=None, argv=None):
         text += (f" A problem in Shepherdr itself, not this task's code: `{ht} feedback \"<one line>\" --details \"<goal, what was "
                  f"tried, what went wrong, expected, suggested fix>\"` returns at once and your Assistant offers the person to file "
                  f"it; carry on.")
+    # fork: (Keep dollar amounts on cards) the same for every other command whose words someone reads
+    text += (" In these commands too, double quotes let the shell change your words: \"$2,480.50\" arrives as \",480.50\", and "
+             "`code` in backticks is run. With a $ or a backtick in them, use single quotes (no apostrophe fits in them), or for "
+             "--body, --details, --report and tell-assistant's text write - in place of the words and give them as <<'EOF' lines, as for ready.")
     text += (f" Your shepherdr-task command is {ht}: write that full path each time (never the bare name), as one plain command; "
              f"then its {', '.join(OWN)} commands run without asking.")
     text += browser_line()
@@ -726,7 +757,7 @@ def closing_line(s, task, parent=None, argv=None):
                  "browser), shepherdr-desktop's (your desktop), shepherdr-artifact's (your proof), `git add`/`git commit` and your review's `hc run`/`hc wait`/`hc read`/"
                  "`hc get`/`hc kill` (its prompt in single quotes), `git fetch`/`git rebase` "
                  "sandbox_permissions \"require_escalated\" from the first try, each as one plain command (no && chains, no $(…), "
-                 "no git options before the verb): then they run without asking.")
+                 "no git options before the verb; ready's <<'EOF' lines are fine): then they run without asking.")
     # No "report to your coordinator": Herdr tells the Assistant itself (news_pass).
     return text
 

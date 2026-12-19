@@ -650,7 +650,7 @@ def run_rules(s, t):
     ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
     return (f"This task is one run of a schedule. How it ends: if there was nothing to do, run `{ht} ready {ref} --folder {folder} "
             f"--nothing` (it is filed as done, and nobody is told). If you only have something to tell the person (a brief, "
-            f"what you found), run `{ht} ready {ref} --folder {folder} --told \"<the text, as they should read it>\"` (it is "
+            f"what you found), run `{ht} ready {ref} --folder {folder} --told - <<'EOF'`, then the text on the next lines, as they should read it, then a line that is only EOF (it is "  # fork: (Keep dollar amounts on cards)
             "posted in the space's chat and the task is done). If it is a reminder for the person to do something themselves, "
             "say it in your message and end your turn: it waits for them until they mark it as done. If you changed anything "
             "(files, commits), hand it in like any task with your usual ready and a summary: it is reviewed and merged as "

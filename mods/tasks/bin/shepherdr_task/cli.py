@@ -172,6 +172,44 @@ def remote(machine, argv):
 
 # ---- cli ------------------------------------------------------------------------------------
 
+# fork: (Keep dollar amounts on cards) what people read, by its argument's name: "-" takes it from stdin, where no shell
+# reads it (a <<'EOF' heredoc, launch.safe_ready).
+FROM_STDIN = ("summary", "details", "agents_md", "told", "report", "body", "prompt")
+
+
+def words_from_stdin(args):
+    """fork: the one argument given as "-" gets stdin, as written. ready's summary gets its first line, its details the
+    rest, and a last line "AGENTS.md: ..." is its --agents-md. Refused before anything changes."""
+    # tell-assistant's text too; never reply's or status's, whose "-" may be what the person wrote
+    names = FROM_STDIN + (("text",) if args.fn is cmd_tell else ())
+    dashes = [k for k in names if getattr(args, k, None) == "-"]
+    if not dashes:
+        return
+    if len(dashes) > 1:
+        raise Fail("Only one of them can be - (the words on stdin). For ready, give --summary - alone: its first line is the "
+                   "summary, the lines after it the details.")
+    said = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read().decode("utf-8", "replace").strip()
+    if not said:
+        raise Fail("- takes the words from stdin, and nothing came. Give them as lines after the command: "
+                   "... - <<'EOF', then your words, then a line that is only EOF.")
+    if dashes[0] != "summary":
+        setattr(args, dashes[0], said)
+        return
+    first, _, rest = said.partition("\n")
+    rest = rest.strip("\n").rstrip()
+    body, _, last = rest.rpartition("\n")
+    given = {"details": rest}
+    if last.startswith("AGENTS.md: "):
+        given = {"details": body.rstrip(), "agents_md": last[len("AGENTS.md: "):]}
+    for k, v in given.items():
+        if v and getattr(args, k, None):
+            raise Fail(f"The {'details' if k == 'details' else 'AGENTS.md line'} came twice: on stdin and in --{k.replace('_', '-')}. Give them once, on stdin.")
+    args.summary = first.strip()
+    for k, v in given.items():
+        if v:
+            setattr(args, k, v)
+
+
 def main():
     argv = sys.argv[1:]
     if argv[:1] == ["--detach"]:
@@ -302,7 +340,8 @@ def main():
     when_opts(c)
     c = cmd("ready", cmd_ready, "a worker's task is finished (worktree tasks: committed): it waits in Ready for the person's Accept (opens a pull request on GitHub)")
     c.add_argument("--summary", help=f"what the person now sees or can do, in plain words, at most {SUMMARY_MAX} characters "
-                                     "(no file names, flags or jargon); longer is refused")
+                                     "(no file names, flags or jargon); longer is refused. -: from stdin, its first line; "
+                                     "the lines after it are the details, a last \"AGENTS.md: ...\" line --agents-md (fork)")
     c.add_argument("--details", help="optional: a few short bullets in plain words (one \"- \" per line): what changed for the "
                                      "person first, then how it was checked; file names only where they help; never one dense "
                                      "paragraph. Folded under Details in the Accept card")
@@ -324,7 +363,7 @@ def main():
                                                   "(refused when it changed anything)")
     c = cmd("reviewed", cmd_reviewed, "a task's agent records one review round of its current commit (Review: on): ready then "
                                       "accepts that commit; uses one of its Review rounds")
-    c.add_argument("--report", help="the round's findings in a line (levels, what was fixed)")
+    c.add_argument("--report", help="the round's findings in a line (levels, what was fixed); -: from stdin")  # fork: -
     c.add_argument("--commit", help="the commit the round reviewed, when fixes were committed since (default: the newest commit of "
                                          "the task's branch, wherever it is checked out)")
     cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
@@ -640,6 +679,7 @@ def main():
         p.print_help()
         return 1
     try:
+        words_from_stdin(args)  # fork: (Keep dollar amounts on cards)
         rc = args.fn(args)
     except Fail as e:
         return _refused(args, str(e))
