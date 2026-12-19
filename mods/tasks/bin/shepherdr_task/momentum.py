@@ -821,7 +821,8 @@ def momentum_pass(report=None):
                 run["pieces"].remove(p)  # not even its task was there
         # fork: (Four Shepherdr suspicions) paused ones a Resume couldn't reach: once a minute, for as long as a whole run is tried
         for p in [p for p in everyone(run) if p.get("again")]:
-            if p["status"] in ("working", "ready", "done"):
+            # fork: (Shepherdr fixes, one merge) or it asks them something by now (a chat that was stopped reads "needs" too)
+            if p["status"] in ("working", "ready", "done") or (p["status"] == "needs" and not chat.is_chat(p)):
                 p.pop("again")  # the person took it up in its own chat
                 p.pop("held", None)
             elif st["status"] != "running" or run.get("wrapped") or at - p["again"]["since"] > CARRY_ON_MS:

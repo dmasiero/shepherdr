@@ -980,6 +980,17 @@ class Momentum(unittest.TestCase):
             self.do("resume")
         self.assertEqual((self.st, self.tasks[a].get("stopped_by"), self.lead["status"]["state"]), ("off", "you", "idle"))
 
+    def test_one_they_took_up_that_asks_them_something_isnt_answered_with_carry_on(self):
+        a, b = self.partly()
+        self.down = set()
+        self.tasks[a].update(status="needs")  # they wrote to it, it worked between two looks and asks them now
+        self.tasks[a].pop("stopped_by")
+        n = len([x for x in self.spoken("reply") if x[1] == a])
+        for _ in range(3):
+            self.round(self.clock + 2 * MIN)
+        self.assertEqual(len([x for x in self.spoken("reply") if x[1] == a]), n)
+        self.assertEqual(self.run_["pieces"][0]["status"], "needs")
+
     def test_its_start_screen_waits_for_the_person_however_long(self):
         self.running()
         self.lead.update(turn=0, status=None)
