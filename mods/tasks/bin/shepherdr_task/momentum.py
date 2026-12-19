@@ -742,6 +742,7 @@ def momentum_pass(report=None):
         return
     run = run_of(st["run"])
     if st["status"] not in ("running", "limit") or not run or run.get("ended"):
+        chat.keep_between()  # fork: (Four Shepherdr suspicions)
         return
     if chat.is_chat(run.get("lead")) and run["lead"]["status"] == "starting":
         try:
