@@ -1893,6 +1893,8 @@ class ShippedTemplates(unittest.TestCase):
         """What the rename's step_templates left on Doug's machines: 13491b8b's templates in today's names."""
         from shepherdr_task import rename
         for role in self.shipped.ROLES:
+            if role == "momentum":
+                continue  # fork: (Shepherdr fixes, one merge) that one came on Dec 18: no such file then
             text = subprocess.run(["git", "-C", ROOT, "show", f"13491b8b:templates/{role}.md"], capture_output=True, text=True).stdout
             self.assertTrue(rename.old_in(text), role)
             self.assertTrue(self.shipped.ours(role, rename.modern(text)), role)
