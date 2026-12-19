@@ -2282,6 +2282,28 @@ class NoFalseNeedsYou(unittest.TestCase):
         self.held(dict(ask, transcript_path=self.codex_log(asked + [(at + 110_000, "event_msg", {"type": "task_complete", "turn_id": "u1"})])), ago_s=120)
         self.assertIsNone(self.agents.held_ask("t1"))
 
+    def test_a_cell_an_older_turn_left_running_holds_no_later_ask(self):
+        """fork: (Four Shepherdr suspicions) a turn that ended with a cell still running never says how that cell went. In a
+        later turn a permission's call is cancelled and its model works on (no cell of this turn runs): it went past the
+        ask, yet the old cell held the task on Needs you until the turn ended."""
+        working = [dict(self.idle[0], status={"state": "working"})]
+        at = self.clock - 120_000
+        for end in ("task_complete", "turn_aborted"):
+            older = [(at - 900_000, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": "c16", "input": "npm run dev"}),
+                     (at - 869_000, "response_item", {"type": "custom_tool_call_output", "call_id": "c16",
+                                                      "output": [{"type": "input_text", "text": "Script running with cell ID 16\nWall time 31.0 seconds\nOutput:\n"}]}),
+                     (at - 868_000, "event_msg", {"type": "token_count"}),
+                     (at - 800_000, "event_msg", {"type": end, "turn_id": "u0"})]
+            now_ = [(at - 300, "response_item", {"type": "custom_tool_call", "name": "exec", "call_id": "c20", "input": "git push"}),
+                    (at + 30_000, "response_item", {"type": "custom_tool_call_output", "call_id": "c20", "output": "Script failed\ncancelled"}),
+                    (at + 30_001, "event_msg", {"type": "token_count"}),
+                    (at + 40_000, "response_item", {"type": "message", "role": "assistant", "content": []})]
+            ask = {"tool_name": "Bash", "tool_input": {"command": "git push"}, "turn_id": "u1"}
+            self.held(dict(ask, transcript_path=self.codex_log(now_)), ago_s=120)
+            self.assertEqual(self.status(working), ("working", None, None), "without the older turn")
+            self.held(dict(ask, transcript_path=self.codex_log(older + now_)), ago_s=120)
+            self.assertEqual(self.status(working), ("working", None, None), end)
+
     def test_an_ask_from_before_ready_never_holds_a_ready_task(self):
         """#1539: a Codex approval cancelled, its hook still waiting and its log never saying so; then its agent said
         ready: the task stayed Needs you (asks). An ask from before ready is stale (its agent went on to say ready);
@@ -13088,6 +13110,39 @@ class AwaySchedules(unittest.TestCase):
         for minutes, fired in ((32, False), (33, True)):
             at = t0 + minutes * 60000
             self.assertIs(away.due(a, away.last_seen(cache, at, True, gone), at), fired)
+
+    def test_an_error_inside_the_check_starts_nothing_that_round(self):
+        """fork: (Four Shepherdr suspicions) the person is in the app another machine serves, this machine's own record is
+        hours old. A check that breaks (no thread to ask with) knows nothing: read by this machine's record alone, the
+        schedule fired while they were there. It waits for a round that knows."""
+        import threading
+        from shepherdr_task import analytics, home
+        H, t0, au, mock = self.H, self.t0, self.au, self.mock
+        self.clock = t0
+        os.makedirs(au.STORE, exist_ok=True)
+        self.auto("add", title="While I'm out", prompt="x", when="away 6h")
+        self.A.record("message.sent", at=t0 + 60000, chat="c1", how="typed")
+        there = {"t": t0 + 7 * H}
+        for p in (mock.patch.object(au, "SEEN", os.path.join(self.tmp, ".seen.json")), mock.patch.object(home, "home_pass", lambda r: None),
+                  mock.patch.object(analytics, "_others", lambda: ["main"]), mock.patch.object(analytics, "_theirs", lambda m, argv: dict(there)),
+                  *(mock.patch.object(au, n, lambda *a, **k: None) for n in (
+                      "stopped_pass", "archive_pass", "news_pass", "end_done_pass", "memory_guard", "lost_logs_pass", "cli_check_pass", "machines_pass"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+        def look(at, broken=False):
+            self.clock = at
+            report, start = {"started": [], "done": [], "attention": [], "fired": []}, threading.Thread.start
+            def no(t):
+                raise RuntimeError("can't start new thread")
+            with mock.patch.object(threading.Thread, "start", no if broken else start):
+                au.one_pass(report)
+            return [f["why"] for f in report["fired"]]
+        self.assertEqual(look(t0 + 7 * H + 60000), [])
+        self.assertEqual(look(t0 + 7 * H + 5 * 60000, broken=True), [], "they are in the app on the other machine")
+        self.assertEqual(look(t0 + 7 * H + 8 * 60000), [])
+        self.assertEqual(look(t0 + 13 * H + 60000), ["away"])  # away for real: it still fires, once
+        self.assertEqual(look(t0 + 13 * H + 5 * 60000), [])
 
     def test_last_answers_for_another_machine(self):
         self.A.record("message.sent", at=self.t0, chat="c1", how="typed")

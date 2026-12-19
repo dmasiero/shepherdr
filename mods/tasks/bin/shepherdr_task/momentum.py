@@ -399,6 +399,35 @@ def pause():
     return failed_words(halt(xs))
 
 
+def go_on(x):
+    return tell_task(x, "start") if x.get("held") == "queued" else tell_task(x, "reply", CARRY_ON)
+
+
+def went_on(run, done):
+    """Marks each one that took it as working again."""
+    for x, got in done:
+        for p in everyone(run):
+            if same(p, x) and not isinstance(got, Fail):
+                p.pop("held", None)
+                p.pop("again", None)
+                p["status"], p["lookedAt"] = "working", now()
+
+
+def try_again(rid, xs):
+    """fork: (Four Shepherdr suspicions) the paused ones their Resume (or their absence) couldn't reach, told once more. Paused or
+    switched off while they were told: they stop too, as the rest did."""
+    done = each(xs, go_on)
+    for x, e in done:
+        if isinstance(e, Fail):
+            print(f"{time.strftime('%H:%M:%S')} momentum: {x['title']}: {e}", flush=True)
+    with changing() as (st, run):
+        mine = bool(run) and run["id"] == rid and not run.get("ended") and st["status"] == "running"
+        if mine:
+            went_on(run, done)
+    if not mine:
+        halt([x for x, e in done if not isinstance(e, Fail)])
+
+
 def carry_on(away=False, again=False):
     """Resume (the person's, or their next absence's), and after a plan's limit their Start again."""
     with changing() as (st, run):
@@ -418,18 +447,18 @@ def carry_on(away=False, again=False):
                 if run:
                     end_run(st, run)
     if xs:
-        done = each(xs, lambda x: tell_task(x, "start") if x.get("held") == "queued" else tell_task(x, "reply", CARRY_ON))
+        done = each(xs, go_on)
         bad = [(x, e) for x, e in done if isinstance(e, Fail)]
         if len(bad) == len(xs):
             raise Fail(f"Couldn't carry on: {bad[0][1]}")
         with changing() as (st, run):
             if st["status"] not in ("limit", "paused") or not run:
                 return failed_words(bad)  # switched off meanwhile
-            for x, got in done:
+            went_on(run, done)
+            for x, _ in bad:  # fork: (Four Shepherdr suspicions) not reached: tried again (momentum_pass), not left paused for good
                 for p in everyone(run):
-                    if same(p, x) and not isinstance(got, Fail):
-                        p.pop("held", None)
-                        p["status"], p["lookedAt"] = "working", now()
+                    if same(p, x) and p.get("held") and p["status"] != "limit":
+                        p["again"] = {"since": now(), "tried": now()}
             run["ended"], run["stoppedBy"] = None, None
             st.pop("limit", None)
             put(st, "running")
@@ -501,6 +530,7 @@ def start_queued(xs):
             for p in everyone(run) if run else []:
                 if same(p, x) and not isinstance(got, Fail):
                     p.pop("held", None)
+                    p.pop("again", None)  # fork: (Four Shepherdr suspicions) started: no longer one to try again
                     p["status"], p["lookedAt"] = "queued" if got.get("queued") else "working", now()
     return failed_words([(x, e) for x, e in done if isinstance(e, Fail)])
 
@@ -713,6 +743,7 @@ def momentum_pass(report=None):
         return
     run = run_of(st["run"])
     if st["status"] not in ("running", "limit") or not run or run.get("ended"):
+        chat.keep_between()  # fork: (Four Shepherdr suspicions)
         return
     if chat.is_chat(run.get("lead")) and run["lead"]["status"] == "starting":
         try:
@@ -723,7 +754,8 @@ def momentum_pass(report=None):
     began, at = st["since"], now()
     xs = [x for x in everyone(run) if x["status"] not in ("done", "starting")]
     looks = each(xs, lambda x: look(x, at))
-    wrap, hold = [], []
+    wrap, hold, retry = [], [], []
+    answered = [x for x, v in looks if isinstance(v, dict)]
     with changing() as (st, run):
         if st["since"] != began or not run:
             return  # the person tapped something meanwhile: the next round looks again
@@ -779,12 +811,25 @@ def momentum_pass(report=None):
                 p.update(status="working", lookedAt=at, late=True)  # the next look tells
             elif at - p["askedAt"] > STARTED_MS:
                 run["pieces"].remove(p)  # not even its task was there
+        # fork: (Four Shepherdr suspicions) paused ones a Resume couldn't reach: once a minute, for as long as a whole run is tried
+        for p in [p for p in everyone(run) if p.get("again")]:
+            if p["status"] in ("working", "ready", "done"):
+                p.pop("again")  # the person took it up in its own chat
+                p.pop("held", None)
+            elif st["status"] != "running" or run.get("wrapped") or at - p["again"]["since"] > CARRY_ON_MS:
+                p.pop("again")
+            elif run.get("finishing") and p.get("held") == "queued":
+                p.pop("again")  # switched off meanwhile: one that never began starts no more
+            elif at - p["again"]["tried"] >= LOOK_AWAY_MS and any(same(p, x) for x in answered):
+                p["again"]["tried"] = at
+                retry.append(dict(p))
         if st["status"] == "limit" or run.get("wrapped"):  # or its hours are used: one still queued starts no more
             hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
         if run.get("finishing"):  # fork: (Off lets running work finish) nor does one once the switch is off
             hold = [p for p in run["pieces"] if p["status"] == "queued" and not p.get("held")]
         # over: the lead has handed in (or stopped) and no piece is at work or about to be
         busy = [p for p in run["pieces"] if p["status"] in ("working", "starting") or (p["status"] == "queued" and not p.get("held"))]
+        busy += [p for p in everyone(run) if p.get("again")]  # fork: (Four Shepherdr suspicions) still being tried: not over yet
         lead = (run.get("lead") or {}).get("status")
         # a lead that only waits (its turn ended as its last piece did) still has its report to write: given a while
         if busy or lead != "needs" or run["lead"].get("asks"):
@@ -808,6 +853,8 @@ def momentum_pass(report=None):
             run.pop("tell", None)
     if hold:
         halt(hold, only_queued=True)
+    if retry:
+        try_again(run["id"], retry)
     if tell and not (run_of(run["id"]) or {}).get("ended"):
         tell_lead(run["id"], lead_x, tell)
     for x, e in each(wrap, lambda x: tell_task(x, "reply", WRAP_UP, "--auto")):

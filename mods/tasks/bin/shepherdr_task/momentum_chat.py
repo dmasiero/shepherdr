@@ -11,6 +11,8 @@ Shepherdr started has a task there instead, and momentum.py goes on speaking to 
 
 Only documented things are used on it: hc run, hc send (news.person_send, news_send) and, on the person's own tap, hc
 interrupt. One that ended starts again when somebody writes to it, as every space's Assistant does (revive.py)."""
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -93,13 +95,67 @@ def keep_log(k):
     got = log_of(k) if k else None
     if not got:
         return None
-    had = logs()
-    old = next((x for x in had if x["path"] == got[1]), None)
-    if old and old.get("terminal") == k.get("address"):
-        return got[1]
-    new = {"kind": got[0], "path": got[1], "at": (old or {}).get("at") or now(), "terminal": k.get("address")}
-    _write(_dir("chat.json"), {"logs": ([x for x in had if x is not old] + [new])[-LOGS_KEPT:]})
+    with _listing():
+        had = logs()
+        old = next((x for x in had if x["path"] == got[1]), None)
+        if old and old.get("terminal") == k.get("address"):
+            return got[1]
+        new = {**(old or {}), "kind": got[0], "path": got[1], "at": (old or {}).get("at") or now(), "terminal": k.get("address")}
+        _write(_dir("chat.json"), {"logs": ([x for x in had if x is not old] + [new])[-LOGS_KEPT:]})
     return got[1]
+
+
+# ---- fork: (Four Shepherdr suspicions) what the person wrote there goes along whatever became of its terminal: read from
+# every conversation no run was told of yet ("told" in the list), not only from the one whose agent still lives
+
+KEEP_MS = 60 * 1000             # how often the chat's conversation is looked up while no run is on
+_kept = {"at": 0}
+
+
+@contextlib.contextmanager
+def _listing():
+    """The list of conversations changed by one at a time: the scheduler's look and a tap's start can meet."""
+    os.makedirs(_dir(), mode=0o700, exist_ok=True)
+    with open(_dir(".chat.lock"), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def keep_between():
+    """Between runs: the conversation its chat has now is kept in the list, so it is known also once its terminal is gone
+    (the person's message started an agent there, then the machine restarted)."""
+    if not os.path.isdir(_dir("space")) or abs(now() - _kept["at"]) < KEEP_MS:
+        return
+    _kept["at"] = now()
+    try:
+        keep_log(terminal())
+    except Exception as e:  # never stops the scheduler's round
+        print(f"momentum: its chat: {e}", flush=True)
+
+
+def untold(since):
+    """The kept conversations no run was told the person's words of. In a list an older Shepherdr kept (nothing says
+    "told"): the ones since the last run began (since, ms)."""
+    had = logs()
+    if any("told" in x for x in had):
+        return [x for x in had if not x.get("told")]
+    return [x for x in had if (x.get("at") or 0) >= since]
+
+
+def words_in(xs):
+    text = "\n".join(w for w in (words_since(x["path"]) for x in xs) if w)
+    return text if len(text) <= WORDS_KEPT else "…" + text[-WORDS_KEPT:]
+
+
+def mark_told(xs):
+    """Once a run has them: these, and every one before them."""
+    from .momentum import _write
+    paths = {x["path"] for x in xs}
+    with _listing():
+        had = logs()
+        last = max((i for i, x in enumerate(had) if x["path"] in paths), default=-1)
+        if last >= 0:
+            _write(_dir("chat.json"), {"logs": [{**x, "told": True} if i <= last else x for i, x in enumerate(had)]})
 
 
 def own_words(w):
@@ -117,15 +173,42 @@ def own_words(w):
     return w
 
 
+def person_lines(log):
+    """fork: (Four Shepherdr suspicions) everything written to its agent in this conversation, the whole log, a line at a
+    time (agents.log_tail reads its newest 256 KB, which a long answer fills); a message Claude Code took in while it
+    answered too, logged as a queued_command."""
+    from .agents import from_person
+    try:
+        f = open(log, "rb") if log else None
+    except OSError:
+        f = None
+    if not f:
+        return
+    with f:
+        for raw in f:
+            if not any(x in raw for x in (b'"user"', b'"user_message"', b'"queued_command"')):
+                continue
+            try:
+                d = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue  # still being written
+            if not isinstance(d, dict):
+                continue
+            a = d.get("attachment")
+            if d.get("type") == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command":
+                if d.get("isSidechain") or a.get("commandMode") != "prompt" or (a.get("origin") or {}).get("kind", "human") != "human":
+                    continue
+                d = {"type": "user", "message": {"content": a.get("prompt")}}
+            w = from_person(d)
+            if w:
+                yield w
+
+
 def words_since(log):
     """What the person wrote in this conversation, oldest first: Shepherdr's own messages (the run's start, news) and
     the instructions left out."""
-    from .agents import from_person, log_tail
     out = []
-    for d in log_tail(log) if log else []:
-        w = from_person(d)
-        if not w:
-            continue
+    for w in person_lines(log):
         w = own_words(w.strip())  # he wrote first: his words follow the instructions
         w = re.sub(r"<(shepherdr-[\w-]+)\b[^>]*>[\s\S]*?</\1\s*>|<system-reminder>[\s\S]*?</system-reminder>|<hc\b[^>]*/>", "", w).strip()
         if not w or w.startswith("<") or w == CARRY_ON or (out and out[-1] == w):
@@ -210,7 +293,10 @@ def say(x, text):
     run = run_of(state()["run"])
     if not run:
         raise Fail(NO_LEAD)
-    return launch(run, again=True)  # its terminal is gone for good: a fresh one, on the same run
+    xs = untold(run["started"])  # fork: (Four Shepherdr suspicions) with what they wrote to the one that is gone
+    new = launch(run, words_in(xs), again=True)  # its terminal is gone for good: a fresh one, on the same run
+    mark_told(xs)
+    return new
 
 
 # ---- a run begins -------------------------------------------------------------------------------------
@@ -242,7 +328,7 @@ def run_message(run, words="", again=False):
     if run.get("setOff"):
         text += "\n\n" + run["setOff"]
     if words:
-        text += "\n\nWhat the person wrote in this space since the last run began, word for word (it counts, where it still applies):\n" + words
+        text += f"\n\nWhat the person wrote in this space since {'this run' if again else 'the last run'} began, word for word (it counts, where it still applies):\n" + words
     if again:
         text += "\n\nThis run was under way already and its agent is gone: read the run's file and the journal first, and carry on from there."
     text = re.sub(r"</?shepherdr-momentum\b", lambda m: m.group(0).replace("<", "&lt;"), text)
@@ -314,7 +400,10 @@ def start(rid):
                         cur["lead"].pop("claim", None)
                 return None
             raise Fail("Its chat was still busy with something else.")
-        new = launch(run, words_since(keep_log(old)) if old else "")
+        keep_log(old)
+        xs = untold((M.run_of(st.get("lastRun")) or {}).get("started") or 0)  # fork: (Four Shepherdr suspicions) also of one that is gone
+        new = launch(run, words_in(xs))
+        mark_told(xs)
         if old:
             sh(["hc", "kill", old["address"]])
             sh(["hc", "rm", old["address"]])
