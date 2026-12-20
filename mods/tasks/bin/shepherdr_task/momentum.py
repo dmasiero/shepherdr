@@ -924,7 +924,8 @@ def cmd_momentum(args):
     from .output import say
     what = args.what
     if what in PERSON:
-        not_an_agent("Only the person changes Momentum's switch, never an agent.")
+        not_an_agent("Only the person answers Momentum's questions, never an agent." if what == "answer" else  # fork: (Momentum carries work on)
+                     "Only the person changes Momentum's switch, never an agent.")
     if what == "piece":
         if not args.title or not args.space:
             raise Fail("momentum piece \"<title>\" --kind focus|housekeeper --folder <folder> --space <space id> --prompt-file <brief>")

@@ -242,7 +242,7 @@ def ask(iid, question, why, options=None, recommended=None):
             raise Fail(f"“{it['title']}” just changed: look at it again (momentum ongoing).")
         if not s and waiting_count(d, (iid,)) >= OPEN:
             raise Fail(f"{OPEN} pieces of work are open already: let the person answer one first.")
-        raise_ask(it, s, v, question, why, opts, recommended)
+        raise_ask(it, now_open, v, question, why, opts, recommended)
         return it
 
 
@@ -333,11 +333,11 @@ def may_start(run, iid, gathers):
 
 
 def take_in(runs):
-    """Each piece of these runs that belongs to an item is its step: also one whose command was cut off."""
+    """Each piece of these runs that belongs to an item is its step, also one whose command was cut off after its start."""
     for run in runs:
         for p in (run or {}).get("pieces", []):
-            if not p.get("item") or "/" not in p["task"]:
-                continue
+            if not p.get("item") or "/" not in p["task"] or p["status"] == "starting" or p.get("late"):
+                continue  # one cut off as it started: a look tells first whether it came through (momentum_pass)
             with changing() as d:
                 it = find(d, p["item"])
                 if not it:
