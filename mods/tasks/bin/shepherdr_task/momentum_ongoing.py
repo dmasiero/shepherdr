@@ -54,6 +54,14 @@ def load():
     return d
 
 
+def seen():
+    """The list for the run's own bookkeeping: one that can't be read never stops a run, it only carries nothing on."""
+    try:
+        return load()
+    except Fail:
+        return {"version": 1, "items": [], "answered": {}, "lessons": []}
+
+
 def shape(d):
     """What the app reads: the agreed shape, nothing of the engine's own."""
     return {"version": 1, "items": [{k: it.get(k) for k in ITEM} for it in d["items"]]}
@@ -578,7 +586,7 @@ def mark(d, st):
 def carried(run):
     """The answers this run takes up, in words for its lead."""
     out = []
-    for it in load()["items"]:
+    for it in seen()["items"]:
         c = own(it).get("carry")
         if c and c["ask"] in (run.get("carries") or []):
             out.append(answered_words(it, c))
@@ -596,7 +604,7 @@ def new_run(st, why):
     """The fields a run gets as it begins (momentum's lock held): none with the setting off."""
     if not st.get("keepGoing"):
         return {}
-    cs = [own(it)["carry"] for it in load()["items"] if own(it).get("carry") and not own(it)["carry"].get("wait")]
+    cs = [own(it)["carry"] for it in seen()["items"] if own(it).get("carry") and not own(it)["carry"].get("wait")]
     mine = {"keepGoing": True, "carries": [c["ask"] for c in cs if why != "answer" or not c["run"]]}
     if why == "answer":
         mine.update(byAnswer=True, budget="light", allow=round(max(0, ALLOWANCE["hours"] - today()[1]), 2))
@@ -604,7 +612,7 @@ def new_run(st, why):
 
 
 def full():
-    return waiting_count(load()) >= OPEN
+    return waiting_count(seen()) >= OPEN
 
 
 def deliver():
@@ -696,7 +704,7 @@ def quiet_ms(run, usual):
     if not run.get("byAnswer"):
         return usual
     ids = {p.get("item") for p in run["pieces"]}
-    open_ = any(it["id"] in ids and not it["ask"] and it["state"] == "working" for it in load()["items"]) or bool(run.get("tell"))
+    open_ = any(it["id"] in ids and not it["ask"] and it["state"] == "working" for it in seen()["items"]) or bool(run.get("tell"))
     return QUIET_MS if open_ or not run["pieces"] else M.OFF_QUIET_MS
 
 
@@ -721,6 +729,8 @@ def cmd(args):
     if what == "answer":
         if not args.title or not get("more"):
             raise Fail("momentum answer <ask id> <option id> [--words \"<your words>\"]")
+        from .scheduler import ensure_scheduler
+        ensure_scheduler(quiet=True)  # it finishes an answer cut off half way, and starts the next step
         answer(args.title, args.more, get("words"))
         return {**M.shown(), "ongoing": shape(load())}, "Answered."
     leads()
