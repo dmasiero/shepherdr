@@ -44,6 +44,7 @@ SOCKET = "/run/discobox/server.sock"
 IDLE = 120                           # seconds the SSH forward stays when nothing uses it
 QUIET = 60                           # a command silent this long gets a line saying it still runs
 READY = 360                          # the longest wait for a new box
+LOOK = 5                             # seconds between looks at the connection during a command; two bad ones end it
 FREE_GB = 15                         # free on the machine before a box is made
 
 # What check.yml names, pinned. Fetched once to this machine, kept once in the pool's shared cache, checked against
@@ -110,7 +111,8 @@ def out(**k): print(json.dumps(k)); sys.stdout.flush()
 def state():
     try: return json.load(open(STATE))
     except (OSError, ValueError): return {}
-def git(*c, **k): return subprocess.run(("git", "-C", R) + c, check=True, stdout=subprocess.PIPE, **k).stdout.decode().strip()
+def git(*c, **k): return subprocess.run(("git", "-C", R, "-c", "core.fsync=none") + c,   # a throwaway copy; waiting for the disk took seconds
+                                         check=True, stdout=subprocess.PIPE, **k).stdout.decode().strip()
 def tree():
     i = L + "/index.%d" % os.getpid()
     if os.path.exists(R + "/.git/index"): shutil.copy2(R + "/.git/index", i)
@@ -121,6 +123,17 @@ def env():
     e = dict(os.environ, CHROME=L + "/bin/chrome", LAB="1")
     e["PATH"] = ":".join([L + "/bin", L + "/python/bin", L + "/node/bin", e.get("PATH", "/usr/bin:/bin")])
     return e
+def orphans():
+    """Ends what a run left going here when its connection dropped: its lab command on the person's machine is gone."""
+    n = []
+    for f in os.listdir(L + "/run") if os.path.isdir(L + "/run") else []:
+        pid, _, who = f.partition("."); p = L + "/run/" + f
+        if who in a.get("alive", []): continue
+        try:
+            if who.encode() in open("/proc/%s/environ" % pid, "rb").read(): n.append(open(p).read()); os.killpg(int(pid), 9)
+        except OSError: pass
+        os.remove(p)
+    return n
 def put(sha, f):
     os.makedirs(POOL, exist_ok=True); t = "%s/.%s.%d" % (POOL, sha, os.getpid()); h = hashlib.sha256()
     try:
@@ -154,12 +167,13 @@ def link(name, to):
     if os.path.lexists(p): os.remove(p)
     os.symlink(to, p)
 if what == "look":
-    s = state(); now = None
+    s = state(); now = None; ended = orphans() if "alive" in a else []
     if s.get("tree"):
         try: now = tree()
         except subprocess.CalledProcessError: pass
-    fresh = not os.path.exists("/tmp/.lab-awake"); open("/tmp/.lab-awake", "w").close()
-    out(state=s, now=now, woke=fresh and bool(s), have=[x for x in a.get("kit", []) if os.path.exists(POOL + "/" + x)],
+    mark = os.environ.get("TMPDIR", "/tmp") + "/.lab-awake"   # gone after a stop
+    fresh = not os.path.exists(mark); open(mark, "w").close()
+    out(state=s, now=now, ended=ended, woke=fresh and bool(s), have=[x for x in a.get("kit", []) if os.path.exists(POOL + "/" + x)],
         free=shutil.disk_usage(H).free)
 elif what == "put": put(a["sha"], sys.stdin.buffer)
 elif what == "unpack":
@@ -192,13 +206,19 @@ elif what in ("go", "serve"):
     try: os.chdir(os.path.join(R, a["rel"]))
     except OSError: os.chdir(R)
     if what == "go":
+        e["LAB_RUN"] = a.get("who", "-")
+        if os.getpgid(0) != os.getpid(): os.setpgid(0, 0)   # its own group, so orphans() ends all of it
+        if a.get("who"): os.makedirs(L + "/run", exist_ok=True); open("%s/run/%d.%s" % (L, os.getpid(), a["who"]), "w").write(" ".join(a["cmd"])[:80])
         try: os.execvpe(a["cmd"][0], a["cmd"], e)
         except OSError as x: print("lab: %s: %s" % (a["cmd"][0], x.strerror), file=sys.stderr); sys.exit(127)
     u = "lab-" + a["name"]
     for c in ("stop", "reset-failed"): subprocess.run(["sudo", "systemctl", c, u], stderr=subprocess.DEVNULL)
     sets = ["--setenv=%s=%s" % i for i in e.items() if i[0] not in ("_", "PWD", "SHLVL")]
-    subprocess.run(["sudo", "systemd-run", "-q", "--unit", u, "--uid=%d" % os.getuid(), "--gid=%d" % os.getgid(),
-                    "--property=RemainAfterExit=no", "--working-directory=" + os.getcwd()] + sets + a["cmd"], check=True)
+    prog = shutil.which(a["cmd"][0], path=e["PATH"])   # systemd looks for it on a PATH of its own
+    if not prog: out(up=False, log="no program %s in the box" % a["cmd"][0]); sys.exit(0)
+    r = subprocess.run(["sudo", "systemd-run", "-q", "--unit", u, "--uid=%d" % os.getuid(), "--gid=%d" % os.getgid(),
+                    "--property=RemainAfterExit=no", "--working-directory=" + os.getcwd()] + sets + [prog] + a["cmd"][1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode: out(up=False, log=r.stdout.decode(errors="replace")[-600:]); sys.exit(0)
     time.sleep(1.5); up = subprocess.run(["systemctl", "is-active", "-q", u]).returncode == 0
     out(up=up, log="" if up else subprocess.run(["sudo", "journalctl", "-u", u, "-n", "15", "-o", "cat", "--no-pager"], stdout=subprocess.PIPE).stdout.decode(errors="replace"))
 '''
@@ -380,7 +400,7 @@ class Link:
 
 
 def full(where):
-    return "no space left on %s: \"lab ls\" shows the boxes, \"lab gc\" removes the abandoned ones, \"lab down\" yours" % where
+    return "no space left in the box or on %s: \"lab ls\" shows the boxes, \"lab gc\" removes the abandoned ones, \"lab down\" yours" % where
 
 
 def good_id(i):
@@ -521,10 +541,25 @@ def deliver(link, rec, code, have):
         raise Lab("another command is still running in this box on the older code: wait for it, then run this again")
 
 
+def running():
+    """The lab runs alive on this machine: each holds a lock on its own file, so one that was killed is known to be gone."""
+    d, live = state_dir("runs"), []
+    for n in os.listdir(d):
+        with contextlib.suppress(OSError), open(os.path.join(d, n), "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.remove(f.name)
+            except BlockingIOError:
+                live.append(n)
+    return live
+
+
 def level(link, rec, code, as_is=False):
     """The box on the worktree's code, and a line saying so. Returns the tree it holds."""
-    look = link.box(rec, "look", timeout=180)   # wakes a box that stopped when idle
+    look = link.box(rec, "look", timeout=180, args=dict(alive=running()))   # wakes a box that stopped when idle
     st = look["state"]
+    for c in look["ended"]:
+        say("ended a command that a dropped or killed run had left going in the box: " + c)
     if look["woke"]:
         say("the box had stopped (30 idle minutes do that) and is started again: files are kept, what \"serve\" ran is not")
     if as_is and st:
@@ -740,7 +775,10 @@ def cmd_run(link, a, top):
     rec = mine(top)
     tree = level(link, rec, Code(top), a.as_is)
     rel = os.path.relpath(os.path.realpath(os.getcwd()), top)
-    args = json.dumps(dict(folder=rec["folder"], tree=tree, rel=rel, cmd=a.cmd))
+    who = secrets.token_hex(8)
+    mark = open(os.path.join(state_dir("runs"), who), "w")
+    fcntl.flock(mark, fcntl.LOCK_EX)
+    args = json.dumps(dict(folder=rec["folder"], tree=tree, rel=rel, cmd=a.cmd, who=who))
     p = subprocess.Popen([link.conf["discobox"], "exec", good_id(rec["id"]), "--", "/usr/bin/python3", "-c", BOX, "go", args],
                          env=link.env, cwd=state_dir("client"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     start, last, tail = time.time(), [time.time()], {}
@@ -763,7 +801,7 @@ def cmd_run(link, a, top):
         if now - max(last[0], said) >= QUIET:
             said = now
             say("still running, %d min in, quiet for %d s" % ((now - start) // 60, now - last[0]))
-        if now - looked >= 5:
+        if now - looked >= LOOK:
             looked, dead = now, 0 if link.master("check") else dead + 1
             if dead >= 2:
                 p.kill()

@@ -112,3 +112,31 @@ the token.
 
 Never run the service or shepherdr-task on a changed `HOME`: a scheduler on another home can overwrite every machine's
 spaces.
+
+## The lab
+
+`scripts/lab` gives a worktree a throwaway box of its own on a machine that runs [Discobox](https://github.com/discobox-ai/discobox):
+this worktree's code, Node, Bun and Python as `check.yml` names them, the check's Chrome, hc, and the packages installed.
+
+```bash
+scripts/lab up                          # about half a minute; a minute or more when others make boxes too
+scripts/lab run -- bun test core        # any command; its output and exit code come back
+scripts/lab serve demo -- bun web/demo/serve.ts 7799 && scripts/lab port 7799      # prints the address here
+scripts/lab down                        # gone, with all its data
+```
+
+- **Once per machine:** `machine = login@machine` in `~/.config/shepherdr/lab.conf`, and `discobox = /path/to/discobox` when
+  that command isn't on the PATH (the same version as the server's). SSH must work without a question. Nothing else to
+  start: one SSH connection forwards the server's socket and ends by itself 2 minutes after the last command.
+- **Always this worktree's code.** `run` and `serve` say which commit and how many uncommitted files the box holds, and sync
+  first when the worktree moved on or a command changed files there (`--as-is` keeps those). Ignored files stay.
+- **Closed.** A box reaches only the npm registry; `lab up --allow github.com,*.pypi.org` adds hosts, now or later, and `lab ls`
+  shows them. No agent, sign-in or secret goes into a box.
+- **Nothing left.** `lab ls` lists every lab box; `lab gc` removes this machine's whose worktree is gone or task is done.
+- **Trouble** is exit 125 with what to do; any other exit is the command's. A command silent for a minute gets a "still
+  running" line; one that a dropped connection left going is ended by the next. A box stops after 30 idle minutes; the
+  next command starts it again, `serve`'s programs not.
+- A program that must outlive its command goes through `serve`: a dev server, or a core of your own
+  (`lab serve core -- sh -c 'HC_SESSION=try hc server start; exec sleep infinity'`). Chrome is `$CHROME`.
+- The tools are pinned in `scripts/lab` (`KIT`, `DEBS`), downloaded here once and kept in the pool's shared cache; every box
+  checks their sums. A new version in `check.yml`: change it there too (`test/test_lab.py` says so).
