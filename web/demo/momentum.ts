@@ -101,7 +101,7 @@ export async function momentumDemo(req: Request, url: URL): Promise<Response> {
   if (req.method === 'POST') {
     const body = (await req.json().catch(() => ({}))) as any
     answered = !!body.do
-    if (body.do === 'answer') { const no = await answerDemo(body); return Response.json({ ...shown(), ...(no ? { error: no } : {}) }, { status: no ? 409 : 200 }) }
+    if (body.do === 'answer') { const no = await answerDemo(body); answered = true /* another answer may have come in between */; return Response.json({ ...shown(), ...(no ? { error: no } : {}) }, { status: no ? 409 : 200 }) }
     if (body.do === 'decide') { decide = !!body.on; return Response.json(shown()) }
     const args = argsOf(body, state)
     if (!args) return Response.json({ error: "Momentum doesn't know that." }, { status: 400 })
