@@ -29,3 +29,23 @@
 .banner.mret .n{white-space:normal;flex:1 1 200px}.banner.mret .acts{display:flex;gap:8px;margin-left:auto}
 .app:not(.phone) .banner.mret>.ib{order:3}.app.tap .banner.mret{padding-right:8px}.app.tap .banner.mret>.ib{height:var(--hit)}
 .app.phone .banner.mret .acts{width:100%}.app.phone .banner.mret .acts .btn{flex:1}
+/* fork: (Decide in Momentum's chat) the ask, at the end of its chat; its answers' lines; Ongoing */
+.card.mdask{width:min(100%,560px);outline:0;gap:10px}
+.mdtop{display:flex;justify-content:space-between;gap:8px}.mdtop span:last-child:not(:first-child){flex:none;font-variant-numeric:tabular-nums}
+.mdq{white-space:pre-line}
+.mdwhy{display:flex;gap:8px;padding:8px 10px;border-radius:10px;background:var(--control);font-size:var(--sec);line-height:var(--secl)}.mdwhy b{font-weight:600}.mdwhy>.i{flex:none;margin-top:calc((var(--secl) - 16px)/2)}
+.mdacts .btn{flex:1 1 0;min-width:0}.mdacts.tall{display:grid;grid-template-columns:minmax(0,1fr)}.mdacts.tall .btn{height:auto;min-height:var(--hit);padding-block:8px;white-space:normal}
+.mdproof{display:grid;gap:4px;min-width:0;text-align:start;border-radius:8px}
+.mdpics{display:grid;gap:8px}.mdpics.two{grid-template-columns:1fr 1fr}.mdpics>span{display:grid;gap:4px;min-width:0}
+.mdpics img{display:block;width:100%;height:100%;max-height:150px;object-fit:cover;object-position:top;border-radius:8px;box-shadow:0 0 0 1px var(--line);background:var(--raised)}
+.mdpics em{font-style:normal;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.mdproof .prev{aspect-ratio:16/7}
+.mdmore{display:inline-flex;align-items:center;gap:2px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.mdline{min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.mdgo{display:flex;align-items:center;gap:8px;max-width:min(100%,560px);min-height:36px;margin-top:8px;text-align:start;color:var(--muted);font-size:14px;line-height:20px}.mdgo>.i{flex:none}.mdgo b{font-weight:600;color:var(--fg)}.mdgo .mdall{white-space:nowrap;color:var(--fg)}
+.app.tap .mdgo{min-height:44px}
+.mdhd{display:flex;align-items:center;gap:8px}.mdhd h2{flex:1;min-width:0}.mdp{color:var(--muted)}
+.mdlist{display:grid;grid-template-columns:minmax(0,1fr)}
+.mdit{border-top:1px solid var(--line)}.mdrow{display:grid;gap:2px;width:100%;padding:12px 0;text-align:start;font-size:14px;line-height:20px;overflow-wrap:anywhere}.mdrow .s{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.mdh{display:flex;gap:8px;justify-content:space-between;align-items:baseline}.mdh b{font-weight:600;min-width:0}.mdh em{flex:none;font-style:normal;color:var(--muted);font-size:var(--sec)}.mdh em.c-ask{color:var(--amber)}
+.mdin{display:grid;gap:8px;padding:0 0 12px}.mdin>.btn{height:auto;min-height:var(--hit);padding-block:8px;white-space:normal;text-align:start;justify-content:flex-start}

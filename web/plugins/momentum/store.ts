@@ -23,6 +23,49 @@ export async function refresh() {
   if (data.busy || (data.now && typeof document !== 'undefined' && document.visibilityState === 'hidden')) return
   const now = (await ask('api/momentum')) as MomentumShown | null
   if (now?.state && !data.busy) put({ now })
+  return !!now?.state
+}
+
+/* ---------- fork: (Decide in Momentum's chat) the person's answers ---------- */
+/** answers on their way, by askKey, and the ones that didn't go through, each with why */
+export interface Answering { going: Record<string, { option: string; title: string }>; failed: Record<string, string> }
+let answering: Answering = { going: {}, failed: {} }
+/** gone through: hidden at once, even if an older answer of the service still names them */
+const through = new Set<string>()
+const set = (p: Partial<Answering>) => { answering = { ...answering, ...p }; listeners.forEach((l) => l()) }
+export const useAnswering = () => useSyncExternalStore(subscribe, () => answering, () => answering)
+export const isThrough = (key: string) => through.has(key)
+const without = <T,>(o: Record<string, T>, k: string) => { const { [k]: _, ...rest } = o; return rest }
+
+/** One answer. It never waits for another: the next ask comes up while this one is on its way. */
+export async function answer(key: string, body: { ask: string; at: number; option: string; words?: string }, title: string): Promise<boolean> {
+  if (answering.going[key]) return false
+  set({ going: { ...answering.going, [key]: { option: body.option, title } }, failed: without(answering.failed, key) })
+  let why = ''
+  try {
+    const r = await fetch('api/momentum', { method: 'POST', headers: { 'content-type': 'application/json', 'x-shepherdr': '1' }, body: JSON.stringify({ do: 'answer', ...body }) })
+    const v = (await r.json().catch(() => null)) as (MomentumShown & { error?: string }) | null
+    if (r.ok && v?.state) through.add(key)
+    else why = v?.error || (r.status >= 500 ? 'Shepherdr can’t be reached. Try again.' : "That didn't work.")
+    if (v?.state) { const { error: _, ...now } = v; put({ now }) }
+  } catch {
+    // cut off on the way: it may have gone through, which the next look shows (the ask is gone then)
+    why = 'The connection was lost. If your answer got through, this goes away by itself; else tap again.'
+  }
+  set({ going: without(answering.going, key), ...(why ? { failed: { ...answering.failed, [key]: why } } : {}) })
+  if (why) void refresh()
+  return !why
+}
+/** the setting: whether asks come up in Momentum's chat */
+export async function setDecide(on: boolean) {
+  if (data.busy) return
+  put({ busy: 'decide' })
+  try {
+    const r = await fetch('api/momentum', { method: 'POST', headers: { 'content-type': 'application/json', 'x-shepherdr': '1' }, body: JSON.stringify({ do: 'decide', on }) })
+    const v = (await r.json()) as MomentumShown & { error?: string }
+    if (!r.ok || v.error) return void notice(v.error || "That didn't work.", { tone: 'error' })
+    put({ now: v })
+  } catch { notice("Shepherdr can't be reached.", { tone: 'error' }) } finally { put({ busy: null }) }
 }
 
 /** the focuses and the last call, from the memory page's API; none while that plugin is off or not there */
