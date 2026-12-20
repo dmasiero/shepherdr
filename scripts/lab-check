@@ -656,7 +656,7 @@ def image(tools, log):
 
 
 # Runs in the discobox, as its root, before any of the commit's code: Docker's own data goes in memory, which is fast where
-# the machine's disk isn't and can't grow past its size; then the commit's container, and beside it, in its network, the one
+# the machine's disk isn't; then the commit's container, and beside it, in its network, the one
 # pipe to the box's proxy. The container ends by itself if this machine never comes back.
 IN_BOX = """set -e
 systemctl stop docker.socket docker.service containerd.service 2>/dev/null || true
@@ -665,7 +665,7 @@ systemctl start docker.service
 docker load -q -i /dev/shm/image
 rm /dev/shm/image
 systemd-run -q --unit lab-pipe socat UNIX-LISTEN:/run/lab.sock,fork,mode=666 TCP:127.0.0.1:17008
-docker run -d --name lab --network none {limits} -e HTTPS_PROXY=http://127.0.0.1:3128 -e NO_PROXY=localhost,127.0.0.1,::1 {tag} sleep {life}
+docker run -d --name lab --network none {hosts} {limits} -e HTTPS_PROXY=http://127.0.0.1:3128 -e NO_PROXY=localhost,127.0.0.1,::1 {tag} sleep {life}
 for i in $(seq 50); do [ -S /run/lab.sock ] && break; sleep 0.1; done
 docker run -d --name lab-pipe --network container:lab --cap-drop=ALL --security-opt=no-new-privileges --memory=512m --pids-limit=512 \\
   -v /run/lab.sock:/pipe {tag} socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/pipe
@@ -692,11 +692,21 @@ class Discobox(Box):
     def do(self, *cmd):
         return self.link.do("exec", "--workdir", "/", self.id, "--", "docker", "exec", "lab", *cmd)
 
+    def run(self, *args):
+        try:
+            return super().run(*args)
+        except Lab:
+            if self.link.lost():
+                raise Lab("the link to the box's machine was lost")
+            raise
+
     def __exit__(self, *_):
         self.ended.set()
-        remove(self.name, self.link)
         if self.link:
+            remove(self.name, self.link)
             self.link.__exit__()
+        else:   # the machine was never reached: no box there to remove
+            os.remove(os.path.join(records(), self.name))
         self.janitor.stdin.close()
         self.janitor.wait()
 
@@ -715,7 +725,7 @@ class Discobox(Box):
             raise Lab("no box came up")
         self.id = found.group(1)
         end = time.time() + 120
-        while not self.link.do("exec", "--workdir", "/", self.id, "--", "true", timeout=20)[0]:
+        while not self.link.do("exec", "--workdir", "/", self.id, "--", "true", timeout=5)[0]:   # its first answers may never come
             if time.time() > end or self.link.lost():
                 raise Lab("no box came up")
             time.sleep(0.5)
@@ -725,10 +735,13 @@ class Discobox(Box):
             if not ok:
                 self.log(out[-3000:])
                 raise Lab("the box couldn't be filled")
-        # files in memory count as the container's memory: its disk's share is added to the limit
+        # files in memory count as the container's memory: its disk's share is added to the limit, which so ends what
+        # writes faster than full() looks. The room itself is more: the repo's own tests want HOST_FREE_GB free.
         limits = [f"--memory={8 + BOX_GB}g" if x.startswith("--memory=") else f"--memory-swap={8 + BOX_GB}g" if x.startswith("--memory-swap=") else x
                   for x in LIMITS]
-        script = IN_BOX.format(room=IMAGE_GB + BOX_GB, limits=" ".join(limits), tag=tag, life=(STEPS_MIN + 5) * 60)
+        # no DNS in there: HOSTS have an address, as in byre's box, though only the pipe leads to them
+        hosts = " ".join(f"--add-host={h}:192.0.2.1" for h in HOSTS)
+        script = IN_BOX.format(room=IMAGE_GB + BOX_GB + HOST_FREE_GB, hosts=hosts, limits=" ".join(limits), tag=tag, life=(STEPS_MIN + 5) * 60)
         ok, out = self.link.do("exec", "--workdir", "/", self.id, "--", "bash", "-c", script, timeout=300)
         if not ok or not out.rstrip().endswith("ready"):
             self.log(out[-3000:])
@@ -759,9 +772,9 @@ class Discobox(Box):
                 return
 
     def full(self):
-        ok, out = self.link.do("exec", "--workdir", "/", self.id, "--", "df", "--output=avail", "-BM", "/var/lib/containerd")
-        left = re.search(r"(\d+)M", out)
-        if ok and left and int(left.group(1)) < 1024:
+        ok, out = self.link.do("exec", "--workdir", "/", self.id, "--", "df", "--output=used", "-BM", "/var/lib/containerd")
+        used = re.search(r"(\d+)M", out)
+        if ok and used and int(used.group(1)) > (IMAGE_GB + BOX_GB) * 1024:
             self.over = f"the box wrote more than {BOX_GB} GB"
 
     def blame(self, step, text):

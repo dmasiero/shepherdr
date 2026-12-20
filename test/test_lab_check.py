@@ -363,7 +363,8 @@ class ADiscobox(Case):
         self.assertLessEqual({"--cpus=8", "--pids-limit=4096", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=18g"}, set(run.split()))
         self.assertIn("--network none", run)
         self.assertFalse(re.search(r"privileged|-v |mount|docker\.sock|cap-add", run))
-        self.assertIn("size=14g", script)
+        self.assertIn("size=39g", script)
+        self.assertIn("--add-host=registry.npmjs.org:", run)
 
     def test_the_image_is_byres_recipe(self):
         text = self.m.dockerfile({"node": "22", "bun": "1.4.2"})
@@ -383,8 +384,20 @@ class ADiscobox(Case):
         box.watch()
         box.going.kill.assert_called()
         self.assertRaisesRegex(self.m.Lab, "link", box.blame, "tests", "")
-        self.assertRaisesRegex(self.m.Lab, "wrote more than", self.box((True, "Avail\n  12M\n")).blame, "tests", "No space left on device")
-        self.assertIsNone(self.box((True, "Avail\n  9000M\n"), (True, "oom_kill 0\n")).blame("tests", "FAIL"))
+        self.assertRaisesRegex(self.m.Lab, "wrote more than", self.box((True, "Used\n  14400M\n")).blame, "tests", "No space left on device")
+        self.assertIsNone(self.box((True, "Used\n  5000M\n"), (True, "oom_kill 0\n")).blame("tests", "FAIL"))
+
+    def test_a_machine_never_reached_leaves_nothing_to_remove(self):
+        self.patch(self.m, "image", lambda tools, log: ("/i.tar", "x"))
+        self.patch(self.m, "Link", mock.Mock(side_effect=self.m.Lab("the box's machine can't be reached")))
+        box = self.m.Discobox(self.AT, A, {})
+
+        def code():
+            box.folder = os.path.join(self.home, "box")
+            os.makedirs(os.path.join(box.folder, "shepherdr"))
+        box.code = code
+        self.assertRaisesRegex(self.m.Lab, "can't be reached", box.__enter__)
+        self.assertEqual(os.listdir(self.m.records()), [])
 
     def test_only_its_own_box_is_removed_and_a_lost_machine_keeps_the_record(self):
         name = "lab-check-aaaaaaa-00000000"
