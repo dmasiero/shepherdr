@@ -1,10 +1,12 @@
 """shepherdr-task: every module compiles, the add-on switch it reads, and (on CI only, where HOME is
 a throwaway) its commands start. On a person's machine shepherdr-task never runs with another HOME."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import argparse
 import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12805,7 +12807,7 @@ class Schedules32(unittest.TestCase):
         self.assertEqual((t["title"], t["automation"], t["automation_title"], t["automation_ref"], t["space"], t["agent"], t["state"]),
                          ("Look for stuck work", 1, "Look for stuck work", "APP-A1", "sp1", "codex", "running"))
         self.assertTrue(t["prompt"].startswith("Look around.\n\nThis task is one run of a schedule."), t["prompt"])
-        for words in ("ready APP-1", "--nothing", '--told "', "hand it in like any task"):
+        for words in ("ready APP-1", "--nothing", "--told - <<'EOF'", "hand it in like any task"):  # fork: (Keep dollar amounts on cards)
             self.assertIn(words, t["prompt"])
         self.assertEqual((v["runs"][-1]["task"], v["runs"][-1]["ended"], v["last"]["why"]), ("APP-1", "working", "run now"))
         shown = self.auto("show", id="1")
@@ -14149,6 +14151,109 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         for words in (templates.WORKER_MD, installed):
             self.assertIn(templates.our_name(templates.NOROUND_RULE), words)
         self.assertIn(templates.WORKER_MD_BEFORE_NOROUND, templates.OLD_WORKERS)
+
+
+class DollarAmounts(unittest.TestCase):
+    """fork: (Keep dollar amounts on cards) "$2,480.50" in double quotes reached ready as ",480.50": the brief now teaches
+    a quoted heredoc, ready takes it, it runs without asking, and an amount that clearly lost its start is refused."""
+    WORDS = ("The garden card's $2,480.50 is paid", "- Ran `echo RAN`, home is $HOME, fee $12\n- It's \"quoted\" and $(echo run)", "Costs $3 to run")
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import types
+        from unittest import mock
+        from shepherdr_task import base, cli, commands, launch, settings, templates
+        self.mock, self.cli, self.commands, self.launch, self.Fail, self.templates = mock, cli, commands, launch, base.Fail, templates
+        store = types.SimpleNamespace(loc={"folder": "/w/garden", "kind": "repo"}, ref=lambda t: "GAR-1", data={})
+        for mod, name, value in ((launch, "review_limits", lambda s, t: (True, 2)), (launch, "remote_of", lambda f: "origin"),
+                                 (launch, "own_path", lambda: "/x/shepherdr-task"), (commands, "own_path", lambda: "/x/shepherdr-task"),
+                                 (launch, "browser_line", lambda: "")):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.line = launch.closing_line(store, {"id": 1, "mode": "worktree", "base": "main"})
+
+    def through_bash(self, command):
+        """What cmd_ready would get (after its first check) from this command, run by a real bash."""
+        code = ("import sys, json; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv.pop(1))\n"
+                "import shepherdr_task.cli as cli, shepherdr_task.commands as c\n"
+                "def ready(a):\n    c.ready_words(a); print(json.dumps([a.summary, a.details, a.agents_md, a.proof]))\n"
+                "cli.cmd_ready = ready; sys.argv[0] = 'shepherdr-task'; sys.exit(cli.main())")
+        script = f"sht() {{ {shlex.quote(sys.executable)} -c {shlex.quote(code)} {shlex.quote(BIN)} \"$@\"; }}\n" + command.replace("/x/shepherdr-task", "sht")
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_the_briefs_own_form_keeps_every_character_and_never_asks(self):
+        form = self.line.split("```sh\n")[1].split("\n```")[0]
+        lines = form.split("\n")
+        self.assertEqual((lines[0], lines[-1], len(lines)), ("/x/shepherdr-task ready GAR-1 --folder /w/garden --summary - <<'EOF'", "EOF", 5))
+        self.assertTrue(lines[3].startswith("AGENTS.md: <"))
+        said, details, note = self.WORDS
+        command = "\n".join([lines[0].replace(" <<", " --proof p1 <<"), said, details, "AGENTS.md: " + note, "EOF"])
+        r = self.through_bash(command)
+        self.assertEqual(json.loads(r.stdout), [said, details, note, "p1"], r.stderr)
+        self.assertTrue(self.launch.own_command("/x/shepherdr-task", command))
+        self.assertTrue(self.launch.own_command("/x/shepherdr-task", command, True))
+        self.assertNotIn('--summary "', self.line)
+        self.assertNotIn('--report "', self.line)
+        self.assertNotIn("\n\n", self.line)  # the chat cuts the launch text at blank lines (core/chat-view.js)
+
+    def test_the_summary_alone_and_the_old_flags_still_work(self):
+        r = self.through_bash("/x/shepherdr-task ready 1 --summary - <<'EOF'\nIt costs $5\nEOF")
+        self.assertEqual(json.loads(r.stdout), ["It costs $5", None, None, None], r.stderr)
+        r = self.through_bash("/x/shepherdr-task ready 1 --summary 'Costs $5' --details 'a, b'")
+        self.assertEqual(json.loads(r.stdout), ["Costs $5", "a, b", None, None], r.stderr)
+        r = self.through_bash("/x/shepherdr-task ready 1 --summary -")
+        self.assertIn("nothing came", r.stderr)
+        r = self.through_bash("/x/shepherdr-task ready 1 --summary - --details x <<'EOF'\nA\n- b\nEOF")
+        self.assertIn("came twice", r.stderr)
+        r = self.through_bash("/x/shepherdr-task ready 1 --summary - --details - <<'EOF'\nA\nEOF")
+        self.assertIn("Only one of them", r.stderr)
+
+    def test_an_amount_the_shell_cut_is_refused_with_the_safe_form(self):
+        r = self.through_bash('/x/shepherdr-task ready GAR-1 --folder /w/garden --summary "The card\'s $2,480.50 is paid"')
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        for words in ('",480.50"', "Nothing was changed", "--summary - <<'EOF'", "ready GAR-1 --folder /w/garden"):
+            self.assertIn(words, r.stderr)
+        lost = self.commands.LOST_AMOUNT.search
+        for text in (",480.50 is due", "Paid ,480.", "a total of ,480, which", "(,480)", "-,480.50", "- one\n,480,100 left", "Fee /bin/bash.99 each", "bash.50"):
+            self.assertTrue(lost(text), text)
+        for text in ("$2,480.50", "2,480.50", "1,000 rows, 200 left", "a, 480", "x ,y", ",48", ",4805", "[1,200]", ",123,abc", "\\d{1 ,300}", "bash 5.2", "install.sh", "run.sh.10",
+                     "v1.2,300", "costs .50", "€2.480,50"):
+            self.assertFalse(lost(text), text)
+        for k in ("summary", "details", "agents_md", "told"):
+            args = argparse.Namespace(id="1", folder=None, **{k: "Now ,480.50 is due"})
+            with self.assertRaises(self.Fail) as e:
+                self.commands.whole_amounts(args)
+            self.assertIn("--told - <<'EOF'" if k == "told" else "--summary - <<'EOF'", str(e.exception))
+
+    def test_only_a_quoted_heredoc_that_ends_the_command_runs_without_asking(self):
+        own = lambda c: self.launch.own_command("/x/shepherdr-task", c, True)  # noqa: E731
+        ready = "/x/shepherdr-task ready 1 --summary - "
+        self.assertTrue(own(ready + "<<'EOF'\nx $(rm -rf a) `b`\nEOF\n"))
+        for c in (ready + "<<EOF\nx $(rm -rf a)\nEOF", ready + '<<"EOF"\nx\nEOF', ready + "<<'EOF'\nx\nEOF\nrm -rf a", ready + "<<'EOF'\nx\nEOF\nrm -rf a\nEOF",
+                  ready + "<<'EOF' && rm -rf a\nx\nEOF", ready + "<<'EOF'\nx", ready + "<<-'EOF'\nx\nEOF", "bash <<'EOF'\nrm -rf a\nEOF", "git commit -F - <<'EOF'\nx\nEOF",
+                  "/x/shepherdr-task rm 1 <<'EOF'\nx\nEOF"):
+            self.assertFalse(own(c), c)
+
+    def test_a_dash_is_stdin_for_the_agents_words_never_the_persons(self):
+        import io
+        for fn, name, want in ((self.cli.cmd_tell, "text", "a $2,480.50"), (self.cli.cmd_reply, "text", "-"), (self.cli.cmd_reviewed, "report", "a $2,480.50")):
+            args = argparse.Namespace(fn=fn, **{name: "-"})
+            with self.mock.patch.object(self.cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"a $2,480.50\n"))):
+                self.cli.words_from_stdin(args)
+            self.assertEqual(getattr(args, name), want)
+
+    def test_the_templates_say_so(self):
+        """templates/worker.md's and assistant.md's fork lines, pinned here (no fork: comment goes in a brief)."""
+        with open(os.path.join(ROOT, "templates", "worker.md")) as f:
+            worker = f.read()
+        for words in (self.templates.WORKER_MD, worker):
+            self.assertIn(self.templates.HEREDOC_DETAILS_RULE, words)
+            self.assertIn(self.templates.HEREDOC_AGENTS_RULE, words)
+            self.assertNotIn("--agents-md", words)
+        self.assertIn(self.templates.WORKER_MD_BEFORE_HEREDOC, self.templates.OLD_WORKERS)
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            self.assertIn("- Words with a $ or a backtick, in any command", f.read())
 
 
 if __name__ == "__main__":
