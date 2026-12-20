@@ -58,6 +58,11 @@ it, and say so in your summary.
   `test/test_repo.py`, shepherdr-task's in `test/test_shepherdr_task.py`. shepherdr-task's can use a real throwaway git repo
   (tempfile) for git logic and mock only hc and gh.
 
+- A box of your own for tests (docs/develop.md, "The lab"): `scripts/lab up`, `scripts/lab run -- <cmd>` (always on your
+  worktree's code as it is), `scripts/lab serve <name> -- <cmd>` and `port <n>` for a page, `scripts/lab down` before ready.
+  Exit 125 is the lab's trouble, with what to do. It reaches only the npm registry (`up --allow <hosts>` for more); never
+  put an agent, a sign-in or a secret in it.
+
 ## Trying a change
 
 - A fresh worktree: `bun install && bun web/build-plugins.ts` before `bunx tsc` or a build (else missing types and

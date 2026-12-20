@@ -1,0 +1,971 @@
+#!/usr/bin/env python3
+"""The lab: a throwaway box for this worktree, on a machine that runs Discobox. docs/develop.md, "The lab".
+
+  lab up [--allow HOSTS]     make this worktree's box: its code, Node, Bun, Python, Chrome and hc, packages installed
+  lab run -- CMD...          run CMD in the box's copy of this folder, on this worktree's code as it is now
+                             (--as-is: on the box's files as an earlier command left them)
+  lab sync                   bring the box level with this worktree (run does it by itself)
+  lab serve NAME -- CMD      keep CMD running in the box (its log: lab run -- journalctl -u lab-NAME)
+  lab port N                 the box's port N on 127.0.0.1 here; prints the address
+  lab down                   remove the box and all its data
+  lab ls                     every lab box: whose, how old, what it may reach
+  lab gc [--dry-run]         remove this machine's lab boxes whose worktree or task is gone
+
+Where: SHEPHERDR_LAB_MACHINE=login@machine, or a line "machine = login@machine" in ~/.config/shepherdr/lab.conf.
+Also there (or SHEPHERDR_LAB_SOCKET, SHEPHERDR_LAB_DISCOBOX): "socket", the Discobox server's, and "discobox", the
+command here. A box reaches only HOSTS below plus --allow's. No agent, sign-in or secret ever goes into one.
+Exit: CMD's own; 125 is the lab's trouble, never the code's."""
+
+import argparse
+import concurrent.futures
+import contextlib
+import fcntl
+import hashlib
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+
+TROUBLE = 125
+HOSTS = ("registry.npmjs.org",)      # all a box reaches unless asked: what bun install needs
+TAG = "shepherdr-lab"
+SOCKET = "/run/discobox/server.sock"
+IDLE = 120                           # seconds the SSH forward stays when nothing uses it
+QUIET = 60                           # a command silent this long gets a line saying it still runs
+READY = 360                          # the longest wait for a new box
+LOOK = 5                             # seconds between looks at the connection during a command; two bad ones end it
+FREE_GB = 15                         # free on the machine before a box is made
+
+# What check.yml names, pinned. Fetched once to this machine, kept once in the pool's shared cache, checked against
+# these sums every time a box unpacks them (a shared cache is not a trusted copy). test_lab.py holds them to check.yml
+# and to scripts/lab-check's Chrome.
+KIT = {
+    "node": ("https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz",
+             "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"),
+    "bun": ("https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.2.tgz",
+            "0c75e0b94e9d56cece77abb7d03e9995b47b79506df5dcca3046eeb888db5934"),
+    "python": ("https://github.com/astral-sh/python-build-standalone/releases/download/20261215/"
+               "cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+               "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"),
+    "chrome": ("https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip",
+               "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423"),
+}
+# Chrome's libraries and lsof, from Ubuntu 26.04's release pocket (the box's own system; those files never change).
+# Not with apt: its lists there are often past their date, which is what kept Bun from ever installing.
+UBUNTU = "http://archive.ubuntu.com/ubuntu/pool/main/"
+DEBS = """
+f/fonts-liberation/fonts-liberation_2.1.5-3build1_all.deb 47f156bc945cfc69cf2f2a0c19b8c82b67a685738d3846673462de6a73266e1b
+a/alsa-lib/libasound2-data_1.2.15.3-1ubuntu1_all.deb 58de2389bf26156f357530db74065ca4b39e15497b956b7610f3030c1fd769b9
+a/alsa-lib/libasound2t64_1.2.15.3-1ubuntu1_amd64.deb bf19fe95f14e25c770fcdbe5e70e7d44bb4a9b1bedf58f239e86d4c677b7d10a
+a/at-spi2-core/libatk-bridge2.0-0t64_2.60.0-1_amd64.deb 01a202477896e89cb3d202086fa4e84b19d21527da146e52272d601b672ed763
+a/at-spi2-core/libatk1.0-0t64_2.60.0-1_amd64.deb c79169fe159a1810c941a36630d5e2687ffed9fb399d06780c45a5fe68815eab
+a/at-spi2-core/libatspi2.0-0t64_2.60.0-1_amd64.deb 7a221510a5f9a67e2f871176b6636dce13fcee85236f591553017b9ba5eb3bf5
+a/avahi/libavahi-client3_0.8-18ubuntu1_amd64.deb 5924ddbd18786bd8ab7062879db324e975d056420b2e7b84826f59d63efac559
+a/avahi/libavahi-common-data_0.8-18ubuntu1_amd64.deb d7e159946170bacac86879d205190f0de4fffb9a1ea2feb18b509c2c76e742f0
+a/avahi/libavahi-common3_0.8-18ubuntu1_amd64.deb 845aeb1b086d64d40e673ae80cbf971bcfe24e393ceea12f80ccc294b60ae621
+c/cups/libcups2t64_2.4.16-1ubuntu1_amd64.deb 782f30c04eb7adf12f41d88663ff39b15b353a0807383e854941ce942c1f343e
+libd/libdatrie/libdatrie1_0.2.14-1_amd64.deb 1ba5a9190119370912ec5955c8129cdf2780a098ed6c80e9ecca05cc515bd039
+libd/libdrm/libdrm-common_2.4.131-1_all.deb a32b8d623c04310d049cde28cdbbd339575cdc26c8dc741d7de708a954eff528
+libd/libdrm/libdrm2_2.4.131-1_amd64.deb b87e6f715d0795a88b53fbe268004a1acbd0d728da0cc0ab9108aff5ab4e1929
+f/fribidi/libfribidi0_1.0.16-5_amd64.deb 47fb50e96401a46c06d5122cd04cc42316f65530b9f868d2d450576a379d5d34
+m/mesa/libgbm1_26.0.3-1ubuntu1_amd64.deb 8cb40b0bf0f2399825e85d03aa35c6069ce567686c14476175d45768cfcad0f3
+g/glib2.0/libglib2.0-0t64_2.88.0-1_amd64.deb 8883a2bd236e54af0af33d7115835929c959bc50fd02ba63496ab6908b0c204a
+g/graphite2/libgraphite2-3_1.3.14-11ubuntu1_amd64.deb 6899c78615e681af21b88f00ac6b5b3966319093bc0bb7073ab1ed2e80192cf5
+h/harfbuzz/libharfbuzz0b_12.3.2-2_amd64.deb ec93ea39ddeb5a98179b60eab4af234b6c676f1958106645d1f4b19280d4cd09
+l/lsof/liblsof0_4.99.4+dfsg-2build2_amd64.deb 86ba7fb7ceee83651a60616891b5a216c5c62631d4b3d482f63a0fc9cc0f7be7
+p/pango1.0/libpango-1.0-0_1.57.0-1_amd64.deb 309f30a8ea77e0264a3c8b66811188f5b788fe87b33be3cafd97c8f221235591
+libt/libthai/libthai-data_0.1.30-1_all.deb 345fa75fcec8b562e2c6a4a5cd61187e7b825c8379fadb7f3f60d64d73ab1b72
+libt/libthai/libthai0_0.1.30-1_amd64.deb c06f206be1ef7aa8208110b38945205ebc742dd777cbb39142baa555fe61390a
+libx/libx11/libx11-xcb1_1.8.13-1_amd64.deb e20ab288f2f756800ae25e7a827ae70aee64272f692dd3cb8f706764b6767de9
+libx/libxcb/libxcb-randr0_1.17.0-2ubuntu1_amd64.deb 78977a067ec1d59bb4ded1b35835d0ba70e6538aac1ea7edefe413795aaa0d4f
+libx/libxcomposite/libxcomposite1_0.4.6-1build1_amd64.deb b8557d5aba1e575acfb169f47e798c449c8a5ca05846861f1480724d4cfc5ce3
+libx/libxdamage/libxdamage1_1.1.7-1_amd64.deb dd751597c6216105774a93769972d1cb6dad5fd1ba91f090197d7acc85c406cb
+libx/libxfixes/libxfixes3_6.0.0-2build2_amd64.deb f3a71f6aa12000480c419e44f3aa5bdca7eb862b720d0307661b4e886db1c5f8
+libx/libxi/libxi6_1.8.2-2_amd64.deb b975dd89cac8c32a3cf622e1b7f5434db59f37eda87dfee399d0806d9953db0a
+libx/libxkbcommon/libxkbcommon0_1.13.1-1_amd64.deb 7988d2375d10277ab4a54641aa6181accfaf3f5d25e48b050bf42a9583d4f926
+libx/libxrandr/libxrandr2_1.5.4-1build1_amd64.deb d0052315ac1417234777c0872568a86fce4d3a3316c041e5a2200da70f43a855
+libx/libxres/libxres1_1.2.1-1build2_amd64.deb c7794a754880ef7bde4a73c0257dd48d8e3f387ee1618ba97f8e5cf5cdd7c80f
+l/lsof/lsof_4.99.4+dfsg-2build2_amd64.deb 4f61cd2ad30fc73f53d66d769395d343c268a526f7901e14ae69f530b468435b
+x/xkeyboard-config/xkb-data_2.46-2_all.deb a24f82b33020836444593a7ffbed959458852e28cfe16de2ff95bcbdcfbdb2d3
+"""
+
+# Runs in the box, with its own python3: BOX <what> <json>. Answers in JSON.
+BOX = r'''
+import concurrent.futures, fcntl, hashlib, io, json, os, shutil, subprocess, sys, tarfile, time, zipfile
+H = os.path.expanduser("~"); L = H + "/.lab"; POOL = H + "/.cache/shepherdr-lab"; STATE = L + "/state.json"
+what, a = sys.argv[1], json.loads(sys.argv[2])
+os.makedirs(L, exist_ok=True)
+R = H + "/work/" + a["folder"]
+def out(**k): print(json.dumps(k)); sys.stdout.flush()
+def state():
+    try: return json.load(open(STATE))
+    except (OSError, ValueError): return {}
+def git(*c, **k): return subprocess.run(("git", "-C", R, "-c", "core.fsync=none") + c,   # a throwaway copy; waiting for the disk took seconds
+                                         check=True, stdout=subprocess.PIPE, **k).stdout.decode().strip()
+def tree():
+    i = L + "/index.%d" % os.getpid()
+    if os.path.exists(R + "/.git/index"): shutil.copy2(R + "/.git/index", i)
+    e = dict(os.environ, GIT_INDEX_FILE=i)
+    try: git("add", "-A", env=e); return git("write-tree", env=e)
+    finally: os.path.exists(i) and os.remove(i)
+def env():
+    e = dict(os.environ, CHROME=L + "/bin/chrome", LAB="1")
+    e["PATH"] = ":".join([L + "/bin", L + "/python/bin", L + "/node/bin", e.get("PATH", "/usr/bin:/bin")])
+    return e
+def orphans():
+    """Ends what a run left going here when its connection dropped: its lab command on the person's machine is gone."""
+    n = []
+    for f in os.listdir(L + "/run") if os.path.isdir(L + "/run") else []:
+        pid, _, who = f.partition("."); p = L + "/run/" + f
+        if who in a.get("alive", []): continue
+        try:
+            if who.encode() in open("/proc/%s/environ" % pid, "rb").read(): n.append(open(p).read()); os.killpg(int(pid), 9)
+        except OSError: pass
+        os.remove(p)
+    return n
+def put(sha, f):
+    os.makedirs(POOL, exist_ok=True); t = "%s/.%s.%d" % (POOL, sha, os.getpid()); h = hashlib.sha256()
+    try:
+        with open(t, "wb") as o:
+            for b in iter(lambda: f.read(1 << 20), b""): o.write(b); h.update(b)
+        if h.hexdigest() != sha: raise SystemExit("the upload arrived damaged")
+        os.replace(t, POOL + "/" + sha)
+    finally: os.path.exists(t) and os.remove(t)
+def unpack(name, sha):
+    d = open(POOL + "/" + sha, "rb").read()
+    if hashlib.sha256(d).hexdigest() != sha:
+        os.remove(POOL + "/" + sha); raise SystemExit("the pool's copy of %s is damaged: it is removed, run lab up again" % name)
+    to = L + "/" + name; shutil.rmtree(to, True); os.makedirs(to)
+    if name == "hc":
+        open(to + "/herdr-core", "wb").write(d); os.chmod(to + "/herdr-core", 0o755)
+    elif name == "chrome":
+        z = zipfile.ZipFile(io.BytesIO(d))
+        for i in z.infolist():
+            p = z.extract(i, to); m = i.external_attr >> 16
+            if m and not i.is_dir(): os.chmod(p, m & 0o777)
+    elif name == "libs":
+        t = tarfile.open(fileobj=io.BytesIO(d))
+        for m in t.getmembers():
+            p = to + "/" + os.path.basename(m.name); open(p, "wb").write(t.extractfile(m).read())
+            subprocess.run(["dpkg-deb", "-x", p, to], check=True); os.remove(p)
+    else: subprocess.run(["tar", "-x", "--strip-components=1", "-C", to] + (["-J"] if name == "node" else ["-z"]), input=d, check=True)
+def script(name, text):
+    p = L + "/bin/" + name; open(p, "w").write("#!/bin/sh\n" + text + "\n"); os.chmod(p, 0o755)
+def link(name, to):
+    p = L + "/bin/" + name
+    if os.path.lexists(p): os.remove(p)
+    os.symlink(to, p)
+if what == "look":
+    s = state(); now = None; ended = orphans() if "alive" in a else []
+    if s.get("tree"):
+        try: now = tree()
+        except subprocess.CalledProcessError: pass
+    mark = os.environ.get("TMPDIR", "/tmp") + "/.lab-awake"   # gone after a stop
+    fresh = not os.path.exists(mark); open(mark, "w").close()
+    out(state=s, now=now, ended=ended, woke=fresh and bool(s), have=[x for x in a.get("kit", []) if os.path.exists(POOL + "/" + x)],
+        free=shutil.disk_usage(H).free)
+elif what == "put": put(a["sha"], sys.stdin.buffer)
+elif what == "unpack":
+    with concurrent.futures.ThreadPoolExecutor(6) as p: list(p.map(lambda i: unpack(*i), a["kit"]))
+    os.makedirs(L + "/bin", exist_ok=True); lib = L + "/libs/usr/lib/x86_64-linux-gnu"
+    script("chrome", 'LD_LIBRARY_PATH=%s exec %s/chrome/chrome-linux64/chrome "$@"' % (lib, L))
+    script("lsof", 'LD_LIBRARY_PATH=%s exec %s/libs/usr/bin/lsof "$@"' % (lib, L))
+    link("bun", L + "/bun/bin/bun"); link("bunx", L + "/bun/bin/bun")
+    if os.path.exists(L + "/hc/herdr-core"):
+        link("herdr-core", L + "/hc/herdr-core"); link("hc", L + "/hc/herdr-core")
+    os.makedirs(H + "/.local/share/fonts", exist_ok=True); f = H + "/.local/share/fonts/lab"
+    if not os.path.lexists(f): os.symlink(L + "/libs/usr/share/fonts", f)
+elif what == "sync":
+    k = open(L + "/lock", "a")
+    try: fcntl.flock(k, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError: out(busy=True); sys.exit(0)
+    if not os.path.isdir(R + "/.git"): os.makedirs(R, exist_ok=True); git("init", "-q")
+    if os.path.exists(STATE): os.remove(STATE)
+    git("index-pack", "--stdin", "--fix-thin", stdin=sys.stdin.buffer)
+    if a["shallow"]: open(R + "/.git/shallow", "w").write(a["shallow"])
+    git("update-ref", "refs/lab/snapshot", a["snap"]); git("update-ref", "--no-deref", "HEAD", a["head"])
+    git("read-tree", "--reset", "-u", a["snap"]); git("clean", "-fdq"); git("read-tree", a["head"])
+    got = tree()
+    if got != a["tree"]: raise SystemExit("the box's files don't match the worktree's after a sync (%s, not %s)" % (got, a["tree"]))
+    json.dump({x: a[x] for x in ("head", "tree", "files")}, open(STATE, "w")); out(ok=True)
+elif what in ("go", "serve"):
+    k = open(L + "/lock", "a"); fcntl.flock(k, fcntl.LOCK_SH); os.set_inheritable(k.fileno(), what == "go")
+    if state().get("tree") != a["tree"]: print("lab: the box's code changed just now: run it again", file=sys.stderr); sys.exit(125)
+    e = env()
+    try: os.chdir(os.path.join(R, a["rel"]))
+    except OSError: os.chdir(R)
+    if what == "go":
+        e["LAB_RUN"] = a.get("who", "-")
+        if os.getpgid(0) != os.getpid(): os.setpgid(0, 0)   # its own group, so orphans() ends all of it
+        if a.get("who"): os.makedirs(L + "/run", exist_ok=True); open("%s/run/%d.%s" % (L, os.getpid(), a["who"]), "w").write(" ".join(a["cmd"])[:80])
+        try: os.execvpe(a["cmd"][0], a["cmd"], e)
+        except OSError as x: print("lab: %s: %s" % (a["cmd"][0], x.strerror), file=sys.stderr); sys.exit(127)
+    u = "lab-" + a["name"]
+    for c in ("stop", "reset-failed"): subprocess.run(["sudo", "systemctl", c, u], stderr=subprocess.DEVNULL)
+    sets = ["--setenv=%s=%s" % i for i in e.items() if i[0] not in ("_", "PWD", "SHLVL")]
+    prog = shutil.which(a["cmd"][0], path=e["PATH"])   # systemd looks for it on a PATH of its own
+    if not prog: out(up=False, log="no program %s in the box" % a["cmd"][0]); sys.exit(0)
+    r = subprocess.run(["sudo", "systemd-run", "-q", "--unit", u, "--uid=%d" % os.getuid(), "--gid=%d" % os.getgid(),
+                    "--property=RemainAfterExit=no", "--working-directory=" + os.getcwd()] + sets + [prog] + a["cmd"][1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if r.returncode: out(up=False, log=r.stdout.decode(errors="replace")[-600:]); sys.exit(0)
+    time.sleep(1.5); up = subprocess.run(["systemctl", "is-active", "-q", u]).returncode == 0
+    out(up=up, log="" if up else subprocess.run(["sudo", "journalctl", "-u", u, "-n", "15", "-o", "cat", "--no-pager"], stdout=subprocess.PIPE).stdout.decode(errors="replace"))
+'''
+
+
+class Lab(Exception):
+    """The lab's trouble, with what to do about it."""
+
+
+def say(text):
+    print("lab: " + text, file=sys.stderr, flush=True)
+
+
+# Settings and places
+
+def base(kind, xdg, *default):
+    one = os.environ.get("SHEPHERDR_HOME")
+    if one:
+        return os.path.join(one, kind, "lab")
+    return os.path.join(os.environ.get(xdg) or os.path.join(os.path.expanduser("~"), *default), "shepherdr", "lab")
+
+
+def settings():
+    """{machine, socket, discobox}: the environment first, then lab.conf."""
+    path, got = base("config", "XDG_CONFIG_HOME", ".config") + ".conf", {}
+    with contextlib.suppress(OSError), open(path) as f:
+        for line in f:
+            k, eq, v = line.partition("=")
+            if eq and not k.lstrip().startswith("#"):
+                got[k.strip()] = v.strip()
+    for k in ("machine", "socket", "discobox"):
+        got[k] = os.environ.get("SHEPHERDR_LAB_" + k.upper()) or got.get(k)
+    if not got["machine"]:
+        raise Lab("no machine set: put \"machine = login@machine\" in " + path + " (or set SHEPHERDR_LAB_MACHINE)")
+    if got["machine"].startswith("-"):
+        raise Lab("the machine set in %s can't start with a dash" % path)
+    got["socket"] = got["socket"] or SOCKET
+    cli = os.path.expanduser(got["discobox"] or "discobox")
+    got["discobox"] = shutil.which(cli)
+    if not got["discobox"]:
+        raise Lab("the discobox command isn't here (%s): put \"discobox = /path/to/it\" in %s" % (cli, path))
+    return got
+
+
+def state_dir(*more):
+    d = os.path.join(base("state", "XDG_STATE_HOME", ".local", "state"), *more)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+@contextlib.contextmanager
+def locked(path, why):
+    with open(path, "a") as f:
+        said = False
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if not said:
+                    say(why)
+                    said = True
+                time.sleep(0.3)
+        yield
+
+
+# The way there: one SSH connection for all of this person's lab commands, which forwards the server's socket and ends by
+# itself IDLE seconds after the last one is done with it (OpenSSH's ControlPersist). No pid to keep, nothing to stop.
+
+class Link:
+    def __init__(self, conf):
+        self.conf, self.to = conf, conf["machine"]
+        key = hashlib.sha256((self.to + "\n" + conf["socket"]).encode()).hexdigest()[:8]
+        run = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        self.dir = os.path.join(run, "shep-lab-%d-%s" % (os.getuid(), key))   # short: a socket's path has ~100 characters
+        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        st = os.lstat(self.dir)
+        if st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise Lab("%s isn't only yours: look at it, then remove it" % self.dir)
+        self.sock, self.ctl = self.dir + "/s", self.dir + "/c"
+        home = state_dir("client")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("DISCOBOX_")}
+        self.env.update(DISCOBOX_SERVER="unix://" + self.sock, DISCOBOX_SERVER_AUTOLAUNCH="false",
+                        XDG_DATA_HOME=home, XDG_STATE_HOME=home, XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home,
+                        # the box's commits are the lab's, not the person's
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="user.name", GIT_CONFIG_VALUE_0="lab",
+                        GIT_CONFIG_KEY_1="user.email", GIT_CONFIG_VALUE_1="lab@example.invalid")
+
+    def master(self, what):
+        try:
+            return subprocess.run(["ssh", "-o", "ControlPath=" + self.ctl, "-O", what, self.to], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+
+    def answers(self, wait=8):
+        """Whether the server behind the forward says anything."""
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(wait)
+                s.connect(self.sock)
+                s.sendall(b"GET / HTTP/1.0\r\nHost: lab\r\n\r\n")
+                return bool(s.recv(1))
+        except OSError:
+            return False
+
+    def up(self):
+        with locked(self.dir + "/lock", "another lab command is connecting; waiting for it"):
+            if self.master("check"):
+                if self.answers():
+                    return
+                self.master("exit")
+            with tempfile.TemporaryFile() as err:   # a file: the connection that stays would hold a pipe open
+                cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=5",
+                       "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=auto", "-o", "ControlPath=" + self.ctl,
+                       "-o", "ControlPersist=%d" % IDLE, "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindUnlink=yes",
+                       "-o", "ForwardAgent=no", "-L", self.sock + ":" + self.conf["socket"], self.to, "true"]
+                try:
+                    code = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, timeout=25).returncode
+                except subprocess.TimeoutExpired:
+                    code = None
+                err.seek(0)
+                text = err.read().decode(errors="replace").strip()
+            if code is None or code == 255 or not os.path.exists(self.sock):
+                raise Lab(self.why(text))
+            if not self.answers():
+                raise Lab("%s answers, but its Discobox server doesn't (%s): look there with "
+                          "\"systemctl status discobox\"" % (self.host(), self.conf["socket"]))
+
+    def host(self):
+        return self.to.rpartition("@")[2]
+
+    def why(self, text):
+        low, host = text.lower(), self.host()
+        if "permission denied" in low:
+            return "%s refuses this login over SSH: check \"ssh %s\" works here without a question" % (host, self.to)
+        if "host key verification failed" in low or "identification has changed" in low:
+            return "SSH doesn't know %s's key (or it changed): run \"ssh %s\" once yourself" % (host, self.to)
+        if "could not resolve" in low:
+            return "this network doesn't know the name %s: check the machine in lab.conf, or the VPN" % host
+        if "connection refused" in low:
+            return "%s is on, but its SSH isn't taking connections (starting up?): try again in a minute" % host
+        if "forward" in low:
+            return "%s doesn't let SSH forward its Discobox socket: %s" % (host, text.splitlines()[-1])
+        return "%s doesn't answer: asleep, off, or not reachable from here. Wake it, then run this again" % host
+
+    def dx(self, *args, timeout=60, **kw):
+        """One discobox command: (exit, stdout, stderr)."""
+        kw.setdefault("stdin", subprocess.DEVNULL)
+        if "input" in kw:
+            del kw["stdin"]
+        try:
+            p = subprocess.run([self.conf["discobox"]] + list(args), env=self.env, cwd=state_dir("client"), timeout=timeout,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+        except subprocess.TimeoutExpired:
+            if not self.answers():
+                raise Lab("the connection to %s dropped: run this again (it connects anew)" % self.host())
+            raise Lab("%s took more than %d s for \"discobox %s\": it is very busy, try again" % (self.host(), timeout, args[0]))
+        return p.returncode, p.stdout, p.stderr.decode(errors="replace").strip()
+
+    def ok(self, *args, **kw):
+        code, out, err = self.dx(*args, **kw)
+        if code:
+            if not self.answers():
+                raise Lab("the connection to %s dropped: run this again (it connects anew)" % self.host())
+            if "No space left" in err:
+                raise Lab(full(self.host()))
+            raise Lab("discobox %s failed: %s" % (args[0], err[-500:] or code))
+        return out
+
+    def boxes(self):
+        return {b["id"]: b for b in json.loads(self.ok("ls", "-o", "json"))["sandboxes"]}
+
+    def box(self, rec, what, timeout=120, **kw):
+        """One step of BOX in the box; its JSON answer, or None."""
+        a = dict(kw.pop("args", {}), folder=rec["folder"])
+        out = self.ok("exec", good_id(rec["id"]), "--", "/usr/bin/python3", "-c", BOX, what, json.dumps(a), timeout=timeout, **kw)
+        return json.loads(out) if out.strip() else None
+
+
+def full(where):
+    return "no space left in the box or on %s: \"lab ls\" shows the boxes, \"lab gc\" removes the abandoned ones, \"lab down\" yours" % where
+
+
+def good_id(i):
+    """discobox picks a box itself when it gets an empty name: never let it."""
+    if not re.match(r"^sbx_[a-z0-9]{8,}$", i or ""):
+        raise Lab("no box id to work with")
+    return i
+
+
+# This machine's own boxes: one file each, written before the box is made, so none is ever lost. gc touches only these.
+
+def rec_path(top):
+    return os.path.join(state_dir("boxes"), hashlib.sha256(top.encode()).hexdigest()[:16] + ".json")
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save(rec):
+    p = rec_path(rec["worktree"])
+    with open(p + ".new", "w") as f:
+        json.dump(rec, f)
+    os.replace(p + ".new", p)
+
+
+def records():
+    d = state_dir("boxes")
+    return [r for r in (read(os.path.join(d, n)) for n in sorted(os.listdir(d)) if n.endswith(".json")) if r]
+
+
+def alive(pid, box):
+    r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return bool(box) and box in r.stdout.decode(errors="replace")
+
+
+def stop_ports(rec):
+    for p in rec.get("ports", {}).values():
+        if alive(p["pid"], rec.get("id")):
+            with contextlib.suppress(OSError):
+                os.kill(p["pid"], signal.SIGTERM)
+    rec["ports"] = {}
+
+
+def remove(link, rec, boxes=None):
+    """The box and all its data, checked gone; then its record."""
+    stop_ports(rec)
+    boxes = link.boxes() if boxes is None else boxes
+    ids = [i for i, b in boxes.items() if i == rec.get("id") or tags(b).get(TAG) == rec["token"]]
+    for i in ids:
+        link.dx("rm", good_id(i), timeout=120)
+        link.dx("admin", "box", "purge", i, timeout=180)
+    left = set(ids) & set(link.boxes()) if ids else set()
+    if left:
+        raise Lab("%s is still there after removing it: run \"lab gc\" in a minute" % ", ".join(sorted(left)))
+    with contextlib.suppress(OSError):
+        os.remove(rec_path(rec["worktree"]))
+    return ids
+
+
+def tags(b):
+    return (b.get("meta") or {}).get("tags") or {}
+
+
+# This worktree's code
+
+def git(top, *args, **kw):
+    r = subprocess.run(("git", "-C", top) + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    if r.returncode:
+        raise Lab("git %s failed: %s" % (args[0], r.stderr.decode(errors="replace").strip()))
+    return r.stdout
+
+
+def here():
+    r = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if r.returncode:
+        raise Lab("not in a git worktree: go to your task's folder first")
+    return os.path.realpath(r.stdout.decode().strip())
+
+
+class Code:
+    """The worktree exactly as it is now, as a git tree: its commit plus every uncommitted and new file that isn't ignored.
+    Its objects go to a throwaway folder, so the repo gets nothing."""
+
+    def __init__(self, top):
+        self.top, self.tmp = top, tempfile.TemporaryDirectory(prefix="lab-")
+        line = lambda *a, **k: git(top, *a, **k).decode().strip()
+        self.head = line("rev-parse", "HEAD")
+        objects = os.path.join(top, line("rev-parse", "--git-path", "objects"))
+        index = os.path.join(top, line("rev-parse", "--git-path", "index"))
+        mine = os.path.join(self.tmp.name, "index")
+        if os.path.exists(index):
+            shutil.copy2(index, mine)      # its file times make the next step quick
+        os.mkdir(os.path.join(self.tmp.name, "o"))
+        self.env = dict(os.environ, GIT_INDEX_FILE=mine, GIT_OBJECT_DIRECTORY=os.path.join(self.tmp.name, "o"),
+                        GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
+        git(top, "add", "-A", env=self.env)
+        self.tree = line("write-tree", env=self.env)
+        self.files = len(git(top, "diff", "--name-only", "--no-renames", "-z", self.head, self.tree, env=self.env).split(b"\0")) - 1
+        who = {"GIT_%s_%s" % (a, b): c for a in ("AUTHOR", "COMMITTER")
+               for b, c in (("NAME", "lab"), ("EMAIL", "lab@example.invalid"), ("DATE", "2000-01-01T00:00:00Z"))}
+        self.snap = line("commit-tree", self.tree, "-p", self.head, "-m", "lab: the worktree as it is", env=dict(self.env, **who))
+        shallow = os.path.join(top, line("rev-parse", "--git-path", "shallow"))
+        self.shallow = ""
+        if os.path.exists(shallow):
+            with open(shallow) as f:
+                self.shallow = f.read()
+
+    def words(self):
+        return words(self.head, self.files)
+
+    def pack(self, have):
+        """What the box lacks, as a git pack in a file."""
+        revs = self.snap + "\n"
+        if have and not subprocess.run(["git", "-C", self.top, "cat-file", "-e", have + "^{commit}"], stderr=subprocess.DEVNULL).returncode:
+            revs += "^" + have + "\n"
+        f = tempfile.TemporaryFile()
+        p = subprocess.run(["git", "-C", self.top, "pack-objects", "--revs", "--stdout", "--thin", "-q"], input=revs.encode(),
+                           stdout=f, stderr=subprocess.PIPE, env=self.env)
+        if p.returncode:
+            raise Lab("git pack-objects failed: " + p.stderr.decode(errors="replace").strip())
+        f.seek(0)
+        return f
+
+
+def words(head, files):
+    return "%s + %s" % (head[:8], "nothing uncommitted" if not files else "1 uncommitted file" if files == 1 else "%d uncommitted files" % files)
+
+
+def deliver(link, rec, code, have):
+    with code.pack(have) as f:
+        a = link.box(rec, "sync", timeout=300, stdin=f, args=dict(head=code.head, snap=code.snap, tree=code.tree, files=code.files, shallow=code.shallow))
+    if a.get("busy"):
+        raise Lab("another command is still running in this box on the older code: wait for it, then run this again")
+
+
+def running():
+    """The lab runs alive on this machine: each holds a lock on its own file, so one that was killed is known to be gone."""
+    d, live = state_dir("runs"), []
+    for n in os.listdir(d):
+        with contextlib.suppress(OSError), open(os.path.join(d, n), "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.remove(f.name)
+            except BlockingIOError:
+                live.append(n)
+    return live
+
+
+def level(link, rec, code, as_is=False):
+    """The box on the worktree's code, and a line saying so. Returns the tree it holds."""
+    look = link.box(rec, "look", timeout=180, args=dict(alive=running()))   # wakes a box that stopped when idle
+    st = look["state"]
+    for c in look["ended"]:
+        say("ended a command that a dropped or killed run had left going in the box: " + c)
+    if look["woke"]:
+        say("the box had stopped (30 idle minutes do that) and is started again: files are kept, what \"serve\" ran is not")
+    if as_is and st:
+        say("the box holds " + words(st["head"], st["files"]) + (", changed since by a command there" if look["now"] != st["tree"] else "") + " (--as-is)")
+        return st["tree"]
+    if not st:
+        why = "the box's code isn't complete"
+    elif st["tree"] != code.tree or st["head"] != code.head:
+        why = "the worktree moved on (the box had %s)" % words(st["head"], st["files"])
+    elif look["now"] != st["tree"]:
+        why = "a command changed files in the box"
+    else:
+        say("the box holds %s, as this worktree" % code.words())
+        return code.tree
+    t = time.time()
+    deliver(link, rec, code, st.get("head"))
+    say("%s: synced in %.1f s, the box holds %s" % (why, time.time() - t, code.words()))
+    return code.tree
+
+
+# The tools, from here to the pool's shared cache to the box
+
+def fetch(url, sha, to):
+    if os.path.exists(to):
+        return
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            data = r.read()
+    except OSError as e:
+        raise Lab("couldn't download %s: %s" % (url, e))
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise Lab("%s isn't the file it was (its sum differs): not used" % url)
+    with open("%s.%d" % (to, os.getpid()), "wb") as f:
+        f.write(data)
+    os.replace(f.name, to)
+
+
+def core():
+    """This machine's herdr-core, when it is a Linux x86-64 program (a task's terminal has a guard script first on PATH)."""
+    for d in [os.environ.get("SHEPHERDR_LAB_HC")] + [os.path.join(d, "herdr-core") for d in os.environ.get("PATH", "").split(os.pathsep)]:
+        with contextlib.suppress(OSError):
+            if d:
+                with open(d, "rb") as f:
+                    data = f.read()
+                if data[:5] == b"\x7fELF\x02" and data[18:20] == b"\x3e\x00":
+                    return data
+    return None
+
+
+def kit():
+    """[[name, sum, path here]], everything downloaded."""
+    d = base("cache", "XDG_CACHE_HOME", ".cache")
+    os.makedirs(d, exist_ok=True)
+    debs = [x.split() for x in DEBS.split("\n") if x]
+    jobs = [(u, s, os.path.join(d, s)) for u, s in KIT.values()] + [(UBUNTU + p, s, os.path.join(d, s)) for p, s in debs]
+    missing = [j for j in jobs if not os.path.exists(j[2])]
+    if missing:
+        say("downloading the tools once (%d files, about 320 MB)" % len(missing))
+        with concurrent.futures.ThreadPoolExecutor(6) as p:
+            list(p.map(lambda j: fetch(*j), missing))
+    got = [[n, s, os.path.join(d, s)] for n, (_, s) in KIT.items()]
+    made = {}
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        for _, s in debs:
+            i = tarfile.TarInfo(s[:16] + ".deb")
+            with open(os.path.join(d, s), "rb") as f:
+                data = f.read()
+            i.size = len(data)
+            t.addfile(i, io.BytesIO(data))
+    made["libs"] = buf.getvalue()
+    hc = core()
+    if hc:
+        made["hc"] = hc
+    for n, data in made.items():
+        s = hashlib.sha256(data).hexdigest()
+        p = os.path.join(d, s)
+        if not os.path.exists(p):
+            with open("%s.%d" % (p, os.getpid()), "wb") as f:
+                f.write(data)
+            os.replace(f.name, p)
+        got.append([n, s, p])
+    return got
+
+
+def tools(link, rec, items):
+    have = link.box(rec, "look", args=dict(kit=[s for _, s, _ in items]))["have"]
+    for n, s, p in items:
+        if s not in have:
+            say("sending %s to the machine, once" % n)
+            with open(p, "rb") as f:
+                link.box(rec, "put", timeout=600, stdin=f, args=dict(sha=s))
+    link.box(rec, "unpack", timeout=300, args=dict(kit=[[n, s] for n, s, _ in items]))
+
+
+# The commands
+
+def task():
+    return os.environ.get("SHEPHERDR_BROWSER_TASK") or ""
+
+
+def mine(top):
+    rec = read(rec_path(top))
+    if not rec or not rec.get("id"):
+        raise Lab("no box for this worktree: make one with \"lab up\"")
+    return rec
+
+
+def hosts(text):
+    got = [h.strip() for h in (text or "").split(",") if h.strip()]
+    for h in got:
+        if not re.match(r"^[A-Za-z0-9*][A-Za-z0-9.*:/-]*$", h):
+            raise Lab("%r isn't a host (like github.com or *.github.com)" % h)
+    return got
+
+
+def close(link, i, allow):
+    out = link.ok("admin", "box", "update", good_id(i), "--egress-deny-by-default", "--egress-allow", ",".join(allow), "-o", "json")
+    e = json.loads(out).get("egress") or {}
+    if not e.get("denyByDefault") or set(e.get("allow") or []) != set(allow):
+        raise Lab("couldn't close the box's way out, so it isn't used")
+
+
+def wait_ready(link, i, start):
+    said = time.time()
+    while True:
+        code, _, err = link.dx("exec", i, "--", "true", timeout=60)
+        if not code:
+            return
+        b = link.boxes().get(i)
+        run = (b or {}).get("runtime") or {}
+        if not b or run.get("displayState") == "error":
+            raise Lab("%s couldn't start the box: %s" % (link.host(), (run.get("errorMessage") or err)[:300]))
+        if time.time() - start > READY:
+            raise Lab("the box wasn't ready after %d minutes: %s is too busy, try again later" % (READY // 60, link.host()))
+        if time.time() - said > 20:
+            said = time.time()
+            say("still waiting for the box, %d s (%s's disk is busy when others make boxes too)" % (said - start, link.host()))
+        time.sleep(0.5)
+
+
+def cmd_up(link, a, top):
+    start, want = time.time(), list(HOSTS) + [h for h in hosts(a.allow) if h not in HOSTS]
+    rec, boxes = read(rec_path(top)), link.boxes()
+    if rec and rec.get("id") in boxes and rec.get("ready"):
+        if a.allow is not None:
+            close(link, rec["id"], want)
+            save(dict(rec, allow=want))
+            say("the box may reach " + ", ".join(want))
+        level(link, rec, Code(top))
+        print(rec["id"])
+        return 0
+    if rec:
+        say("cleaning up a box that was never finished")
+        remove(link, rec, boxes)
+    for r in records():
+        if not os.path.isdir(r["worktree"]) and r["machine"] == link.to:
+            with contextlib.suppress(Lab):
+                if remove(link, r, boxes):
+                    say("removed the box of %s: its worktree is gone" % r["folder"])
+    pools = [(b.get("pool") or {}).get("availableStorageBytes") for b in boxes.values()]
+    free = min([p for p in pools if p] or [1 << 60])
+    need = float(os.environ.get("SHEPHERDR_LAB_FREE_GB") or FREE_GB)
+    if free < need * 1e9:
+        raise Lab("only %d GB left on %s, a box needs %d: \"lab ls\" shows the boxes, \"lab gc\" removes the abandoned ones" % (free / 1e9, link.host(), need))
+    rec = dict(worktree=top, folder=re.sub(r"[^A-Za-z0-9._-]", "-", os.path.basename(top)), task=task(), machine=link.to,
+               repo=os.path.dirname(os.path.realpath(os.path.join(top, git(top, "rev-parse", "--git-common-dir").decode().strip()))),
+               token=secrets.token_hex(6), made=time.time(), allow=want, ports={})
+    save(rec)
+    say("making a box on %s for %s" % (link.host(), rec["folder"]))
+    try:
+        out = link.ok("run", "-H", "shell", "-d", "--no-source", "--no-project-skills", "--name", "lab " + rec["folder"],
+                      "--tag", TAG + "=" + rec["token"], "--tag", "from=" + socket.gethostname().replace(",", ""),
+                      "--tag", "for=" + rec["folder"], "-o", "json", timeout=90)
+        rec["id"] = good_id(json.loads(out)["id"])
+        save(rec)
+        close(link, rec["id"], want)      # before the box has started: it never has the open network
+        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+            items, code = pool.submit(kit), pool.submit(Code, top)
+            wait_ready(link, rec["id"], start)
+            say("the box answers after %.0f s" % (time.time() - start))
+            code = code.result()
+            jobs = [pool.submit(tools, link, rec, items.result()), pool.submit(deliver, link, rec, code, None)]
+            for j in jobs:
+                j.result()
+        say("tools and code in after %.0f s" % (time.time() - start))
+        if os.path.exists(os.path.join(top, "bun.lock")):
+            sh = "bun install --frozen-lockfile" + (" && bun web/build-plugins.ts" if os.path.exists(os.path.join(top, "web", "build-plugins.ts")) else "")
+            n, out, err = link.dx("exec", rec["id"], "--", "/usr/bin/python3", "-c", BOX, "go",
+                                  json.dumps(dict(folder=rec["folder"], tree=code.tree, rel="", cmd=["sh", "-c", sh])), timeout=300)
+            if n:
+                say("bun install failed in the box, so run it yourself there:\n" + (out.decode(errors="replace") + err)[-800:])
+        rec["ready"] = True
+        save(rec)
+    except BaseException:
+        say("removing the unfinished box")
+        with contextlib.suppress(Exception):
+            remove(link, rec)
+        raise
+    say("ready in %.0f s: %s, reaches only %s" % (time.time() - start, code.words(), ", ".join(want)))
+    print(rec["id"])
+    return 0
+
+
+def cmd_sync(link, a, top):
+    level(link, mine(top), Code(top))
+    return 0
+
+
+def cmd_run(link, a, top):
+    if not a.cmd:
+        raise Lab("nothing to run: lab run -- CMD")
+    rec = mine(top)
+    tree = level(link, rec, Code(top), a.as_is)
+    rel = os.path.relpath(os.path.realpath(os.getcwd()), top)
+    who = secrets.token_hex(8)
+    mark = open(os.path.join(state_dir("runs"), who), "w")
+    fcntl.flock(mark, fcntl.LOCK_EX)
+    args = json.dumps(dict(folder=rec["folder"], tree=tree, rel=rel, cmd=a.cmd, who=who))
+    p = subprocess.Popen([link.conf["discobox"], "exec", good_id(rec["id"]), "--", "/usr/bin/python3", "-c", BOX, "go", args],
+                         env=link.env, cwd=state_dir("client"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    start, last, tail = time.time(), [time.time()], {}
+
+    def pump(src, dst):
+        tail[dst] = b""
+        for b in iter(lambda: src.read1(65536), b""):
+            last[0] = time.time()
+            tail[dst] = (tail[dst] + b)[-65536:]
+            with contextlib.suppress(OSError):
+                dst.write(b)
+                dst.flush()
+    pumps = [threading.Thread(target=pump, args=x, daemon=True) for x in ((p.stdout, sys.stdout.buffer), (p.stderr, sys.stderr.buffer))]
+    for t in pumps:
+        t.start()
+    said, looked, dead = start, start, 0
+    while p.poll() is None:
+        time.sleep(0.05 if time.time() - start < 3 else 0.5)
+        now = time.time()
+        if now - max(last[0], said) >= QUIET:
+            said = now
+            say("still running, %d min in, quiet for %d s" % ((now - start) // 60, now - last[0]))
+        if now - looked >= LOOK:
+            looked, dead = now, 0 if link.master("check") else dead + 1
+            if dead >= 2:
+                p.kill()
+                p.wait()
+                raise Lab("the connection to %s dropped in the middle: the command may still be going in the box. Run it again "
+                          "(it connects anew), or \"lab down\"" % link.host())
+    for t in pumps:
+        t.join(5)
+    text = b"".join(tail.values())
+    if p.returncode and (b"No space left on device" in text or b"ENOSPC" in text):
+        raise Lab(full(link.host()))
+    if p.returncode and not link.master("check"):
+        raise Lab("the connection to %s dropped in the middle: the command may still be going in the box. Run it again (it "
+                  "connects anew), or \"lab down\"" % link.host())
+    return p.returncode if p.returncode >= 0 else 128 - p.returncode
+
+
+def cmd_serve(link, a, top):
+    if not a.cmd or not re.match(r"^[A-Za-z0-9-]+$", a.name):
+        raise Lab("lab serve NAME -- CMD (NAME: letters, digits and dashes)")
+    rec = mine(top)
+    tree = level(link, rec, Code(top))
+    got = link.box(rec, "serve", args=dict(tree=tree, rel=os.path.relpath(os.path.realpath(os.getcwd()), top), name=a.name, cmd=a.cmd))
+    if not got["up"]:
+        raise Lab("%s ended right away. Its last lines:\n%s" % (a.name, got["log"]))
+    print("%s is running (its log: lab run -- journalctl -u lab-%s)" % (a.name, a.name))
+    return 0
+
+
+def cmd_port(link, a, top):
+    rec = mine(top)
+    old = rec["ports"].get(str(a.port))
+    if old and alive(old["pid"], rec["id"]):
+        print(old["url"])
+        return 0
+    log = os.path.join(state_dir("ports"), "%s-%d.log" % (rec["token"], a.port))
+    with open(log, "wb") as f:
+        p = subprocess.Popen([link.conf["discobox"], "proxy", good_id(rec["id"]), "--port", str(a.port)], env=link.env,
+                             cwd=state_dir("client"), stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+    for _ in range(100):
+        with open(log, errors="replace") as f:
+            text = f.read()
+        m = re.search(r"listening on (?:\S*:)?(\d+)", text)
+        if m or p.poll() is not None:
+            break
+        time.sleep(0.2)
+    if not m:
+        with contextlib.suppress(OSError):
+            p.kill()
+        raise Lab("port %d didn't open here: %s" % (a.port, text.strip()[-300:] or "no answer in 20 s"))
+    url = "http://127.0.0.1:%s/" % m.group(1)
+    rec["ports"][str(a.port)] = dict(pid=p.pid, url=url)
+    save(rec)
+    print(url)
+    return 0
+
+
+def cmd_down(link, a, top):
+    rec = read(rec_path(top))
+    if not rec:
+        print("no box for this worktree")
+        return 0
+    ids = remove(link, rec)
+    print("removed " + (", ".join(ids) or "nothing: the box was already gone"))
+    return 0
+
+
+def age(sec):
+    return "%d min" % (sec // 60) if sec < 7200 else "%d h" % (sec // 3600) if sec < 172800 else "%d days" % (sec // 86400)
+
+
+def cmd_ls(link, a, top):
+    boxes, own = link.boxes(), {r.get("id"): r for r in records()}
+    rows = []
+    for i, b in boxes.items():
+        r, t = own.get(i), tags(b)
+        if not r and TAG not in t:
+            continue
+        made = r["made"] if r else None
+        e = b.get("egress") or {}
+        rows.append((r["folder"] if r else t.get("for", "?"), (r or {}).get("task") or "-", "this machine" if r else t.get("from", "?"),
+                     age(time.time() - made) if made else (b.get("createdAt") or "?")[:16].replace("T", " "),
+                     (b.get("runtime") or {}).get("displayState") or "?",
+                     ", ".join(e.get("allow") or []) if e.get("denyByDefault") else "EVERYTHING", i))
+    head = ("WORKTREE", "TASK", "FROM", "AGE", "STATE", "REACHES", "BOX")
+    wide = [max(len(r[n]) for r in rows + [head]) for n in range(len(head))]
+    if rows:
+        for r in [head] + sorted(rows):
+            print("  ".join(c.ljust(w) for c, w in zip(r, wide)).rstrip())
+    else:
+        print("no lab boxes")
+    if len(boxes) > len(rows):
+        print("(%d more on %s not made by the lab)" % (len(boxes) - len(rows), link.host()))
+    return 0
+
+
+def gone(rec):
+    """Why a box isn't needed any more, or None. In doubt it is."""
+    if not os.path.isdir(rec["worktree"]):
+        return "its worktree is gone"
+    n, cli = rec.get("task", "").rpartition("#")[2], shutil.which("shepherdr-task") or os.path.expanduser("~/.local/bin/shepherdr-task")
+    if n.isdigit() and os.path.exists(cli):
+        with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
+            r = subprocess.run([cli, "show", n, "--folder", rec["repo"], "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=30)
+            if r.returncode == 0 and json.loads(r.stdout.decode()).get("state") == "done":
+                return "its task is done"
+    return None
+
+
+def cmd_gc(link, a, top):
+    boxes, n = link.boxes(), 0
+    for r in records():
+        why = gone(r) if r["machine"] == link.to else None
+        if why:
+            n += 1
+            if not a.dry_run:
+                remove(link, r, boxes)
+            print("%s the box of %s: %s" % ("would remove" if a.dry_run else "removed", r["folder"], why))
+    if not n:
+        print("nothing to remove")
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="lab", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, usage="lab <command>")
+    s = p.add_subparsers(dest="what", metavar="", help=argparse.SUPPRESS)
+    cmd, tail = argv, []
+    if argv[:1] and argv[0] in ("run", "serve"):
+        n = argv.index("--") if "--" in argv else 1 if argv[0] == "run" else 2
+        if "--" not in argv:
+            while argv[n:n + 1] == ["--as-is"]:
+                n += 1
+        cmd, tail = argv[:n], argv[n + 1:] if "--" in argv else argv[n:]
+    s.add_parser("up").add_argument("--allow", help="more hosts the box may reach, comma-separated (*.host, * for all)")
+    s.add_parser("run").add_argument("--as-is", action="store_true")
+    s.add_parser("serve").add_argument("name")
+    s.add_parser("port").add_argument("port", type=int)
+    s.add_parser("gc").add_argument("--dry-run", action="store_true")
+    for n in ("sync", "down", "ls"):
+        s.add_parser(n)
+    a = p.parse_args(cmd)
+    if not a.what:
+        p.print_help()
+        return 2
+    a.cmd = tail
+    try:
+        link = Link(settings())
+        top = None if a.what in ("ls", "gc") else here()
+        link.up()
+        if a.what in ("up", "port", "down", "gc"):
+            # one at a time for this worktree (gc: for all): two "up"s end with one box
+            with locked(os.path.join(state_dir(), "gc.lock" if top is None else os.path.basename(rec_path(top)) + ".lock"),
+                        "another lab command is busy with this box; waiting for it"):
+                return globals()["cmd_" + a.what](link, a, top)
+        return globals()["cmd_" + a.what](link, a, top)
+    except Lab as e:
+        say(str(e))
+        return TROUBLE
+    except KeyboardInterrupt:
+        say("stopped")
+        return 130
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    sys.exit(main(sys.argv[1:]))
