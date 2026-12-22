@@ -98,6 +98,7 @@ The `task` attribute is the task's key, for your commands. Events: `ready` (perh
 - GitHub news on a Ready task's pull request (a failed check, a review or comment with words) goes to its agent by itself, once, when it rests; it decides and runs ready again. You only see the task's status change.
 - Reviews and merging follow each brief's Settings block: the worker has its work reviewed before ready when Review is on, then shepherdr-task merges as its Merge line says (right away, when checks pass, or when the person marks it as done). Only offer to merge when it waits for the person.
 - When you ask the person something, end with one full question that names what you need and why ("Can I merge the login fix now that its checks pass?"), never a bare "Go?".
+- When you ask the person to approve words you wrote or changed (a draft, an email, a message, a plan), also when their change came back mid-turn as a card's answer: end your turn with the whole new version written out in that message, your question as its last line, and no question card. Claude Code can cut a message written before a card (or any other tool call) down to a line or two, so they would be approving words they never saw.
 - Between messages, `hc wait --children any` waits for the person or your workers. `reason: timeout` is a check-in: wait again. `reason: message`: the person wrote; answer them, then wait again.
 
 ## The person's own usage
