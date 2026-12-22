@@ -6,9 +6,13 @@ export const NAMES = { claude: "Claude Code", codex: "Codex" };
 
 // Claude Code's current models, as its /model menu offers them. `id` is what --model gets;
 // `match` the names a running agent may report for it.
+// fork: Opus 5.6 (https://code.claude.com/docs/en/model-config and /en/fast-mode, read 2026-12-22): `opus` means it from
+// Claude Code 2.1.354 on (an older one still starts Opus 5.5 for it, and the log then names that row). No fast: Anthropic
+// doesn't offer it for Opus 5.6 on its own API or plans. Opus 5.5 stays, by its full id, with its fast.
 const CLAUDE_MODELS = [
-  { id: "opus", fast: true, name: "Opus 5.5", match: ["opus", "claude-opus-5-5"] },
-  { id: "opus[1m]", fast: true, name: "Opus 5.5 · 1M", match: ["opus[1m]", "claude-opus-5-5[1m]"] },
+  { id: "opus", name: "Opus 5.6", match: ["opus", "claude-opus-5-6"] },
+  { id: "opus[1m]", name: "Opus 5.6 · 1M", match: ["opus[1m]", "claude-opus-5-6[1m]"] },
+  { id: "claude-opus-5-5", fast: true, name: "Opus 5.5", match: ["claude-opus-5-5", "claude-opus-5-5[1m]"] },
   { id: "claude-fable-5-2", fast: true, name: "Fable 5.2", match: ["fable", "claude-fable-5-2"] },
   { id: "sonnet", name: "Sonnet 5.5", match: ["sonnet", "claude-sonnet-5-5"] },
   { id: "haiku", name: "Haiku 5.5", match: ["haiku", "claude-haiku-5-5"] },
@@ -50,7 +54,7 @@ export function permAcross(perm, agent, permDefault) {
   return PERM_ACROSS[agent]?.[perm] ?? (PERMS[agent]?.some((p) => p.id === perm) ? perm : null) ?? permDefault?.[agent] ?? null;
 }
 
-// What a model id says, in words: "claude-opus-5-5" → "Opus 5.5", "opus[1m]" → "Opus 1M".
+// What a model id says, in words: "claude-opus-5-6" → "Opus 5.6", "opus[1m]" → "Opus 1M".
 export function modelName(id) {
   if (!id) return null;
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?/.exec(id);
@@ -249,7 +253,7 @@ export function withPin(picks, key) {
   return { ...picks, pinned: picks.pinned.includes(key) ? picks.pinned.filter((k) => k !== key) : [...picks.pinned, key] };
 }
 
-// Every word typed is in the model's name or id somewhere, any case ("op 1m" finds Opus 5.5 · 1M).
+// Every word typed is in the model's name or id somewhere, any case ("op 1m" finds Opus 5.6 · 1M).
 export function modelMatches(m, q) {
   const hay = `${m.name ?? ""} ${m.id}`.toLowerCase().replace(/[^a-z0-9.\[\] ]+/g, " ");
   return String(q ?? "").toLowerCase().split(/[^a-z0-9.\[\]]+/).filter(Boolean).every((w) => hay.includes(w));

@@ -69,8 +69,8 @@ Standard is always available. Faster tiers can cost more.
   to switch in place, or use Codex's `/fast` and `/ultrafast` commands.
   [Fast mode](https://developers.openai.com/api/docs/guides/fast-mode), [Ultrafast mode](https://developers.openai.com/api/docs/guides/ultrafast-mode)
 - **Claude Code** reports Fast for supported models through its SDK model list. Anthropic lists
-  Fable 5.2 and Opus 5.5, plus Opus 5 and Opus 4.8 in preview. Opus 4.8 Fast is due to end
-  November 30, 2026. Sonnet and Haiku use Standard. Fast depends on the account and provider.
+  Fable 5.2 and Opus 5.5, plus Opus 5 in preview (checked December 22, 2026). Opus 5.6 uses Standard on
+  Anthropic's own API and plans. Opus 4.8 Fast ended November 30, 2026. Sonnet and Haiku use Standard. <!-- fork: Opus 5.6 --> Fast depends on the account and provider.
   The picker uses Claude Code's `/fast` in a running chat.
   [Claude Code fast mode](https://code.claude.com/docs/en/fast-mode)
 - **Other agents** launched through Herdr use their own settings. Shepherdr's model and service-tier
