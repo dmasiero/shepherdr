@@ -123,7 +123,7 @@ export function parseDefaults(kind, stdout) {
 
 // What the agent runs on now: { agent, model, effort, fast, used, window, alias }.
 export function current(kind, argv, meta, dflt) {
-  argv = argv ?? [];
+  argv = launchWords(argv); // fork: (Fix restart in Momentum) fish's one string says the model too
   meta = meta ?? {};
   dflt = dflt ?? {};
   if (kind === "claude") {
@@ -338,14 +338,82 @@ const CODEX_VALUE = new Set(["-c", "--config", "-m", "--model", "-p", "--profile
 // Where the agent's own word (claude, codex) is in argv: a terminal's argv starts with what launched it (nice,
 // sh -c, env, the person's `bash -ic`), whose words are no agent flags (#1001: its -ic was Codex's `-i c`, an image).
 function agentAt(argv) {
-  return argv.findIndex((a, i) => (i === 0 || !String(a).startsWith("-")) && /^(claude|codex)$/.test(String(a).split("/").pop()));
+  return argv.findIndex((a, i) => (i === 0 || !String(a).startsWith("-")) && /^(claude|codex)$/.test(progName(a)));
 }
+
+// fork: (Fix restart in Momentum) fish gets the agent's whole command as one string (shepherdr-task's launch.py in_shell:
+// fish -ic "sh -c '…' … claude --settings …; exec fish -i"), so no word of its argv is the agent's. The words that string
+// runs, read without running anything: its simple commands up to the agent's, unquoted by that shell's own rules. null:
+// no agent in it, or anything a shell would work out itself ($, a backtick, a glob, ~, a redirect, a bracket).
+const SHELLS = /^(ba|z|fi|da|k)?sh$/;
+function agentCommand(text, fish, depth) {
+  let words = [], word = null, i = 0;
+  // cd's own word may be a folder named claude
+  const agent = () => (words[0] === "cd" ? null : launched(words, depth + 1));
+  while (i < text.length) {
+    const c = text[i];
+    if (/[ \t;\n&|]/.test(c)) {
+      if (word !== null) words.push(word);
+      word = null;
+      if (c !== " " && c !== "\t") {
+        const got = agent();
+        if (got) return got;
+        words = [];
+      }
+      i++;
+    } else if (c === "'" || c === '"') {
+      word ??= "";
+      for (i++; text[i] !== c; i++) {
+        if (i >= text.length) return null;
+        if (text[i] === "\\" && (c === '"' || fish)) {
+          const next = text[i + 1];
+          if (next === "\n") return null;
+          if (next === "\\" || next === c || (c === '"' && (next === "$" || (next === "`" && !fish)))) i++;
+        } else if (c === '"' && (text[i] === "$" || (text[i] === "`" && !fish))) return null;
+        word += text[i];
+      }
+      i++;
+    } else if (c === "\\" && /[^\w\r\n]/.test(text[i + 1] ?? "")) {
+      word = (word ?? "") + text[i + 1];
+      i += 2;
+    } else if (/[\w@%+=:,./-]/.test(c)) {
+      word = (word ?? "") + c;
+      i++;
+    } else return null;
+  }
+  if (word !== null) words.push(word);
+  return agent();
+}
+
+function launched(argv, depth) {
+  if (agentAt(argv) >= 0) return argv;
+  if (depth > 4) return null;
+  for (let i = 0; i < argv.length; i++) {
+    const shell = progName(argv[i]);
+    if (!SHELLS.test(shell)) continue;
+    for (let j = i + 1; j < argv.length && String(argv[j]).startsWith("-"); j++) {
+      const a = String(argv[j]);
+      const text = a.startsWith("--command=") ? a.slice(10) : a === "--command" || /^-[A-Za-z]*c[A-Za-z]*$/.test(a) ? argv[j + 1] : null;
+      if (text === null) continue;
+      const got = agentCommand(String(text ?? ""), shell === "fish", depth);
+      if (got) return [...argv.slice(0, i + 1), ...got];
+      break;
+    }
+  }
+  return null;
+}
+
+// argv with the agent's own words in it, those inside a shell's one string too; argv itself when none are found.
+export const launchWords = (argv) => launched(argv ?? [], 0) ?? argv ?? [];
 
 // The old agent's flags worth keeping (permissions, folders, ...), without what is chosen again
 // or a first message.
 function kept(kind, argv) {
   const out = [];
-  const rest = argv.slice(Math.max(agentAt(argv), 0) + 1);
+  argv = launchWords(argv);
+  const at = agentAt(argv);
+  if (at < 0) return out; // fork: (Fix restart in Momentum) no agent word: all of it is the launcher's (fish's -ic)
+  const rest = argv.slice(at + 1);
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (kind === "claude") {
@@ -371,7 +439,7 @@ function kept(kind, argv) {
 // separate value or a first message.
 const OWN_BARE = new Set(["--dangerously-skip-permissions", "--continue", "--fork-session", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me", "--not-so-yolo", "--last"]);
 export function extraFlags(kind, argv) {
-  argv = argv ?? [];
+  argv = launchWords(argv); // fork: (Fix restart in Momentum)
   const at = agentAt(argv);
   if (at < 0) return [];
   const value = kind === "claude" ? new Set([...CLAUDE_VALUE, ...CLAUDE_DROP]) : CODEX_VALUE;
@@ -393,7 +461,7 @@ export function freshArgv(kind, argv) {
 // argv without its session (a resume, fork, session id or first message): { out, resumed }, or null when no
 // claude/codex word is in it.
 function stripSession(kind, argv) {
-  argv = argv ?? [];
+  argv = launchWords(argv); // fork: (Fix restart in Momentum)
   const at = agentAt(argv);
   if (at < 0) return null;
   const rest = argv.slice(at + 1), out = [argv[at]];
@@ -464,7 +532,7 @@ export function resumeArgv(kind, argv, session) {
 
 // A copy of the conversation in a new tab beside this one, through the CLI's own fork.
 export function forkArgv(kind, argv, session) {
-  argv = argv ?? [];
+  argv = launchWords(argv); // fork: (Fix restart in Momentum)
   // The same model, effort and speed as the original.
   const same = kind === "claude"
     ? ["--model", "--effort", "--settings"].flatMap((f) => { const v = flag(argv, f); return v ? [f, v] : []; })
@@ -503,12 +571,11 @@ export const FORK_LIVE = {
 // kept (shepherdr.resume argv: an Assistant started from a template runs under `sh -c "… exec claude --model …"`, so the
 // terminal's own argv names no model once it ended), else the terminal's.
 export function argvOf(t) {
-  if (Array.isArray(t?.foreground?.argv) && t.foreground.argv.length) return t.foreground.argv;
-  try {
-    const r = JSON.parse(t?.labels?.["shepherdr.resume"] || "{}");
-    if (Array.isArray(r?.argv) && r.argv.length) return r.argv;
-  } catch {}
-  return Array.isArray(t?.argv) ? t.argv : [];
+  let kept = null;
+  try { kept = JSON.parse(t?.labels?.["shepherdr.resume"] || "{}")?.argv; } catch {}
+  // fork: (Fix restart in Momentum) the first that names the agent: the shell left in front once it exited names none
+  const all = [t?.foreground?.argv, kept, t?.argv].filter((a) => Array.isArray(a) && a.length);
+  return all.find((a) => agentAt(launchWords(a)) >= 0) ?? all[0] ?? [];
 }
 
 // What an agent's terminal really runs on, as its chat's model button says it (SHEP-298): its arguments, its log's

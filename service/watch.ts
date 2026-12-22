@@ -12,7 +12,7 @@ import * as AG from "../core/agents.js";
 
 const { ScreenWatch, starting, mayHaveDialog, cliOf, SCREEN } = SC as any;
 const { LOST } = CV as any;
-const { freshArgv } = AG as any;
+const { freshArgv, launchWords } = AG as any;
 type Run = (args: string[]) => Promise<{ code: number; stdout: string; stderr?: string }>;
 /** an agent to watch: its address, and its task's id when it is a task's worker */
 export type Watched = { addr: string; ref?: string | null };
@@ -102,7 +102,7 @@ export class AgentWatch {
     this.tried.add(addr);
     let t: any = null;
     try { t = JSON.parse((await this.hc(["get", addr, "--json"])).stdout || "null"); } catch {}
-    const kind = cliOf({ agent: (t?.argv ?? []).map((a: string) => String(a).split("/").pop()).find((a: string) => /^(claude|codex)$/.test(a)) });
+    const kind = cliOf({ agent: launchWords(t?.argv).map((a: string) => String(a).split("/").pop()).find((a: string) => /^(claude|codex)$/.test(a)) });
     const fresh = kind ? freshArgv(kind, t?.argv) : null;
     if (!fresh || !t) return;
     if (t.state !== "live" && (t.exit_code ?? 1) === 0) return;

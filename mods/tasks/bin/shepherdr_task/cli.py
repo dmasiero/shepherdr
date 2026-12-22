@@ -20,6 +20,7 @@ from .commands import (
 )
 from .tick import cmd_tick
 from .momentum import cmd_momentum  # fork: (Momentum switch and runs)
+from .momentum_chat import cmd_lead_argv  # fork: (Fix restart in Momentum)
 from .automations import auto_list, cmd_auto, cmd_scheduler, cmd_track, EVENTS, HOW
 from .machines import cmd_assistants, cmd_machines, cmd_outbox, cmd_sync_auto, cmd_tell
 from .flags import cmd_flags
@@ -589,6 +590,10 @@ def main():
     c.add_argument("--sandboxed", action="store_true")  # Codex's: its proof and commits run escalated (#866)
     c.add_argument("--auto-review", action="store_true")  # Codex's Approve for me: its own review answers the rest (#1464)
     c.set_defaults(fn=cmd_allow, json=False)
+    c = sub.add_parser("_lead-argv")  # fork: (Fix restart in Momentum) service/restart.sh: Momentum's agent again, as launched
+    c.add_argument("words")
+    c.add_argument("--at", required=True)
+    c.set_defaults(fn=cmd_lead_argv, json=False)
     c = sub.add_parser("_outbox")  # another machine fetching the Assistants' answers left here for it (machines.replies_pass)
     c.add_argument("--for", dest="for_", required=True)
     c.set_defaults(fn=cmd_outbox, json=False)

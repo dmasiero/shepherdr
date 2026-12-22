@@ -1466,6 +1466,37 @@ class Momentum(unittest.TestCase):
                 self.auto("run-now", id="Momentum", folder=self.C.folder())
         self.assertEqual((self.st, self.opened), ("waiting", []))
 
+    def test_its_agent_started_in_fish_is_read_and_starts_again_as_launched(self):
+        """fork: (Fix restart in Momentum) fish gets the whole command as one string: its record, its log and its flags are
+        read from there, and a restart gives it its guard and its own rules again."""
+        from shepherdr_task import launch as L, revive
+        cmd = L.own_argv(["claude", "--model", "opus", "--add-dir", "/it's here", "--dangerously-skip-permissions"], self.folder)
+        with self.mock.patch.dict(os.environ, {"SHELL": "/run/current-system/sw/bin/fish"}):
+            argv = L.clean_env(["env", "A=b", *L.in_shell(L.guard_argv([*cmd, "You are Momentum; it's $5\n--debug"]))])
+        fish = argv[argv.index("-ic") - 1:]
+        for a in (argv, fish):
+            self.assertEqual(revive.base_argv(revive.launch_words(a)), ("claude", cmd))
+        for bad in (["fish", "-i"], ["fish", "-ic"], ["fish", "-ic", "claude --add-dir $HOME"], ["fish", "-ic", "claude 'open"], []):
+            self.assertEqual(revive.base_argv(revive.launch_words(bad)), (None, None))
+        k = {"address": "t1", "state": "live", "argv": argv, "foreground": {"name": "fish", "argv": fish, "pid": 7, "cwd": "/m"}, "pid": 6}
+        with self.mock.patch.object(revive, "session_of", lambda pid: ("s-1", "/logs/s-1.jsonl")):
+            rec = revive.record_of(k)
+            self.assertEqual((rec["kind"], rec["session"], rec["argv"], rec["shell"]), ("claude", "s-1", cmd, True))
+            self.assertEqual(self.C.log_of(k), ("claude", "/logs/s-1.jsonl"))
+        again = self.C.again_argv(["claude", "--settings", '{"fastMode":false}', "--resume", "s-1"], self.folder)
+        at = next(i for i, a in enumerate(again) if "SHEPHERDR_GUARD_SESSION" in a)
+        self.assertEqual(again[at + 3], "claude")
+        self.assertEqual(again[-2:], ["--resume", "s-1"])
+        s = json.loads(again[again.index("--settings") + 1])
+        self.assertEqual((s["fastMode"], len(s["hooks"]["PermissionRequest"]), bool(s["permissions"]["allow"])), (False, 1, True))
+        twice = self.C.again_argv(revive.resume_argv("claude", revive.base_argv(again)[1], "s-2"), self.folder)
+        self.assertEqual(twice[:-1], again[:-1], "the same again, nothing added twice")
+        codex = self.C.again_argv(["codex", "resume", "-c", 'hooks.PermissionRequest=[old]', "--no-daemon", "s-3"], self.folder)
+        codex = codex[codex.index("codex"):]
+        self.assertEqual((codex[1], codex[-2:]), ("resume", ["--no-daemon", "s-3"]))
+        self.assertEqual(sum(a.startswith("hooks.PermissionRequest=") for a in codex), 1)
+        self.assertNotIn("hooks.PermissionRequest=[old]", codex)
+
     def test_the_spaces_are_the_apps_own_list_not_the_older_one(self):
         self.spaces_.stop()
         from shepherdr_task import base

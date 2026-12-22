@@ -13750,6 +13750,19 @@ class NeverTypedIntoAShell(unittest.TestCase):
         self.assertEqual(self.revive.restart_assistant(self.terms["t3"], "hi"), "t9")
         self.assertIn("shepherdr.asks=chained", [c for c in self.calls if c[:2] == ["hc", "run"]][0])
 
+    def test_momentums_agent_comes_back_with_its_guard(self):
+        # fork: (Fix restart in Momentum)
+        self.assistant()
+        labels = self.terms["t3"]["labels"]
+        labels.update({"shepherdr.space": "momentum", "shepherdr.coordinator.space": "momentum"})
+        self.assertEqual(self.revive.restart_assistant(self.terms["t3"], "hi"), "t9")
+        r = [c for c in self.calls if c[:2] == ["hc", "run"]][0]
+        at = next(i for i, a in enumerate(r) if "SHEPHERDR_GUARD_SESSION" in a)
+        self.assertEqual(r[at + 3], "claude")
+        self.assertIn("_allow --command", r[r.index("--settings") + 1])
+        self.assertEqual(r[-3:], ["--resume", "s-1", "hi"])
+        self.assertIn("shepherdr.asks=chained", r)
+
     def test_an_assistant_without_its_own_hook_gets_no_asks_label(self):
         self.assistant()
         self.assertEqual(self.revive.restart_assistant(self.terms["t3"], "hi"), "t9")
