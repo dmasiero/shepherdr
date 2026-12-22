@@ -7,7 +7,7 @@ import { momentumDir } from "../paths.ts";
 import { spawn } from "../spawn.ts";
 import type { Memory } from "../../web/shared/momentum.ts";
 
-export const MODEL = "claude-opus-5-5", EFFORT = "medium";
+export const MODEL = "claude-opus-5-6", EFFORT = "medium";
 /** what Claude gives back: lists as they are after this, in order */
 export type Distilled = { recap: string[]; say: string; suggest: string[]; bigPicture: { id: string; space: string; text: string }[];
   /** ids of the memory's big-picture lines that no longer hold */
