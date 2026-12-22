@@ -5,6 +5,7 @@
   lab-check poll                      check what is due: each open pull request's newest commit, and main once a night
   lab-check log [N | commit]          where the last check's log is (or that one's), and its end
   lab-check on | off                  start the poll by itself every 2 minutes (a systemd user timer), or stop that
+  lab-check box [byre | discobox --ssh USER@HOST]   which kind of box checks run in from now on (alone: says which)
 
 run's options: --again (even if that commit has its result), --no-report (say nothing on GitHub), --this-copy (below).
 Exit: 0 passed, 1 failed, 2 the lab's trouble (never a pass), 3 refused.
@@ -19,11 +20,17 @@ commit and nothing else of this machine: no other mount, no Docker socket, no si
 no capabilities, limits on memory, CPUs, processes, disk and time; and a network that reaches only HOSTS. It shares this
 machine's kernel. GitHub is told from here, with the person's own gh sign-in. The box is removed whatever happens: at the
 end, on a signal, by a helper process if this one is killed outright, and at the next start after a power cut.
+
+Or, when `lab-check box discobox` chose it, a discobox on another machine, reached over SSH (class Discobox). The same
+image runs there as a container inside the box, with the same limits and no network at all but one pipe to the box's proxy,
+which lets HOSTS through. Docs say where its rules differ.
 Docs: docs/develop.md, "The lab check"."""
 
 import argparse
+import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -33,6 +40,8 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 
@@ -61,6 +70,7 @@ LIMITS = ("--memory=8g", "--memory-swap=8g", "--cpus=8", "--pids-limit=4096", "-
           "--cap-drop=ALL", "--security-opt=no-new-privileges")
 
 IMAGE_MIN, STEPS_MIN = 15, 20           # minutes: the image is made once, then comes from Docker's cache
+IMAGE_GB = 4                            # room for the image itself, in a discobox's memory
 HOST_FREE_GB, BOX_GB = 25, 10          # free here before a check starts; the most one box may write
 TRIES, TRY_AGAIN_MIN = 3, 15   # the poll tries a commit again after the lab's trouble
 NIGHT_HOUR = 5             # main is checked after this hour, once a day, if it moved
@@ -276,14 +286,11 @@ def bare_env():
             **{k: os.environ[k] for k in ("DOCKER_HOST", "XDG_RUNTIME_DIR") if k in os.environ}}
 
 
-def byre_config(name, tools, addresses):
-    """The check's own byre config: the image with its tools baked in, the limits, the network block. tools: the node and
-    bun the commit's check.yml names (digits and dots only). addresses: HOSTS' as they are now, fixed for the box's life,
-    since the block lets addresses through, not names."""
+def tool_layers(tools):
+    """The Dockerfile lines for Node, Bun and Chrome, each checked against its sum. tools: the node and bun the commit's
+    check.yml names (digits and dots only)."""
     node = f"v{tools['node']}" if tools["node"].count(".") == 2 else f"latest-v{tools['node'].split('.')[0]}.x"
-    post = [
-        "USER root",
-        "RUN sed -i '/^ubuntu:/d' /etc/passwd",   # byre's user has the same number; the box's home is /home/dev
+    return [
         f"RUN cd /tmp && curl -fsSL https://nodejs.org/dist/{node}/SHASUMS256.txt | grep 'linux-x64.tar.xz$' > n.sum && f=$(awk '{{print $2}}' n.sum)"
         f" && curl -fsSLO https://nodejs.org/dist/{node}/$f && sha256sum -c n.sum && tar -xJf $f -C /usr/local --strip-components=1 && rm $f n.sum",
         f"RUN cd /tmp && u=https://github.com/oven-sh/bun/releases/download/bun-v{tools['bun']} && curl -fsSLO $u/bun-linux-x64.zip"
@@ -292,6 +299,14 @@ def byre_config(name, tools, addresses):
         f"RUN cd /tmp && curl -fsSLO https://storage.googleapis.com/chrome-for-testing-public/{CHROME_VERSION}/linux64/chrome-linux64.zip"
         f" && echo '{CHROME_SUM}  chrome-linux64.zip' | sha256sum -c && unzip -q chrome-linux64.zip -d /opt && rm chrome-linux64.zip",
     ]
+
+
+def byre_config(name, tools, addresses):
+    """The check's own byre config: the image with its tools baked in, the limits, the network block. tools:
+    tool_layers'. addresses: HOSTS' as they are now, fixed for the box's life,
+    since the block lets addresses through, not names."""
+    # byre's user has ubuntu's number; the box's home is /home/dev
+    post = ["USER root", "RUN sed -i '/^ubuntu:/d' /etc/passwd", *tool_layers(tools)]
     run = [*LIMITS, f"--label={LABEL}={name}", f"--dns={DNS}", "--dns-search=.", *(f"--add-host={h}:{a}" for h, a in addresses.items())]
     # JSON's strings and lists are TOML's too
     return "".join(f"{k} = {json.dumps(v)}\n" for k, v in (
@@ -302,11 +317,15 @@ def records():
     return os.path.join(HOME, "boxes")
 
 
-def remove(name):
-    """Removes the box of this name, one this made (it has a record), and then the record. False: still there."""
+def remove(name, link=None):
+    """Removes the box of this name, one this made (it has a record), and then the record. False: still there. The record
+    says where a discobox is; link: one to that machine, when it's open already."""
     path = os.path.join(records(), name)
     if not re.fullmatch(r"lab-check-[0-9a-f]{7}-[0-9a-f]{8}", name) or not os.path.exists(path):
         return True
+    at = read_json(path)
+    if at:
+        return remove_far(name, path, at, link)
     for i in range(5):
         ok, out = docker("ps", "-aq", "--filter", f"label={LABEL}={name}")
         if ok and not out.split() and i:   # twice empty: one cut off while starting had a moment to show
@@ -317,6 +336,29 @@ def remove(name):
             docker("rm", "-f", c)
         time.sleep(1)
     say(f"couldn't remove the box {name}; the next check tries again")
+    return False
+
+
+def remove_far(name, path, at, link=None):
+    """remove(), for a discobox."""
+    try:
+        with Link(at) if not link or link.lost() else contextlib.nullcontext(link) as link:
+            for i in range(5):
+                ok, out = link.do("ls", "-o", "json")
+                try:
+                    ids = [s["id"] for s in json.loads(out)["sandboxes"] if (s.get("config") or {}).get("name") == name]
+                except (ValueError, KeyError, TypeError):
+                    ok = False
+                if ok and not ids and i:
+                    os.remove(path)
+                    return True
+                for c in ids if ok else []:
+                    link.do("rm", c, timeout=120)
+                    link.do("admin", "box", "purge", c, timeout=120)
+                time.sleep(1)
+    except Lab as e:
+        say(str(e))
+    say(f"couldn't remove the box {name} on the other machine; the next check tries again")
     return False
 
 
@@ -342,11 +384,24 @@ class Box:
     def __init__(self, sha, tools, log=lambda text: None):
         self.sha, self.tools, self.log = sha, tools, log
         self.name = f"lab-check-{sha[:7]}-{secrets.token_hex(4)}"
-        self.id = self.byre = self.over = None
+        self.id = self.byre = self.over = self.going = None
         self.ended = threading.Event()
 
+    where = None   # the other machine, for a box that isn't here
+
+    def into(self, *opts):
+        """The command that runs what follows it in the box."""
+        return ["docker", "exec", *opts, self.id]
+
+    def do(self, *cmd):
+        """A short command in the box: (it went well, its output)."""
+        return docker("exec", self.id, *cmd)
+
+    def env(self):
+        return None
+
     def __enter__(self):
-        write(os.path.join(records(), self.name), "")
+        write(os.path.join(records(), self.name), json.dumps(self.where) if self.where else "")
         self.janitor = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_janitor", self.name], stdin=subprocess.PIPE,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
@@ -457,8 +512,11 @@ class Box:
         to it lost (the last line, with a mark nobody else knows, never came), or too slow: the lab's trouble."""
         mark = secrets.token_hex(8)
         wrapped = f"(\n{script}\n) </dev/null 2>&1\necho \"{mark} $?\"\n"
-        p = subprocess.Popen(["docker", "exec", "-w", "/workspace/shepherdr", "-e", "HOME=/home/dev", self.id, "bash", "-c", wrapped],
+        p = subprocess.Popen([*self.into("-w", "/workspace/shepherdr", "-e", "HOME=/home/dev"), "bash", "-c", wrapped], env=self.env(),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        self.going = p
+        if self.over:   # lost before this began
+            p.kill()
         late = threading.Event()
         clock = threading.Timer(minutes * 60, lambda: (late.set(), p.kill()))
         clock.start()
@@ -486,14 +544,270 @@ class Box:
         """After a failure: raises Lab when it was the box's limits or network, not the code."""
         if self.over:
             raise Lab(self.over)
-        ok, events = docker("exec", self.id, "cat", "/sys/fs/cgroup/memory.events")
+        ok, events = self.do("cat", "/sys/fs/cgroup/memory.events")
         if not ok:
-            raise Lab("the box went away")
+            raise Lab(self.over or "the box went away")
         if re.search(r"^oom_kill [1-9]", events, re.M):
             raise Lab("the box ran out of memory")
         if step == INSTALL and (NETWORK.search(text) or not all(
-                docker("exec", self.id, "curl", "-sS", "-m", "15", "-o", "/dev/null", f"https://{h}/")[0] for h in HOSTS)):
+                self.do("curl", "-sS", "-m", "15", "-o", "/dev/null", f"https://{h}/")[0] for h in HOSTS)):
             raise Lab("the packages' registry couldn't be reached")
+
+
+# ---- the other kind: a discobox on another machine ----------------------------------------------
+
+def chosen():
+    """Where the checks run: None is byre, here; else {ssh, discobox}: the other machine, and this one's discobox command.
+    A choice that can't be read is no reason to run somewhere else."""
+    path = os.path.join(HOME, "where.json")
+    if not os.path.exists(path):
+        return None
+    at = read_json(path)
+    if not all(isinstance(at.get(k), str) and at[k] for k in ("ssh", "discobox")):
+        raise Lab("the choice of box can't be read")
+    return {k: at[k] for k in ("ssh", "discobox")}
+
+
+class Link:
+    """This machine's discobox command talking to the other machine's server, whose socket SSH brings here. Nothing listens
+    on a network. The command gets a home of its own and nothing of the person's; only ssh uses their key."""
+
+    def __init__(self, at):
+        self.at = at
+
+    def __enter__(self):
+        self.folder = tempfile.mkdtemp(prefix="lab-")   # a socket's path must be short
+        sock = os.path.join(self.folder, "s")
+        opts = ("BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=5", "ServerAliveCountMax=3", "ExitOnForwardFailure=yes",
+                "ControlMaster=no", "ControlPath=none", "ForwardAgent=no")
+        try:
+            # cat ends when this process does, even killed outright: so does the link
+            self.ssh = subprocess.Popen(["ssh", "-T", *(f"-o{o}" for o in opts), "-L", f"{sock}:/run/discobox/server.sock", "--", self.at["ssh"], "cat"],
+                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            shutil.rmtree(self.folder, ignore_errors=True)
+            raise Lab("ssh isn't here")
+        home = os.path.join(HOME, "discobox")
+        self.env = {"HOME": home, "PATH": os.environ.get("PATH", ""), "TERM": "dumb", "TZ": "UTC", "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "GIT_CONFIG_NOSYSTEM": "1", "DISCOBOX_SERVER": f"unix://{sock}", "DISCOBOX_SERVER_AUTOLAUNCH": "false",
+                    **{f"XDG_{k}_HOME": os.path.join(home, k.lower()) for k in ("DATA", "STATE", "CONFIG", "CACHE")}}
+        os.makedirs(home, exist_ok=True)
+        end = time.time() + 25
+        while not self.lost() and time.time() < end:
+            if os.path.exists(sock) and self.do("admin", "pool", "ls", timeout=15)[0]:
+                return self
+            time.sleep(0.2)
+        self.__exit__()
+        raise Lab("the box's machine can't be reached")
+
+    def __exit__(self, *_):
+        self.ssh.kill()
+        self.ssh.wait()
+        self.ssh.stdin.close()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def lost(self):
+        return self.ssh.poll() is not None
+
+    def do(self, *args, timeout=60):
+        """(it went well, what it said)."""
+        try:
+            p = subprocess.run([self.at["discobox"], *args], env=self.env, cwd=HOME, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+            return p.returncode == 0, p.stdout
+        except FileNotFoundError:
+            raise Lab("the discobox command isn't here")
+        except subprocess.TimeoutExpired:
+            return False, "timed out"
+
+
+def dockerfile(tools):
+    """byre's image without byre: what a discobox runs."""
+    return "\n".join([
+        f"FROM {BASE}",
+        f"RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl socat {' '.join(APT)} && rm -rf /var/lib/apt/lists/*",
+        "RUN sed -i '/^ubuntu:/d' /etc/passwd && useradd -u 1000 -g 100 -m -s /bin/bash dev && install -d -o dev -g 100 /workspace",
+        *tool_layers(tools), "USER dev", "WORKDIR /workspace"]) + "\n"
+
+
+def image(tools, log):
+    """The image as a file, made here once: the discobox itself reaches nothing it could be made from. (path, its tag)."""
+    text = dockerfile(tools)
+    tag = f"lab-check-box:{hashlib.sha256(text.encode()).hexdigest()[:16]}"
+    folder = os.path.join(HOME, "images")
+    path = os.path.join(folder, tag.split(":")[1] + ".tar")
+    if not os.path.exists(path):
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        try:
+            p = subprocess.run(["docker", "build", "-q", "-t", tag, "-"], input=text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, errors="replace", timeout=IMAGE_MIN * 60)
+        except FileNotFoundError:
+            raise Lab("docker isn't here")
+        except subprocess.TimeoutExpired:
+            raise Lab("making the box's image took too long")
+        if p.returncode:
+            log(p.stdout[-6000:])
+            raise Lab("the box's image couldn't be made")
+        if not docker("save", "-o", path + ".tmp", tag, timeout=300)[0]:
+            raise Lab("the box's image couldn't be saved")
+        os.replace(path + ".tmp", path)
+    return path, tag
+
+
+# Runs in the discobox, as its root, before any of the commit's code: Docker's own data goes in memory, which is fast where
+# the machine's disk isn't; then the commit's container, and beside it, in its network, the one
+# pipe to the box's proxy. The container ends by itself if this machine never comes back.
+IN_BOX = """set -e
+systemctl stop docker.socket docker.service containerd.service 2>/dev/null || true
+for d in docker containerd; do mount -t tmpfs -o size={room}g,mode=711 "lab-$d" "/var/lib/$d"; done
+systemctl start docker.service
+docker load -q -i /dev/shm/image
+rm /dev/shm/image
+systemd-run -q --unit lab-pipe socat UNIX-LISTEN:/run/lab.sock,fork,mode=666 TCP:127.0.0.1:17008
+docker run -d --name lab --network none {hosts} {limits} -e HTTPS_PROXY=http://127.0.0.1:3128 -e NO_PROXY=localhost,127.0.0.1,::1 {tag} sleep {life}
+for i in $(seq 50); do [ -S /run/lab.sock ] && break; sleep 0.1; done
+docker run -d --name lab-pipe --network container:lab --cap-drop=ALL --security-opt=no-new-privileges --memory=512m --pids-limit=512 \\
+  -v /run/lab.sock:/pipe {tag} socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/pipe
+docker exec -i lab tar -x -C /workspace < /dev/shm/code
+rm /dev/shm/code
+echo ready"""
+
+
+class Discobox(Box):
+    """The commit in a container of our own image, in a fresh discobox on the other machine. The discobox's own user is root
+    with every capability, it has no memory limit, and it shares a cache folder with the other boxes there: so the commit's
+    code never runs in it directly. remove() takes the whole discobox away."""
+
+    def __init__(self, where, *args):
+        super().__init__(*args)
+        self.where, self.link = where, None
+
+    def into(self, *opts):
+        return [self.where["discobox"], "exec", "--workdir", "/", self.id, "--", "docker", "exec", *opts, "lab"]
+
+    def env(self):
+        return self.link.env
+
+    def do(self, *cmd):
+        return self.link.do("exec", "--workdir", "/", self.id, "--", "docker", "exec", "lab", *cmd)
+
+    def run(self, *args):
+        try:
+            return super().run(*args)
+        except Lab:
+            if self.link.lost():
+                raise Lab("the link to the box's machine was lost")
+            raise
+
+    def __exit__(self, *_):
+        self.ended.set()
+        if self.link:
+            remove(self.name, self.link)
+            self.link.__exit__()
+        else:   # the machine was never reached: no box there to remove
+            os.remove(os.path.join(records(), self.name))
+        self.janitor.stdin.close()
+        self.janitor.wait()
+
+    def start(self):
+        path, tag = image(self.tools, self.log)
+        code = os.path.join(self.folder, "code.tar")
+        with tarfile.open(code, "w") as t:
+            t.add(os.path.join(self.folder, "shepherdr"), "shepherdr")
+        self.link = Link(self.where).__enter__()
+        ok, out = self.link.do("admin", "box", "create", "--name", self.name, "--harness", "shell", "--git-user-name", "lab-check",
+                               "--git-user-email", "lab-check@example.invalid", "--egress-deny-by-default", "--egress-allow", ",".join(HOSTS),
+                               "--egress-passthrough", ",".join(HOSTS), "--wait", "--wait-timeout", "4m", "-o", "json", timeout=270)
+        found = re.search(r'"id": "(sbx_\w+)"', out)
+        if not ok or not found:
+            self.log(out[-3000:])
+            raise Lab("no box came up")
+        self.id = found.group(1)
+        end = time.time() + 120
+        while not self.link.do("exec", "--workdir", "/", self.id, "--", "true", timeout=5)[0]:   # its first answers may never come
+            if time.time() > end or self.link.lost():
+                raise Lab("no box came up")
+            time.sleep(0.5)
+        # files go by its copy: a big one piped into a command there breaks the link
+        for here, there in ((path, "image"), (code, "code")):
+            ok, out = self.link.do("cp", "-q", here, f"{self.id}:/dev/shm/{there}", timeout=300)
+            if not ok:
+                self.log(out[-3000:])
+                raise Lab("the box couldn't be filled")
+        # files in memory count as the container's memory: its disk's share is added to the limit, which so ends what
+        # writes faster than full() looks. The room itself is more: the repo's own tests want HOST_FREE_GB free.
+        limits = [f"--memory={8 + BOX_GB}g" if x.startswith("--memory=") else f"--memory-swap={8 + BOX_GB}g" if x.startswith("--memory-swap=") else x
+                  for x in LIMITS]
+        # no DNS in there: HOSTS have an address, as in byre's box, though only the pipe leads to them
+        hosts = " ".join(f"--add-host={h}:192.0.2.1" for h in HOSTS)
+        script = IN_BOX.format(room=IMAGE_GB + BOX_GB + HOST_FREE_GB, hosts=hosts, limits=" ".join(limits), tag=tag, life=(STEPS_MIN + 5) * 60)
+        ok, out = self.link.do("exec", "--workdir", "/", self.id, "--", "bash", "-c", script, timeout=300)
+        if not ok or not out.rstrip().endswith("ready"):
+            self.log(out[-3000:])
+            raise Lab("the box couldn't be filled")
+
+    def walls(self):
+        """Tried from inside, before any of the commit's code runs: nobody but lo, no way out but HOSTS, no capabilities."""
+        straight = ("1.1.1.1/443", "140.82.112.3/443", "172.17.0.1/17008", "172.18.0.2/17008")
+        ask = ("github.com", "api.anthropic.com", "1.1.1.1", "10.0.0.1", "172.18.0.2")
+        tries = " ".join([*(f"(timeout 3 bash -c 'exec 3<>/dev/tcp/{p}' 2>/dev/null && echo open) &" for p in straight),
+                          *(f"(curl -sk -m 10 -o /dev/null https://{h}/ && echo open) &" for h in ask)])
+        ok, out = self.do("bash", "-c", f"{tries} wait; ls /sys/class/net; grep -c '^CapBnd:.0*$' /proc/self/status; id -u; echo tried")
+        if not ok or out.split() != ["lo", "1", "1000", "tried"]:
+            raise Lab("the box's network block isn't on")
+
+    def watch(self):
+        """Ends the check when the link drops (nothing would say so for a long time), or when the box's disk is used up."""
+        n = 0
+        while not self.ended.wait(1):
+            n += 1
+            if self.link.lost():
+                self.over = "the link to the box's machine was lost"
+            elif n % 15 == 0:
+                self.full()
+            if self.over:
+                if self.going:
+                    self.going.kill()
+                return
+
+    def full(self):
+        ok, out = self.link.do("exec", "--workdir", "/", self.id, "--", "df", "--output=used", "-BM", "/var/lib/containerd")
+        used = re.search(r"(\d+)M", out)
+        if ok and used and int(used.group(1)) > (IMAGE_GB + BOX_GB) * 1024:
+            self.over = f"the box wrote more than {BOX_GB} GB"
+
+    def blame(self, step, text):
+        if not self.over:
+            self.full()
+        super().blame(step, text)
+
+
+def a_box(sha, tools, log):
+    where = chosen()
+    return Discobox(where, sha, tools, log) if where else Box(sha, tools, log)
+
+
+def choose(a):
+    """lab-check box: says or changes where the checks run. Another machine is tried first."""
+    path = os.path.join(HOME, "where.json")
+    if a.kind == "byre" and os.path.exists(path):
+        os.remove(path)
+    elif a.kind == "discobox":
+        if not re.fullmatch(r"\w[\w.@-]*", a.ssh or ""):
+            say("--ssh USER@HOST says which machine")
+            return 2
+        command = shutil.which(os.path.expanduser(a.discobox))
+        if not command:
+            say(f"no discobox command at {a.discobox} (--discobox PATH)")
+            return 2
+        at = {"ssh": a.ssh, "discobox": os.path.abspath(command)}
+        os.makedirs(HOME, mode=0o700, exist_ok=True)
+        with Link(at):
+            write(path, json.dumps(at))
+    at = chosen()
+    say(f"checks run in a discobox on {at['ssh']}" if at else "checks run in byre, on this machine")
+    return 0
 
 
 # ---- one check ----------------------------------------------------------------------------------
@@ -570,7 +884,7 @@ def check(t, quiet=False):
             v = versions(sha)
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.sh")) as f:
                 fallback = f.read()
-            with Box(sha, v, line) as box:
+            with a_box(sha, v, line) as box:
                 out["box"] = round(time.time() - began, 1)
                 code = box.run(steps_script(fallback), STEPS_MIN, line)
                 if steps and "at" in steps[-1]:
@@ -748,7 +1062,7 @@ def switch(on):
         write(script, f.read())
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.sh")) as f:
         write(os.path.join(HOME, "check.sh"), f.read())
-    found = [shutil.which(t) for t in ("python3", "gh", "git", "docker", "bash")]
+    found = [shutil.which(t) for t in ("python3", "gh", "git", "docker", "bash", "ssh")]
     if not found[0] or not found[1]:
         say("python3 and gh must be on PATH")
         return 2
@@ -781,6 +1095,10 @@ def main(argv):
     r.add_argument("--no-report", action="store_true")
     for p in (r, sub.add_parser("poll")):
         p.add_argument("--this-copy", action="store_true")
+    b = sub.add_parser("box")
+    b.add_argument("kind", nargs="?", choices=("byre", "discobox"))
+    b.add_argument("--ssh")
+    b.add_argument("--discobox", default=os.environ.get("LAB_CHECK_DISCOBOX") or "~/scratch-discobox/bin/discobox")
     sub.add_parser("log").add_argument("which", nargs="?")
     sub.add_parser("on")
     sub.add_parser("off")
@@ -792,6 +1110,8 @@ def main(argv):
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, stop)
     try:
+        if a.cmd == "box":
+            return choose(a)
         as_main_has_it(argv)
         return poll() if a.cmd == "poll" else run(a)
     except Refused as e:

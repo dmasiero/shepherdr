@@ -84,6 +84,19 @@ scripts/lab-check on                 # look every 2 minutes by itself (a systemd
   `check.yml` names and a pinned Chrome, baked into an image the first time. 8 GB of memory, 8 CPUs, 4096 processes, 10 GB
   of disk, 20 minutes. It gets a throwaway copy of the commit and no other folder, no Docker socket and no sign-in, and
   reaches only the npm registry (and public DNS). It is a container: it shares the machine's kernel.
+- **A discobox instead.** `scripts/lab-check box discobox --ssh USER@HOST` runs the checks in a
+  [Discobox](https://github.com/discobox-ai/discobox) on another machine from then on, `box byre` here again, `box` alone
+  says which. Off unless chosen, and nothing falls back to the other by itself: a machine that can't be reached is the lab's
+  trouble. Each check makes a new discobox over SSH, and in it one container of the same image as byre's (built here once,
+  kept in `images/`), with the same limits, as a plain user, all of it in the other machine's memory. What differs:
+  - The container has no network. One pipe leads to the discobox's proxy, which lets only the npm registry through,
+    unread; no DNS either.
+  - Files count as memory there: one limit of 18 GB holds the programs' 8 and the files' 10. Past 10 GB of files is
+    noticed within about 15 seconds, as in byre's box; past 18 the box is out of memory. Both are the lab's trouble.
+  - It shares the kernel of the other machine's pool of boxes, not this machine's. The discobox around the container is
+    weaker than byre's box (root, a cache folder shared with other boxes): the commit's code never runs there itself.
+  - A lost link is noticed within 20 seconds. The box is then removed at the next start that reaches the machine; its
+    container ends by itself after 25 minutes.
 - **Where things are.** Logs, results and its byre home: `~/.local/state/shepherdr-lab-check` (`LAB_CHECK_HOME`). byre:
   `~/scratch-byre/bin/byre` (`LAB_CHECK_BYRE`). The timer's log: `journalctl --user -u shepherdr-lab-check`.
 - **An upstream sync** that changes a step in `check.yml` conflicts there: make the change in `scripts/check.sh`.

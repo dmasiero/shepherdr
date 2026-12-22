@@ -1,6 +1,7 @@
 """fork: scripts/lab-check, the check on our own machine (docs/develop.md, "The lab check"), with fakes for GitHub, byre
 and Docker: what it refuses, what it calls a pass, what it leaves behind. And how Shepherdr reads its commit status."""
 import home_guard  # noqa: F401  (first: a throwaway home)
+import contextlib
 import datetime
 import importlib.machinery
 import importlib.util
@@ -294,6 +295,126 @@ class TheBox(Case):
         self.assertRaises(self.m.Lab, box.blame, "tests", "")
         with open(os.path.join(ROOT, "scripts", "check.sh")) as f:
             self.assertIn(f'step "{self.m.INSTALL}"\nbun install', f.read())
+
+
+class ADiscobox(Case):
+    """The second kind of box, on another machine: chosen by a setting, with byre's rules kept."""
+    AT = {"ssh": "me@box", "discobox": "/x/discobox"}
+
+    def box(self, *answers):
+        box = self.m.Discobox(self.AT, A, {"node": "22", "bun": "1.4.2", "python": "3.12"})
+        box.id, box.asked = "sbx_1", []
+        answers = list(answers)
+
+        class Link:
+            env, gone = {}, False
+
+            def do(self, *a, timeout=60):
+                box.asked.append(a)
+                return answers.pop(0) if answers else (True, "")
+
+            def lost(self):
+                return self.gone
+        box.link = Link()
+        return box
+
+    def choose(self, *words):
+        with mock.patch.object(self.m.sys, "argv", ["lab-check"]):
+            return self.m.main(["box", *words])
+
+    def test_off_until_chosen_and_back(self):
+        self.assertIs(type(self.m.a_box(A, {}, None)), self.m.Box)
+        tried = []
+        self.patch(self.m, "Link", lambda at: tried.append(at) or contextlib.nullcontext())
+        command = os.path.join(self.home, "discobox")
+        with open(command, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(command, 0o755)
+        self.assertEqual(self.choose("discobox", "--ssh", "me@box", "--discobox", command), 0)
+        self.assertEqual((tried, type(self.m.a_box(A, {}, None))), ([{"ssh": "me@box", "discobox": command}], self.m.Discobox))
+        self.assertEqual(self.choose("byre"), 0)
+        self.assertIs(type(self.m.a_box(A, {}, None)), self.m.Box)
+        for bad in (["--ssh=-oProxyCommand=x"], [], ["--ssh", "me@box", "--discobox", "/nowhere"]):
+            self.assertEqual(self.choose("discobox", *bad), 2)
+        self.assertIsNone(self.m.chosen())
+
+    def test_a_machine_that_doesnt_answer_isnt_chosen(self):
+        self.patch(self.m, "Link", mock.Mock(side_effect=self.m.Lab("the box's machine can't be reached")))
+        self.assertEqual(self.choose("discobox", "--ssh", "me@box", "--discobox", sys.executable), 2)
+        self.assertIsNone(self.m.chosen())
+
+    def test_a_choice_that_cant_be_read_runs_nowhere(self):
+        self.m.write(os.path.join(self.home, "where.json"), "{")
+        self.assertRaises(self.m.Lab, self.m.a_box, A, {}, None)
+
+    def test_what_the_box_is_asked_for(self):
+        self.patch(self.m, "image", lambda tools, log: ("/i.tar", "lab-check-box:x"))
+        box = self.box((True, '{\n  "id": "sbx_1"\n}'), (True, ""), (True, ""), (True, ""), (True, "ready\n"))
+        box.folder = os.path.join(self.home, "box")
+        os.makedirs(os.path.join(box.folder, "shepherdr"))
+        link = box.link
+        self.patch(self.m, "Link", lambda at: mock.Mock(__enter__=lambda s: link))
+        box.start()
+        create, script = box.asked[0], box.asked[-1][-1]
+        self.assertIn("--egress-deny-by-default", create)
+        self.assertEqual(create[create.index("--egress-allow") + 1], "registry.npmjs.org")
+        self.assertFalse([w for w in create if re.search("secret|bind|api|skills|-e$|source", w)])
+        run = next(x for x in script.splitlines() if "--name lab " in x)
+        self.assertLessEqual({"--cpus=8", "--pids-limit=4096", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=18g"}, set(run.split()))
+        self.assertIn("--network none", run)
+        self.assertFalse(re.search(r"privileged|-v |mount|docker\.sock|cap-add", run))
+        self.assertIn("size=39g", script)
+        self.assertIn("--add-host=registry.npmjs.org:", run)
+
+    def test_the_image_is_byres_recipe(self):
+        text = self.m.dockerfile({"node": "22", "bun": "1.4.2"})
+        for part in (self.m.BASE, "bun-v1.4.2", "latest-v22.x", self.m.CHROME_SUM, *self.m.APT):
+            self.assertIn(part, text)
+
+    def test_walls(self):
+        self.box((True, "lo\n1\n1000\ntried\n")).walls()
+        for said in ("open\nlo\n1\n1000\ntried\n", "eth0\nlo\n1\n1000\ntried\n", "lo\n0\n1000\ntried\n", ""):
+            self.assertRaises(self.m.Lab, self.box((True, said)).walls)
+        self.assertRaises(self.m.Lab, self.box((False, "")).walls)
+
+    def test_a_dropped_link_and_a_full_disk_are_the_labs_trouble(self):
+        box = self.box()
+        box.going, box.link.gone = mock.Mock(), True
+        box.ended.wait = lambda s: False
+        box.watch()
+        box.going.kill.assert_called()
+        self.assertRaisesRegex(self.m.Lab, "link", box.blame, "tests", "")
+        self.assertRaisesRegex(self.m.Lab, "wrote more than", self.box((True, "Used\n  14400M\n")).blame, "tests", "No space left on device")
+        self.assertIsNone(self.box((True, "Used\n  5000M\n"), (True, "oom_kill 0\n")).blame("tests", "FAIL"))
+
+    def test_a_machine_never_reached_leaves_nothing_to_remove(self):
+        self.patch(self.m, "image", lambda tools, log: ("/i.tar", "x"))
+        self.patch(self.m, "Link", mock.Mock(side_effect=self.m.Lab("the box's machine can't be reached")))
+        box = self.m.Discobox(self.AT, A, {})
+
+        def code():
+            box.folder = os.path.join(self.home, "box")
+            os.makedirs(os.path.join(box.folder, "shepherdr"))
+        box.code = code
+        self.assertRaisesRegex(self.m.Lab, "can't be reached", box.__enter__)
+        self.assertEqual(os.listdir(self.m.records()), [])
+
+    def test_only_its_own_box_is_removed_and_a_lost_machine_keeps_the_record(self):
+        name = "lab-check-aaaaaaa-00000000"
+        path = os.path.join(self.m.records(), name)
+        rows = {"sandboxes": [{"id": "sbx_1", "config": {"name": name}}, {"id": "sbx_2", "config": {"name": "somebodys"}}]}
+        self.m.write(path, json.dumps(self.AT))
+        link = self.box((True, json.dumps(rows)), (True, ""), (True, ""), (True, '{"sandboxes": []}')).link
+        asked = []
+        do = link.do
+        link.do = lambda *a, **k: asked.append(a) or do(*a, **k)
+        self.assertTrue(self.m.remove(name, link))
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual([a for a in asked if a[0] != "ls"], [("rm", "sbx_1"), ("admin", "box", "purge", "sbx_1")])
+        self.m.write(path, json.dumps(self.AT))
+        self.patch(self.m, "Link", mock.Mock(side_effect=self.m.Lab("the box's machine can't be reached")))
+        self.assertFalse(self.m.remove(name))
+        self.assertTrue(os.path.exists(path), "the next start tries again")
 
 
 FAKE_GH = """#!/bin/sh
