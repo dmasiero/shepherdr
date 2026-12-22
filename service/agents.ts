@@ -320,7 +320,8 @@ export class Agents {
     const fg = inFront(t) === "shell" ? null : t.foreground;
     const kind = (fg ? kindOf(t) : null) ?? reader?.kind ?? kindOf(t) ?? "claude";
     // (reader.argv: how an agent that ended ran, from its record: revive())
-    const old = { agent: kind, argv: fg?.argv ?? reader?.argv ?? t.argv ?? [], session: sessionOf(kind, reader?.path ?? null) };
+    // fork: (Fix restart in Momentum) argvOf: the first of its argvs that names the agent, those inside fish's one string too
+    const old = { agent: kind, argv: fg ? argvOf(t) : reader?.argv ?? argvOf({ ...t, foreground: null }), session: sessionOf(kind, reader?.path ?? null) };
     const built = argvFor({ agent: pick.kind, model: pick.model, effort: pick.effort, fast: speedOf(pick.speed), perm: pick.perm ?? current(kind, old.argv, {}, {}).perm }, old);
     const pane = t.labels?.["shepherdr.chat"] ?? "";
     const task = t.labels?.["shepherdr.task"];

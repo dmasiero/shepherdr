@@ -144,7 +144,10 @@ class NoTab(unittest.TestCase):
     stderr: all anyone saw was "It didn't restart". It restarts in the background under its space now, and a
     restart that can't says why, across machines too."""
 
-    def restart(self, labels, env=None, argv=("claude", "--resume", "s1"), state="idle"):
+    def restart(self, *a, **k):
+        return self.with_dir(*a, **k)[:2]
+
+    def with_dir(self, labels, env=None, argv=("claude", "--resume", "s1"), state="idle"):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, "bin"))
         hc = os.path.join(d, "bin", "hc")
@@ -153,10 +156,12 @@ class NoTab(unittest.TestCase):
             f.write(LOCAL_HC.replace(LOCAL_HC.split("\n")[3], f"  get) echo '{rec}' ;;"))
         os.chmod(hc, 0o755)
         link_tools(d)  # fork: NixOS (TOOLS)
-        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "SHEPHERDR_RESTART_RESUME": "1", **(env or {})}
+        env = dict(env or {})
+        e = {"HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "SHEPHERDR_RESTART_RESUME": "1", **env, "PATH": f"{d}/bin:{env.get('PATH', '/usr/bin:/bin')}"}
+        os.makedirs(os.path.join(d, ".config", "herdr-core", "templates"))
         r = subprocess.run(["bash", SCRIPT, "t2", json.dumps(list(argv))], env=e, capture_output=True, text=True, timeout=30)
         p = os.path.join(d, "run-args")
-        return r, (read(p).split("\n") if os.path.exists(p) else None)
+        return r, (read(p).split("\n") if os.path.exists(p) else None), d
 
     def test_a_space_alone_restarts_in_the_background(self):
         r, args = self.restart({"shepherdr.space": "sp1", "shepherdr.coordinator.space": "sp1", "shepherdr.role": "coordinator"})
@@ -177,6 +182,28 @@ class NoTab(unittest.TestCase):
         r, args = self.restart(labels)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("shepherdr.asks=chained", args)
+
+    def test_momentums_agent_gets_its_guard_and_rules_back(self):
+        # fork: (Fix restart in Momentum) the words shepherdr-task answers with run, under the agent's own label; without
+        # them nothing starts and the old one stays
+        labels = {"shepherdr.space": "momentum", "shepherdr.coordinator.space": "momentum", "shepherdr.role": "coordinator"}
+        fake = tempfile.mkdtemp()
+        with open(os.path.join(fake, "shepherdr-task"), "w") as f:
+            f.write('#!/usr/bin/env bash\nprintf "%s\\n" "$@" >"$FAKE_DIR/lead-args"\n[ -z "$NO_LEAD" ] && echo \'["sh","-c","guard","claude","--resume","s1"]\'\n')
+        os.chmod(os.path.join(fake, "shepherdr-task"), 0o755)
+        path = {"PATH": f"{fake}:{os.environ['PATH']}"}
+        for more in ({}, {"SHEPHERDR_RESTART_RESUME": ""}):
+            r, args, d = self.with_dir(labels, {**path, **more})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(read(os.path.join(d, "lead-args")).split("\n")[1]), ["claude", "--resume", "s1"])
+            for label in ("shepherdr.agent=claude", "shepherdr.asks=chained", "shepherdr.coordinator.space=momentum", "shepherdr.space=momentum"):
+                self.assertIn(label, args)
+            if not more:
+                self.assertEqual(args[-6:-1], ["-c", "guard", "claude", "--resume", "s1"])
+        r, args, d = self.with_dir(labels, {**path, "NO_LEAD": "1"})
+        self.assertEqual((r.returncode, args), (1, None))
+        self.assertIn("wasn't restarted", r.stderr)
+        self.assertNotIn("kill", read(os.path.join(d, "calls")))
 
     def test_chat_picker_does_not_restart_a_busy_assistant(self):
         r, args = self.restart({"shepherdr.space": "sp1"}, {"SHEPHERDR_RESTART_WHEN_IDLE": "1"}, state="working")

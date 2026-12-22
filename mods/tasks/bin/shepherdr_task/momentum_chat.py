@@ -350,6 +350,24 @@ def pick():
     return p
 
 
+def again_argv(argv, at):
+    """fork: (Fix restart in Momentum) argv (its agent started again on its own conversation: service/restart.sh, revive.py)
+    with what launch() gives it: its own commands allowed, its asks on the chat's card, the guard first on PATH."""
+    from . import launch as L
+    argv, verb = list(argv), []
+    if argv[1:2] == ["resume"]:  # codex: its flags go after the verb
+        verb = [argv.pop(1)]
+        hooks = [i for i in range(len(argv) - 1) if argv[i] == "-c" and argv[i + 1].startswith("hooks.PermissionRequest=")]
+        argv = [a for i, a in enumerate(argv) if i not in hooks and i - 1 not in hooks]  # the last start's: said again
+    own = L.own_argv(argv, at)
+    return L.copy_env() + L.guard_argv(own[:1] + verb + own[1:])
+
+
+def cmd_lead_argv(args):
+    """fork: (Fix restart in Momentum) again_argv for restart.sh: words in and out as a JSON array."""
+    print(json.dumps(again_argv(json.loads(args.words), args.at)))
+
+
 def launch(run, words="", again=False):
     """A fresh agent in the space, the instructions and the run as its first message: its terminal."""
     from . import launch as L

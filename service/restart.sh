@@ -14,6 +14,7 @@
 #   SHEPHERDR_RESTART_FRESH=1           Reset: a new conversation, no handoff from the old one (its screen or log);
 #                                   a coordinator still gets its template's words and its running workers.
 set -u
+task=$(command -v shepherdr-task 2>/dev/null)  # fork: (Fix restart in Momentum) the caller's own, a test copy's too
 # fork: SHEP-61: hc and jq found on a machine whose herdr-core runs with a bare PATH (launchd); this script runs
 # there too. layout.py's THERE_PATH, word for word (test/test_herdr_task.py checks).
 PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin${PATH:+:$PATH}"; export PATH;
@@ -137,6 +138,15 @@ fi
 # fork: SHEPHERDR_RESTART_ASKS=1: argv carries the chat's question-card hook in its --settings (service/agents.ts, a Claude
 # Assistant on another machine): labelled as a task worker with its own hook is, so a global copy there steps aside.
 [ -n "${SHEPHERDR_RESTART_ASKS:-}" ] && labels+=(--label shepherdr.asks=chained)
+# fork: (Fix restart in Momentum) Momentum's agent keeps what shepherdr-task launches it with (momentum_chat.py again_argv):
+# its own commands allowed, its asks on the chat's card, the guard first on PATH. key: the agent, before those words.
+key=$(jq -r '.[0] // empty' <<<"${argv:-[]}" 2>/dev/null) key=${key##*/}
+if [ "$(get '.labels["shepherdr.coordinator.space"]')" = momentum ] && [[ "$key" == claude || "$key" == codex ]]; then
+  lead=$("${task:-shepherdr-task}" _lead-argv "$argv" --at "$cwd" 2>/dev/null)
+  if [ -z "$lead" ]; then echo "Momentum's agent couldn't get its own rules and guard, so it wasn't restarted." >&2; exit 1; fi
+  argv=$lead
+  [ -n "${SHEPHERDR_RESTART_ASKS:-}" ] || labels+=(--label shepherdr.asks=chained)
+fi
 # The new agent never inherits a parent Claude Code session's markers the holder may carry (SHEP-86):
 # the same line as core/clean-env.js CLEAN_ENV (test_repo keeps them equal).
 clean='for v in $(env | sed -nE '"'"'s/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za-z0-9_]+)=.*/\1/p'"'"' | grep -vE '"'"'^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API)_'"'"'); do unset "$v"; done;'
@@ -164,7 +174,7 @@ widen='PATH="${PATH:+$PATH:}"'"'$q'; export PATH;"
 if [ -n "${SHEPHERDR_RESTART_RESUME:-}" ] && [ -n "$argv" ]; then
   argv_cmd
   [ ${#cmd[@]} -gt 0 ] || exit 1
-  key=$(basename "${cmd[0]}") cmd[0]=$(where "${cmd[0]}")
+  cmd[0]=$(where "${cmd[0]}")
   new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" --label "shepherdr.agent=$key" -- sh -c "$clean $widen $mcpwrap"' exec "$@"' shepherdr-clean "${cmd[@]}" | jq -r '.address // empty')
 elif [ -z "$argv" ] && [ "$role" = coordinator ] && [ -z "$own" ]; then
   new=$(hc run --bg --json --no-parent --cwd "$cwd" "${labels[@]}" "$(basename "$tpl" .md)" ${handoff:+"$handoff"} | jq -r .address)
@@ -176,7 +186,6 @@ else
   else
     argv_cmd
     [ ${#cmd[@]} -gt 0 ] || exit 1
-    key=$(basename "${cmd[0]}")
     # Codex runs its commands outside hc without --no-daemon.
     [ "$key" = codex ] && [[ " ${cmd[*]} " != *" --no-daemon "* ]] && cmd+=(--no-daemon)
     cmd[0]=$(where "${cmd[0]}")

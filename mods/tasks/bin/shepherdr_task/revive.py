@@ -78,6 +78,94 @@ def base_argv(argv):
     return kind, out
 
 
+# fork: (Fix restart in Momentum) fish gets the agent's whole command as one string (launch.py in_shell), so no word of its
+# argv is the agent's, and such an agent had no record: its conversation wasn't kept, and it couldn't come back on it.
+SAFE = re.compile(r"[\w@%+=:,./-]", re.ASCII)
+
+
+def _agent_at(argv):
+    return next((i for i, a in enumerate(argv) if (i == 0 or not str(a).startswith("-")) and kind_of(a)), None)
+
+
+def _agent_command(text, fish, depth):
+    """The words of the simple command in `text` that starts the agent, unquoted by that shell's own rules and never run
+    (core/agents.js agentCommand, the same). None: no agent in it, or anything the shell would work out itself."""
+    words, word, i, n = [], None, 0, len(text)
+
+    def agent():
+        return None if words[:1] == ["cd"] else _launched(words, depth + 1)
+    while i < n:
+        c = text[i]
+        if c in " \t;\n&|":
+            if word is not None:
+                words.append(word)
+            word = None
+            if c not in " \t":
+                got = agent()
+                if got:
+                    return got
+                words = []
+            i += 1
+        elif c in "'\"":
+            word = word or ""
+            i += 1
+            while i < n and text[i] != c:
+                if text[i] == "\\" and (c == '"' or fish):
+                    after = text[i + 1:i + 2]
+                    if after == "\n":
+                        return None
+                    if after and (after in ("\\", c) or (c == '"' and (after == "$" or (after == "`" and not fish)))):
+                        i += 1
+                elif c == '"' and (text[i] == "$" or (text[i] == "`" and not fish)):
+                    return None
+                word += text[i]
+                i += 1
+            if i >= n:
+                return None
+            i += 1
+        elif c == "\\" and re.match(r"[^\w\r\n]", text[i + 1:i + 2], re.ASCII):
+            word = (word or "") + text[i + 1]
+            i += 2
+        elif SAFE.match(c):
+            word = (word or "") + c
+            i += 1
+        else:
+            return None
+    if word is not None:
+        words.append(word)
+    return agent()
+
+
+def _launched(argv, depth):
+    if _agent_at(argv) is not None:
+        return argv
+    for i, a in enumerate(argv if depth <= 4 else []):
+        shell = os.path.basename(str(a))
+        if shell not in ("sh", "bash", "zsh", "fish", "dash", "ksh"):
+            continue
+        for j in range(i + 1, len(argv)):
+            f = str(argv[j])
+            if not f.startswith("-"):
+                break
+            if f.startswith("--command="):
+                text = f[10:]
+            elif f == "--command" or re.match(r"-[A-Za-z]*c[A-Za-z]*\Z", f):
+                text = str(argv[j + 1]) if j + 1 < len(argv) else ""
+            else:
+                continue
+            got = _agent_command(text, shell == "fish", depth)
+            if got:
+                return [*argv[:i + 1], *got]
+            break
+    return None
+
+
+def launch_words(argv):
+    """argv with the agent's own words in it, those inside a shell's one string too; argv itself when none are found."""
+    argv = list(argv or [])
+    return _launched(argv, 0) or argv
+
+
 def resume_argv(kind, argv, session, message=None):
     """argv (base_argv's) resuming `session`, with a first message when given."""
     tail = [message] if message else []
@@ -112,11 +200,11 @@ def record_of(k):
         return None
     # Its launch argv says how it started (in the person's shell, as a task's agent, or not); one typed
     # into a shell (argv: the shell) has only its process's.
-    kind, argv = base_argv(k.get("argv"))
-    launch = k.get("argv") or []
+    launch = launch_words(k.get("argv"))  # fork: (Fix restart in Momentum) fish's one string too
+    kind, argv = base_argv(launch)
     shell = any(os.path.basename(str(a)) in SHELLS for a in launch[:launch.index(argv[0])]) if kind else True
     if not kind:
-        kind, argv = base_argv(fg.get("argv"))
+        kind, argv = base_argv(launch_words(fg.get("argv")))
         if kind:
             argv[0] = kind
     if not kind:
@@ -334,6 +422,9 @@ def restart_assistant(k, message):
             # fork: its own question-card hook stays in its --settings (base_argv keeps it), so its label does too: a
             # global copy of the hook on this machine steps aside for it (question cards for Assistants on other machines)
             asks = ["--label", "shepherdr.asks=chained"] if labels.get("shepherdr.asks") == "chained" else []
+            if labels.get("shepherdr.coordinator.space") == "momentum":  # fork: (Fix restart in Momentum) its guard and its own rules
+                from .momentum_chat import again_argv
+                argv, asks = again_argv(argv, cwd), ["--label", "shepherdr.asks=chained"]
             r = run([*base, *asks, "--label", f"shepherdr.agent={rec['kind']}", "--", *clean_env(argv)])
         elif message:
             # fork: (Momentum space) its own instructions there

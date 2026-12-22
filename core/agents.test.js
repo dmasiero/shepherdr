@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import * as AGall from "./agents.js";
-import { DEFAULTS, argvFor, current, extraFlags, forkArgv, FORK_LIVE, line, liveTaskAgent, menuFor, modelSections, parseDefaults, parsePicks, pickKey, resumeArgv, rowFor, withPin, withRecent, speedFor, speedOf, codexTier, speedName, speedWordOf } from "./agents.js";
+import { DEFAULTS, argvFor, current, extraFlags, forkArgv, freshArgv, FORK_LIVE, line, liveTaskAgent, menuFor, modelSections, parseDefaults, parsePicks, pickKey, resumeArgv, rowFor, withPin, withRecent, speedFor, speedOf, codexTier, speedName, speedWordOf } from "./agents.js";
 
 const codex = { models: Array.from({ length: 250 }, (_, i) => ({ id: `gpt-${i}`, label: `GPT ${i}`, efforts: ["low", "high"] })) };
 const menus = { claude: menuFor("claude", {}), codex: menuFor("codex", codex) };
@@ -96,6 +96,50 @@ test("#1001: a restart keeps only the agent's own flags, never its launcher's (b
   const c = argvFor({ agent: "claude", model: "opus" }, { agent: "claude", argv: wrapped("claude", "--add-dir", "/x", "hi"), session: "S2" }).argv;
   expect(c).toEqual(["claude", "--add-dir", "/x", "--model", "opus", "--settings", '{"fastMode":false}', "--resume", "S2"]);
   expect(forkArgv("codex", wrapped("codex", "-m", "gpt-6-sol"), "S3")).toEqual(["codex", "fork", "-m", "gpt-6-sol", "--no-daemon", "S3"]);
+});
+
+// fork: (Fix restart in Momentum) the agent in fish's one string, as launch.py in_shell and guard_argv write it
+const q = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : "'" + a.replace(/'/g, "'\"'\"'") + "'"); // Python's shlex.quote
+const GUARD = ["sh", "-c", 'export PATH="$0:$PATH" SHEPHERDR_GUARD_SESSION="$1"; shift; exec "$@"', "/s/.guard/bin", "shepherdr"];
+const fish = (...agent) => ["/run/current-system/sw/bin/fish", "-ic", [...GUARD, ...agent].map(q).join(" ") + "; exec fish -i"];
+
+test("Fix restart in Momentum: a restart reads the agent's flags from fish's one string, never fish's own -ic", () => {
+  const agent = ["claude", "--settings", '{"fastMode": true, "hooks": {"x": "a \\"b\\""}}', "--add-dir", "/my dir/it's", "--advisor=opus",
+    "--model", "opus", "--effort", "high", "--dangerously-skip-permissions", "You are Momentum; it's $5 --verbose\n--debug"];
+  for (const argv of [fish(...agent), ["sh", "-c", 'for v in $(env); do unset "$v"; done; exec "$@"', "shepherdr-clean", "env", "A=b", ...fish(...agent)]]) {
+    const old = { agent: "claude", argv, session: "S1" };
+    expect(argvFor({ agent: "claude", model: "sonnet" }, old).argv)
+      .toEqual(["claude", "--add-dir", "/my dir/it's", "--advisor=opus", "--model", "sonnet", "--settings", '{"fastMode":false}', "--resume", "S1"]);
+    expect(current("claude", argv, {}, {})).toMatchObject({ model: "opus", effort: "high", fast: true, perm: "bypassPermissions" });
+    expect(extraFlags("claude", argv)).toEqual(["--advisor=opus"]);
+    expect(forkArgv("claude", argv, "S2").slice(0, 4)).toEqual(["claude", "--add-dir", "/my dir/it's", "--advisor=opus"]);
+    expect(freshArgv("claude", argv)).toBe(null);
+  }
+  expect(freshArgv("claude", fish("claude", "--model", "opus", "--resume", "S0"))).toEqual(["claude", "--model", "opus"]);
+  const codex = fish("codex", "-c", 'hooks.x="a"', "--no-daemon", "-m", "gpt-x", "-s", "read-only", "Do it");
+  expect(argvFor({ agent: "codex", model: "gpt-y" }, { agent: "codex", argv: codex, session: "S3" }).argv)
+    .toEqual(["codex", "resume", "-c", 'hooks.x="a"', "--no-daemon", "-m", "gpt-y", "-c", 'service_tier="default"', "S3"]);
+  expect(current("codex", codex, {}, {})).toMatchObject({ model: "gpt-x", perm: "read-only" });
+});
+
+test("Fix restart in Momentum: the shells' own quoting, nested, and nothing kept from what can't be read safely", () => {
+  const flags = (argv) => argvFor({ agent: "claude" }, { agent: "claude", argv }).base.slice(1, -2);
+  const dir = (argv) => flags(argv)[1];
+  expect(dir(["bash", "-lic", "cd /x/claude && exec claude --add-dir \"a \\\"b\\\" \\$c\"; exec bash"])).toBe('a "b" $c');
+  expect(dir(["sh", "-c", "claude --add-dir 'a\\\\b'"])).toBe("a\\\\b"); // sh keeps both, fish makes one of them
+  expect(dir(["fish", "-c", "claude --add-dir 'a\\\\b\\'c'"])).toBe("a\\b'c");
+  expect(dir(["fish", "--login", "-c", "sh -c 'claude --add-dir /y'"])).toBe("/y");
+  expect(dir(["zsh", "-ic", "claude --add-dir a\\ b"])).toBe("a b");
+  for (const text of ["claude --add-dir $HOME", "claude --add-dir \"$(id)\"", "claude --add-dir ~/x", "claude --add-dir 'open", "claude --add-dir *", "vim -ic", ""])
+    for (const sh of ["fish", "bash"]) expect(flags([sh, "-ic", text])).toEqual([]);
+  expect(flags(["fish", "-i"])).toEqual([]);
+  expect(flags(["fish", "-ic"])).toEqual([]);
+});
+
+test("Fix restart in Momentum: once the agent exited to its shell, the launch line still says what it ran on", () => {
+  const argv = fish("claude", "--model", "sonnet", "x");
+  expect(AGall.argvOf({ argv, foreground: { name: "fish", argv: ["fish", "-i"] } })).toEqual(argv);
+  expect(AGall.argvOf({ foreground: { argv: ["fish", "-i"] } })).toEqual(["fish", "-i"]);
 });
 
 test("#973: Fable 5.2 is in Claude's model menu, the fable alias its row", () => {
