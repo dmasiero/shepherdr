@@ -9,12 +9,14 @@ export const NAMES = { claude: "Claude Code", codex: "Codex" };
 // fork: Opus 5.6 (https://code.claude.com/docs/en/model-config and /en/fast-mode, read 2026-12-22): `opus` means it from
 // Claude Code 2.1.354 on (an older one still starts Opus 5.5 for it, and the log then names that row). No fast: Anthropic
 // doesn't offer it for Opus 5.6 on its own API or plans. Opus 5.5 stays, by its full id, with its fast.
+// Sonnet 5.6 the same: `sonnet` from 2.1.354 on, Sonnet 5.5 by its full id (neither has fast).
 const CLAUDE_MODELS = [
   { id: "opus", name: "Opus 5.6", match: ["opus", "claude-opus-5-6"] },
   { id: "opus[1m]", name: "Opus 5.6 · 1M", match: ["opus[1m]", "claude-opus-5-6[1m]"] },
   { id: "claude-opus-5-5", fast: true, name: "Opus 5.5", match: ["claude-opus-5-5", "claude-opus-5-5[1m]"] },
   { id: "claude-fable-5-2", fast: true, name: "Fable 5.2", match: ["fable", "claude-fable-5-2"] },
-  { id: "sonnet", name: "Sonnet 5.5", match: ["sonnet", "claude-sonnet-5-5"] },
+  { id: "sonnet", name: "Sonnet 5.6", match: ["sonnet", "claude-sonnet-5-6"] },
+  { id: "claude-sonnet-5-5", name: "Sonnet 5.5", match: ["claude-sonnet-5-5", "claude-sonnet-5-5[1m]"] },
   { id: "haiku", name: "Haiku 5.5", match: ["haiku", "claude-haiku-5-5"] },
 ];
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];

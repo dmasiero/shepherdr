@@ -126,6 +126,15 @@ test("Opus 5.6 is what opus means, without Fast; Opus 5.5 stays, and what really
   expect(["opus", "opus[1m]", "claude-opus-5-5"].map((id) => per.find((m) => m.id === id).defaultEffort)).toEqual(["low", "low", "xhigh"]);
 });
 
+// fork: Sonnet 5.6
+test("Sonnet 5.6 is what sonnet means; Sonnet 5.5 stays, and what really runs names the row", () => {
+  const { models } = menuFor("claude", {});
+  expect(models.filter((m) => /^Sonnet/.test(m.name)).map((m) => [m.id, m.name, m.fast]))
+    .toEqual([["sonnet", "Sonnet 5.6", false], ["claude-sonnet-5-5", "Sonnet 5.5", false]]);
+  expect(rowFor("claude", { alias: "sonnet", model: "claude-sonnet-5-6" })).toBe("sonnet");
+  expect(rowFor("claude", { alias: "sonnet", model: "claude-sonnet-5-5" })).toBe("claude-sonnet-5-5");
+});
+
 test("#1050: forking a task's chat while its agent runs asks first; a plain chat or an ended task doesn't", () => {
   const agent = (address, labels, extra = {}) => ({ address, state: "live", labels, status: { app: "claude-code" }, ...extra });
   const worker = agent("t1", { "shepherdr.task": "repo#7" });
