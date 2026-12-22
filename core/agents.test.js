@@ -57,7 +57,7 @@ test("every agent with a fast mode shows the Fast switch, and turning it off sti
   expect(codexMenu.models.find((m) => m.id === "gpt-6.1-terra").fast).toBe(true);
   expect(codexMenu.models.find((m) => m.id === "gpt-6.1-terra").ultrafast).toBeUndefined();
   expect(codexMenu.fastLocked).toBeUndefined();
-  expect(menuFor("claude", {}).models.find((m) => m.id === "opus").fast).toBe(true);
+  expect(menuFor("claude", {}).models.find((m) => m.id === "claude-opus-5-5").fast).toBe(true);
   // off: said on the command line, so config.toml's fast loses, and the label reads it back
   const off = argvFor({ agent: "codex", model: "gpt-6.1-terra", effort: "high", fast: false }, { agent: "codex", argv: ["codex", "-c", 'service_tier="fast"'] }).argv;
   expect(off.filter((a) => a.startsWith("service_tier"))).toEqual(['service_tier="default"']);
@@ -71,7 +71,7 @@ test("every agent with a fast mode shows the Fast switch, and turning it off sti
 
 test("only published Claude and Codex models get faster tiers, and nothing asks Codex's App Server", () => {
   const claude = menuFor("claude", parseDefaults("claude", ""));
-  expect(claude.models.filter((m) => m.fast).map((m) => m.id)).toEqual(["opus", "opus[1m]", "claude-fable-5-2"]);
+  expect(claude.models.filter((m) => m.fast).map((m) => m.id)).toEqual(["claude-opus-5-5", "claude-fable-5-2"]);
   const dflt = parseDefaults("codex", "");
   expect(dflt.model).toBeNull();
   const menu = menuFor("codex", dflt);
@@ -103,6 +103,36 @@ test("#973: Fable 5.2 is in Claude's model menu, the fable alias its row", () =>
   expect(ids).toContain("claude-fable-5-2");
   expect(menuFor("claude", {}).models.find((m) => m.id === "claude-fable-5-2").name).toBe("Fable 5.2");
   expect(rowFor("claude", { alias: "fable", model: "claude-fable-5-2" })).toBe("claude-fable-5-2");
+});
+
+// fork: Opus 5.6
+test("Opus 5.6 is what opus means, without Fast; Opus 5.5 stays, and what really runs names the row", () => {
+  const { liveAgent } = AGall;
+  const { models } = menuFor("claude", {});
+  expect(models.filter((m) => /^Opus/.test(m.name)).map((m) => [m.id, m.name, m.fast]))
+    .toEqual([["opus", "Opus 5.6", false], ["opus[1m]", "Opus 5.6 · 1M", false], ["claude-opus-5-5", "Opus 5.5", true]]);
+  expect(models[0].efforts).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  // the ids a running agent reports
+  expect(rowFor("claude", { model: "claude-opus-5-6" })).toBe("opus");
+  expect(rowFor("claude", { alias: "claude-opus-5-6[1m]", model: "claude-opus-5-6" })).toBe("opus[1m]");
+  expect(AGall.modelName("claude-opus-5-6[1m]")).toBe("Opus 5.6");
+  // a Claude Code before 2.1.354 starts Opus 5.5 for `opus`: its log says so, and so do we
+  expect(rowFor("claude", { alias: "opus", model: "claude-opus-5-5" })).toBe("claude-opus-5-5");
+  const ran = (model) => liveAgent("claude", { argv: ["claude", "--model", "opus"], created_ms: 1 }, { model, at: 2 }, {}).modelLabel;
+  expect(ran("claude-opus-5-6")).toBe("Opus 5.6");
+  expect(ran("claude-opus-5-5")).toBe("Opus 5.5");
+  // an effort saved for one of them is not the other's
+  const per = menuFor("claude", { per: { "claude-opus-5-5": "xhigh", "claude-opus-5-6": "low" } }).models;
+  expect(["opus", "opus[1m]", "claude-opus-5-5"].map((id) => per.find((m) => m.id === id).defaultEffort)).toEqual(["low", "low", "xhigh"]);
+});
+
+// fork: Sonnet 5.6
+test("Sonnet 5.6 is what sonnet means; Sonnet 5.5 stays, and what really runs names the row", () => {
+  const { models } = menuFor("claude", {});
+  expect(models.filter((m) => /^Sonnet/.test(m.name)).map((m) => [m.id, m.name, m.fast]))
+    .toEqual([["sonnet", "Sonnet 5.6", false], ["claude-sonnet-5-5", "Sonnet 5.5", false]]);
+  expect(rowFor("claude", { alias: "sonnet", model: "claude-sonnet-5-6" })).toBe("sonnet");
+  expect(rowFor("claude", { alias: "sonnet", model: "claude-sonnet-5-5" })).toBe("claude-sonnet-5-5");
 });
 
 test("#1050: forking a task's chat while its agent runs asks first; a plain chat or an ended task doesn't", () => {
@@ -256,14 +286,14 @@ test("liveAgent names the model the terminal runs, from its CLI's arguments, els
   expect(argvOf(ended)).toEqual(own);
   expect(liveAgent("claude", ended, {}, dflt)).toMatchObject({ model: "claude-fable-5-2", modelLabel: "Fable 5.2" });
   // neither: its CLI's own default, not a guess
-  expect(liveAgent("claude", { argv: sh }, {}, dflt)).toMatchObject({ model: "opus[1m]", modelLabel: "Opus 5.5 · 1M", effort: "high" });
+  expect(liveAgent("claude", { argv: sh }, {}, dflt)).toMatchObject({ model: "opus[1m]", modelLabel: "Opus 5.6 · 1M", effort: "high" });
   // a /model in place, as its log says it, wins over the arguments it started with
   expect(liveAgent("claude", live, { model: "claude-sonnet-5-5", alias: "sonnet", at: 2000 }, dflt)).toMatchObject({ model: "claude-sonnet-5-5", modelLabel: "Sonnet 5.5" });
   // a resumed log's older turn doesn't count until this process writes
   expect(liveAgent("claude", live, { model: "claude-sonnet-5-5", at: 500 }, dflt)).toMatchObject({ model: "claude-fable-5-2" });
   // Fast and the permission mode come with it
   const fast = { foreground: { argv: ["claude", "--model", "opus", "--settings", "{\"fastMode\":true}", "--dangerously-skip-permissions"] } };
-  expect(liveAgent("claude", fast, {}, {})).toMatchObject({ modelLabel: "Opus 5.5", speed: "fast", perm: "bypassPermissions" });
+  expect(liveAgent("claude", fast, {}, {})).toMatchObject({ modelLabel: "Opus 5.6", speed: "fast", perm: "bypassPermissions" });
   // Codex: its model's own name from its CLI's list, its tier
   const codexDflt = { models: [{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol" }] };
   const cx = { foreground: { argv: ["codex", "--no-daemon", "-m", "gpt-6.2-sol", "-c", "service_tier=\"ultrafast\""] } };
