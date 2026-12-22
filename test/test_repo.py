@@ -798,3 +798,14 @@ class PreviewsShowInTheChat(unittest.TestCase):
         for words in ("sees only what your message itself holds", "a PDF shows its first page", "never copy a file elsewhere to show it",
                       "in the same message as any question about it", "never shows it to them", 'never write "shown above"', "not the browser"):
             self.assertIn(words, line)
+
+    def test_a_redraft_ends_the_turn_whole(self):
+        """fork: (Show whole redrafts first) Claude Code logs and shows only a short update of a message written before a
+        tool call, a question card too: a changed draft goes whole in the message that ends the turn, with no card."""
+        for name in ("worker.md", "assistant.md"):
+            lines = [l for l in self.read(name).splitlines() if l.startswith("- When you ask the person to approve words you wrote or changed")]
+            self.assertEqual(len(lines), 1, name)
+            for words in ("(a draft, an email, a message, a plan)", "came back mid-turn as a card's answer",
+                          "end your turn with the whole new version written out in that message", "your question as its last line, and no question card",
+                          "Claude Code can cut a message written before a card (or any other tool call) down to a line or two"):
+                self.assertIn(words, lines[0], name)
