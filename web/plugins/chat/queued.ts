@@ -4,8 +4,10 @@
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
 
-/** one held for its turn, not one that failed */
-export const isHeld = (o: Outgoing) => o.state !== 'failed' && (!!o.hold || o.waitsFor === 'turn')
+/** one held for its turn, not one that failed. fork: (Fix message stuck on Queued) only while it waits (one that went in
+ *  is a sent message), and one that waited and never went in, as Not sent */
+export const isHeld = (o: Outgoing) =>
+  o.state === 'failed' ? !!o.unsent : o.state === 'sending' ? !!o.hold : !!o.waiting && !o.queued && (!!o.hold || o.waitsFor === 'turn')
 
 /** this chat's held ones, oldest first, until the chat has them (they went in) */
 export function heldOf(outbox: Outgoing[], key: string, chat?: Chat): Outgoing[] {

@@ -252,6 +252,21 @@ export const initialOf = (name) => (String(name ?? "").trim().match(/[A-Za-z0-9]
 // before it). -1: none.
 export const firstUser = (items) => (items ?? []).findIndex((x) => x?.kind === "user");
 
+// fork: (Fix message stuck on Queued) the restart's own words to the new agent (service/restart.sh), alone or after its
+// instructions; and those or a task's brief: what a launch gives an agent, told from the person's words by what it says.
+export const isHandoff = (text) => /(?:^|\n)You are taking over this tab from /.test(String(text ?? ""));
+const isLaunch = (text) => isHandoff(text) || Boolean(briefPrompt(text));
+
+// fork: (Fix message stuck on Queued) where the message its launch gave the agent is, -1: none. The first user item, unless
+// that one is the person's own: known as theirs (mine: a page sent it), or a handoff was due and it isn't one (an agent
+// not signed in took "hi" first). A launch message that came later is found by its words.
+export function launchAt(items, { template = null, mine = () => false } = {}) {
+  const first = firstUser(items), x = items?.[first];
+  if (!x || x.from || /^<restart>/.test(x.text ?? "")) return first;
+  if (!mine(x) && !(/^shepherdr-handoff/.test(template ?? "") && !isHandoff(x.text))) return first;
+  return items.findIndex((y, i) => i > first && y?.kind === "user" && !y.from && isLaunch(y.text));
+}
+
 // The names an Assistant's first words (what the person asked when its chat started it) are kept under in
 // data/chat-first/<name>.txt: the window's chat writes its slot's (else its origin's), the web app's its slot's (else
 // the agent's address). A chat opened again by the agent's address (after a reload) finds them by its labels (#592).
@@ -277,7 +292,10 @@ export function briefLabel(x, i, { start = null, template = null, task = false, 
   if (x.from) return `Message from ${fromName(x, sender, { machineName, here })}`;
   if (i !== first || start !== 0) return null;
   if (/^<restart>/.test(x.text ?? "")) return "New session";
-  if (/^You are taking over this tab/.test(x.text ?? "") || /^shepherdr-handoff/.test(template ?? "")) return "Handoff from the previous agent";
+  // fork: (Fix message stuck on Queued) only a real handoff, never whatever came first
+  const handed = /^shepherdr-handoff/.test(template ?? "");
+  if (/^You are taking over this tab/.test(x.text ?? "") || (handed && isHandoff(x.text))) return "Handoff from the previous agent";
+  if (handed) return null;
   if (template) return "New session";
   if (task) return "Task brief";
   return null;

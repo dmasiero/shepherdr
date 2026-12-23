@@ -963,7 +963,7 @@ export interface Chat {
    *  a shell), or in a turn it started itself (news, background work waking it) no reply has shown yet; no dots then */
   background?: boolean
   /** what a screen sent (by its Message.cid) that waited for the agent and then couldn't go in, and why */
-  failed?: { cid: string; error: string }[]
+  failed?: { cid: string; error: string; at?: number }[] // fork: at (Fix message stuck on Queued)
   /** finished agent: writing resumes it */
   finished?: boolean
   /** 3.0's first row: the log is read from its start ("Start of conversation"), or earlier pages are left to load

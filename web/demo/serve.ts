@@ -199,11 +199,13 @@ function action(a: Record<string, any>): unknown {
   }
   if (a.type === 'held-now' || a.type === 'held-drop') {
     const h = held.get(a.cid)
-    if (!h) return { ok: false, error: 'That message has gone in already.' }
+    if (!h) return { ok: true, state: 'unknown' }
     held.delete(a.cid)
     if (a.type === 'held-now') say(h.chat, { who: 'you', text: h.text, cid: h.cid })
     return { ok: true }
   }
+  // fork: (Fix message stuck on Queued) as service/actions.ts heldState
+  if (a.type === 'held-state') return { ok: true, states: Object.fromEntries((a.cids as string[]).map((c) => [c, { state: held.has(c) ? 'held' : 'unknown' }])) }
   // as core/send.js: a message for an agent blocked on its own question is refused (ASKING)
   // (the service's own no: 400 with its words, service/main.ts)
   if (a.type === 'send' && !a.hold && chats[a.chat]?.messages.some((m) => m.question?.other && !m.question.by && m.question.sent === undefined && !m.question.closed)) return new Response("It's asking you something. Answer that in its terminal first.", { status: 400 })

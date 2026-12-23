@@ -3,7 +3,7 @@
 // message waits for its files, and for the ones sent before it in its chat.
 import type { ReplyQuote } from '@shared/types.ts'
 import { act, getState, holdReload, notice, setOutbox, setUI, type Outgoing } from './kernel.ts'
-import { anchorOf, priorOf, reasonOf, SEND_TIMEOUT } from './outbox.ts'
+import { anchorOf, fated, priorOf, reasonOf, SEND_TIMEOUT, type Fate } from './outbox.ts'
 import { postFile, retrying } from './uploads.ts'
 
 /** an id of the screen's own (randomUUID needs https, and a tailnet link may be plain http) */
@@ -130,16 +130,20 @@ async function deliver(cid: string, pending: Promise<string>[]) {
     let r: { waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }
     try {
       r = await retrying(
-        () => act<typeof r>({ type: 'send', chat: o.chat, text: o.text, attachments: files.map((f) => f.path), cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.was ? { was: o.was } : {}), ...(o.how ? { how: o.how } : {}) }, AbortSignal.timeout(SEND_TIMEOUT)),
+        // fork: (Fix message stuck on Queued) taken out (×) while its network was gone: it doesn't go after all
+        () => !getState().outbox.some((x) => x.cid === cid) ? Promise.reject(new Error('Removed.')) : act<typeof r>({ type: 'send', chat: o.chat, text: o.text, attachments: files.map((f) => f.path), cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.was ? { was: o.was } : {}), ...(o.how ? { how: o.how } : {}) }, AbortSignal.timeout(SEND_TIMEOUT)),
         first.at,
         { onWait: (offline) => patch((x) => (!!x.offline === offline ? {} : { offline: offline || undefined })) },
       )
     } finally {
       release()
     }
+    // fork: (Fix message stuck on Queued) taken out (×) while it was on its way, and Shepherdr holds it now: taken back there
+    if (r?.waiting && !getState().outbox.some((x) => x.cid === cid)) takeOut(cid)
     const serverAt = typeof r?.at === 'number' ? r.at : undefined
     patch((x) => ({ state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined }) }))
   } catch (e) {
+    if (!getState().outbox.some((x) => x.cid === cid)) return // fork: (Fix message stuck on Queued) taken out meanwhile
     patch(() => ({ state: 'failed', error: reasonOf(e), offline: undefined }))
     void act({ type: 'analytics', do: 'event', event: 'message.failed', fields: { chat: first.chat } }).catch(() => undefined)
   } finally {
@@ -204,12 +208,42 @@ export function retry(cid: string) {
   if (!o) return
   // one that went in but didn't show up goes as a new message, naming the first: the server sends it again only when
   // the agent's log doesn't have the first after all (it came back late: never twice)
-  const again: Outgoing = { ...o, cid: o.lost ? newCid() : o.cid, was: o.lost ? (o.was ?? o.cid) : o.was, state: 'sending', error: undefined, lost: undefined, waiting: undefined, waitsFor: undefined, queued: undefined, serverAt: undefined, wentAt: undefined, busyAt: undefined, pastAt: undefined, offline: undefined, at: Date.now(), prior: priorOf(s.chats[o.chat]), after: anchorOf(s.chats[o.chat]), before: s.outbox.filter((x) => x.chat === o.chat && x.cid !== cid).map((x) => x.cid) }
+  const again: Outgoing = { ...o, cid: o.lost ? newCid() : o.cid, was: o.lost ? (o.was ?? o.cid) : o.was, state: 'sending', error: undefined, lost: undefined, unsent: undefined, went: undefined, waiting: undefined, waitsFor: undefined, queued: undefined, serverAt: undefined, wentAt: undefined, busyAt: undefined, pastAt: undefined, offline: undefined, at: Date.now(), prior: priorOf(s.chats[o.chat]), after: anchorOf(s.chats[o.chat]), before: s.outbox.filter((x) => x.chat === o.chat && x.cid !== cid).map((x) => x.cid) }
   setOutbox((all) => all.map((x) => (x.cid === cid ? again : x)))
   void deliver(again.cid, [])
 }
 
 export const dropOut = (cid: string) => setOutbox((all) => all.filter((x) => x.cid !== cid))
+
+/* ---------- fork: (Fix message stuck on Queued) the ones Shepherdr holds, asked about and taken back by their ids ---------- */
+
+/** what Shepherdr says became of these, put on their rows (outbox.ts fated) */
+export async function askHeld(cids: string[]) {
+  const r = await act<{ states?: Record<string, Fate> }>({ type: 'held-state', cids })
+  if (r?.states) setOutbox((all) => fated(all, r.states!))
+}
+/** Send now: it goes at once. One no longer held says what became of it instead. */
+export async function sendHeld(cid: string) {
+  const r = await act<Fate>({ type: 'held-now', cid })
+  if (r?.state) setOutbox((all) => fated(all, { [cid]: r }))
+}
+/** ×: its row goes at once, always, and Shepherdr lets go of it, asked again until it answers */
+export function takeOut(cid: string) {
+  dropOut(cid)
+  retrying(() => act({ type: 'held-drop', cid }, AbortSignal.timeout(15_000)), Date.now()).catch(() => notice("Couldn't reach Shepherdr: the message you removed may still go in.", { tone: 'error' }))
+}
+/** Edit: taken back first, then its words, files and reply are the box's again. One that went in meanwhile isn't: its
+ *  row just goes. */
+export async function editHeld(o: Outgoing, words: (text: string) => void) {
+  if (!o.unsent) {
+    const r = await act<Fate>({ type: 'held-drop', cid: o.cid })
+    if (r?.state === 'in' || r?.state === 'held') return setOutbox((all) => fated(all, { [o.cid]: r }))
+  }
+  dropOut(o.cid)
+  words(o.text)
+  if (o.files.length) setBox(o.chat, (fs) => [...o.files.map((f) => ({ ...f })), ...fs])
+  if (o.reply && !getState().ui.reply[o.chat]) setUI((ui) => ({ reply: { ...ui.reply, [o.chat]: o.reply! } }))
+}
 
 /** a reload (or the phone dropping the page) cut these off on their way: they go on with the same id, which the
  *  server answers once (a send asked again never goes twice). Ones whose files had not gone up yet fail in time. */

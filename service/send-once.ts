@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { DATA } from "./paths.ts";
 
 const KEEP = 60 * 60_000;
+/** fork: (Fix message stuck on Queued) what went in is known as long as a page keeps what it sent (web/src/outbox.ts KEEP_OUT) */
+const KEEP_IN = 24 * 60 * 60_000;
 const FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "sent.json");
 
 type Done = { at: number; result: unknown };
@@ -16,7 +18,7 @@ function load(): Map<string, Done> {
   if (done) return done;
   done = new Map();
   try {
-    if (existsSync(FILE())) for (const [k, v] of Object.entries(JSON.parse(readFileSync(FILE(), "utf8")) as Record<string, Done>)) if (Date.now() - v.at < KEEP) done.set(k, v);
+    if (existsSync(FILE())) for (const [k, v] of Object.entries(JSON.parse(readFileSync(FILE(), "utf8")) as Record<string, Done>)) if (Date.now() - v.at < KEEP_IN) done.set(k, v);
   } catch {}
   return done;
 }
@@ -38,11 +40,12 @@ const stuck = new Set<string>();
  *  a restart); one that failed may go again. go(again): its last try stayed in the box */
 export function once(cid: string, go: (again: boolean) => Promise<unknown>): Promise<unknown> {
   const d = load();
-  for (const [k, v] of d) if (Date.now() - v.at > KEEP) d.delete(k);
+  for (const [k, v] of d) if (Date.now() - v.at > KEEP_IN) d.delete(k);
   const was = d.get(cid);
   if (was) return Promise.resolve(was.result);
   const on = going.get(cid);
   if (on) return on;
+  clearFailed(cid); // fork: (Fix message stuck on Queued) sent again: its last try's failure is over
   const p = go(stuck.has(cid));
   going.set(cid, p);
   p.then(
@@ -79,8 +82,33 @@ export function noteFailed(addr: string, cid: string, error: string, stayed = fa
   const list = (heldFailed.get(addr) ?? []).filter((f) => f.cid !== cid && Date.now() - f.at < KEEP);
   heldFailed.set(addr, [...list, { cid, error, at: Date.now() }]);
 }
-export function failedOf(addr: string | null | undefined): { cid: string; error: string }[] {
-  return (heldFailed.get(addr ?? "") ?? []).filter((f) => Date.now() - f.at < KEEP).map(({ cid, error }) => ({ cid, error }));
+export function failedOf(addr: string | null | undefined): { cid: string; error: string; at: number }[] {
+  return (heldFailed.get(addr ?? "") ?? []).filter((f) => Date.now() - f.at < KEEP).map(({ cid, error, at }) => ({ cid, error, at })); // fork: at, so a page tells a new failure from one it sent again after
+}
+/* fork: (Fix message stuck on Queued) what became of a held message, by its page's id alone: its agent may have been
+   switched or restarted since, and the chat may not know the message again. */
+function clearFailed(cid: string) {
+  for (const [a, list] of heldFailed) if (list.some((f) => f.cid === cid)) heldFailed.set(a, list.filter((f) => f.cid !== cid));
+}
+/** a held one went in: kept as any send's answer, so it never goes twice, a restart of the service between too */
+export function noteIn(cid: string, at: number) {
+  load().set(cid, { at: Date.now(), result: { ok: true, at } });
+  save();
+}
+/** a held one taken back: its id is free again */
+export function forgetSend(cid: string) {
+  clearFailed(cid);
+  if (load().delete(cid)) save();
+}
+export type Fate = { state: "held" | "dropped" | "unknown" } | { state: "in"; at: number } | { state: "failed"; error: string; at: number };
+export function fateOf(cid: string): Fate {
+  if (going.has(cid)) return { state: "held" };
+  for (const list of heldFailed.values()) {
+    const f = list.find((x) => x.cid === cid);
+    if (f) return { state: "failed", error: f.error, at: f.at };
+  }
+  const at = wentIn(cid);
+  return at === null ? { state: "unknown" } : { state: "in", at };
 }
 
 /** tests: a restart (what is on disk is read again) */

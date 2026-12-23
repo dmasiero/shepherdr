@@ -42,6 +42,13 @@ export interface Outgoing {
   lost?: boolean
   /** sent again by Retry after it didn't show up: the first's id, so the server never sends it twice (SHEP-312) */
   was?: string
+  /** fork: (Fix message stuck on Queued) it waited in Shepherdr and isn't there any more, and nothing says it went in: a row
+   *  over the box says Not sent, with Send again, Edit and Remove */
+  unsent?: boolean
+  /** fork: it waited, and Shepherdr says it went in (serverAt), whether or not the chat can tell which message it is */
+  went?: boolean
+  /** fork: when its last failure was, by the server's clock: sent again, that one doesn't fail it a second time */
+  failedAt?: number
   /** when the chat first showed a newer message of yours than it, by this screen's clock: the log moved past it */
   pastAt?: number
   /** the chat's last message when it was sent: it shows right after it (and after the ones sent before it), never
@@ -154,10 +161,10 @@ export function settle(out: Outgoing[], chat: Chat, now = Date.now()): Outgoing[
       return [{ ...o, state: 'sent' as const, waiting: true, queued: true, error: undefined, lost: undefined }]
     }
     // the server says it couldn't go in (not one sent again since: that is on its way once more)
-    const failed = o.state === 'sent' && chat.failed?.find((f) => f.cid === o.cid)
+    const failed = o.state === 'sent' && chat.failed?.find((f) => f.cid === o.cid && (f.at === undefined || f.at !== o.failedAt))
     if (failed) {
       changed = true
-      return [{ ...o, state: 'failed' as const, error: failed.error, waiting: undefined, queued: undefined }]
+      return [notSent(o, failed)]
     }
     // it waited and is gone from the queue: it went in, and shows again until the log has it
     if (o.queued) {
@@ -179,6 +186,33 @@ export function settle(out: Outgoing[], chat: Chat, now = Date.now()): Outgoing[
     return [{ ...o, pastAt: now }]
   })
   if (changed) syncDone(now)
+  return changed ? next : out
+}
+
+/** fork: (Fix message stuck on Queued) one that couldn't go in: one that waited stays a row over the box, as Not sent */
+const notSent = (o: Outgoing, f: { error: string; at?: number }): Outgoing =>
+  ({ ...o, state: 'failed', error: f.error, failedAt: f.at, unsent: o.waiting || undefined, waiting: undefined, queued: undefined })
+
+/** what became of a held message, as Shepherdr says (service/actions.ts heldState) */
+export type Fate = { state: 'held' | 'dropped' | 'unknown' } | { state: 'in'; at: number } | { state: 'failed'; error: string; at: number }
+/** one Shepherdr said it holds, that the chat doesn't show in its CLI's queue: what became of it is asked by its id */
+export const waits = (o: Outgoing) => o.state === 'sent' && !!o.waiting && !o.queued
+
+/** the ones that waited, by what Shepherdr says became of each: in (it goes on as any sent one until the chat has it),
+ *  taken back (it goes), couldn't go in, or not known there (its service restarted): Not sent, never gone quietly and
+ *  never sent again by itself. Its words in the log clear it after all (settle). */
+export function fated(out: Outgoing[], states: Record<string, Fate>, now = Date.now()): Outgoing[] {
+  let changed = false
+  const next = out.flatMap((o) => {
+    const f = states[o.cid]
+    if (!f || !waits(o) || f.state === 'held') return [o]
+    changed = true
+    if (f.state === 'dropped') return []
+    if (f.state === 'in') return [{ ...o, waiting: undefined, waitsFor: undefined, wentAt: now, serverAt: f.at, went: true }]
+    if (f.state === 'failed') return [notSent(o, f)]
+    // (lost: Send again names it, so the server looks for it in the log once more first)
+    return [{ ...notSent(o, { error: 'Shepherdr lost it.' }), lost: true }]
+  })
   return changed ? next : out
 }
 
@@ -228,6 +262,8 @@ function sameAs(o: Outgoing, chat: Chat, taken: Set<string>): string[] | null {
 /** the chat shows a message of yours newer than it (the agent takes them in order): it won't come back as it was */
 function movedPast(o: Outgoing, chat: Chat) {
   const prior = new Set(o.prior ?? [])
+  // fork: (Fix message stuck on Queued) Shepherdr said it went in, and its agent has answered since
+  if (o.went && chat.messages.some((m) => m.who === 'agent' && !!m.text && !m.brief && !m.fromScreen && (m.at ?? 0) > o.serverAt!)) return true
   return chat.messages.some((m) => m.who === 'you' && !m.waiting && !prior.has(m.id) && (m.at ?? 0) > o.serverAt! + SLACK)
 }
 
@@ -263,7 +299,7 @@ export function expire(out: Outgoing[], now: number, working: (chat: string) => 
       return { ...o, busyAt: now }
     }
     if (o.state === 'sent' && !o.waiting && now - Math.max(o.wentAt ?? o.at, o.busyAt ?? 0) > KEEP_SENT) return fail("It didn't show up in the chat.", true)
-    if (o.state === 'sent' && o.waiting && !o.queued && now - o.at > KEEP_WAITING) return fail('Still waiting after 30 minutes.')
+    if (o.state === 'sent' && o.waiting && !o.queued && !o.hold && !o.waitsFor && now - o.at > KEEP_WAITING) return fail('Still waiting after 30 minutes.')
     return o
   })
   return changed ? next : out
