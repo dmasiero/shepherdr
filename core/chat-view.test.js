@@ -60,7 +60,9 @@ describe("rows", () => {
     expect(briefLabel({ text: "brief" }, 0, { start: 0, template: "assistant" })).toBe("New session");
     // Reset (restart.sh's fresh start): its instructions only, a new session, never a handoff
     expect(briefLabel({ text: "You are Shepherdr" }, 0, { start: 0, template: "shepherdr-reset-123" })).toBe("New session");
-    expect(briefLabel({ text: "You are Shepherdr" }, 0, { start: 0, template: "shepherdr-handoff-123" })).toBe("Handoff from the previous agent");
+    expect(briefLabel({ text: "You are Shepherdr\n\nYou are taking over this tab from claude-code (t1), which was restarted." }, 0, { start: 0, template: "shepherdr-handoff-123" })).toBe("Handoff from the previous agent");
+    // fork: (Fix message stuck on Queued) the person's words that came first are theirs
+    expect(briefLabel({ text: "hi" }, 0, { start: 0, template: "shepherdr-handoff-123" })).toBe(null);
     expect(briefLabel({ text: "<restart>x</restart>" }, 0, { start: 0 })).toBe("New session");
     expect(briefLabel({ text: "hi" }, 0, { start: 0 })).toBe(null);
     expect(briefLabel({ text: "brief" }, 0, { start: 900, task: true })).toBe(null);

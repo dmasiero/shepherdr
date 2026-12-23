@@ -38,7 +38,7 @@ test("a held one that couldn't go is told to its page, and its Retry goes again"
   const hold = async () => { went++; return { ok: true, waiting: true, waitsFor: "turn" }; };
   await once("c-3", hold);
   noteFailed("t9", "c-3", "That agent isn't running.");
-  expect(failedOf("t9")).toEqual([{ cid: "c-3", error: "That agent isn't running." }]);
+  expect(failedOf("t9")).toEqual([{ cid: "c-3", error: "That agent isn't running.", at: expect.any(Number) }]); // fork: at
   await once("c-3", hold);
   expect(went).toBe(2);
   // held, then the service restarted (the held queue is in memory only): its Retry goes again

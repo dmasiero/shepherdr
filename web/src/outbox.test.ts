@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'bun:test'
-import { expire, forgetDone, KEEP_PAST, keyOf, loadOutbox, partsOf, placeOutgoing, readNow, settle, showsAs, type Outgoing } from './outbox.ts'
+import { expire, fated, forgetDone, KEEP_PAST, keyOf, loadOutbox, partsOf, placeOutgoing, readNow, settle, showsAs, type Outgoing } from './outbox.ts'
 import type { Chat } from '@shared/types.ts'
 
 // What you sent comes back from the agent's log without its id: it takes the pending one's place by its words, files
@@ -298,4 +298,40 @@ test('sends at the same place keep the order they were sent in, each with its wo
   const rows = ['a', 'b']
   expect(placeOutgoing(rows, [{ at: 1, rows: ['1t', '1f'] }, { at: 2, rows: ['3t'] }, { at: 1, rows: ['2t', '2f'] }])).toEqual(['a', '1t', '1f', '2t', '2f', 'b', '3t'])
   expect(placeOutgoing(rows, [{ at: 9, rows: ['x'] }])).toEqual(['a', 'b', 'x'])
+})
+
+// ---------- fork: (Fix message stuck on Queued) what became of one Shepherdr held ----------
+
+const heldOne = (o: Partial<Outgoing> = {}) => sent({ cid: 'h', text: 'hi', waiting: true, waitsFor: 'turn', serverAt: undefined, hold: true, ...o })
+
+test('it went in: no longer waiting; the chat clears it by its words, or once its agent has answered', () => {
+  const [o] = fated([heldOne()], { h: { state: 'in', at: 12_000 } }, 13_000)
+  expect(o).toMatchObject({ state: 'sent', serverAt: 12_000, went: true })
+  expect(o.waiting).toBeUndefined()
+  expect(settle([o], chat([{ id: 'u1', who: 'you', text: 'hi', at: 12_100 }]))).toEqual([])
+  forgetDone()
+  const [past] = settle([o], chat([{ id: 'a1', who: 'agent', text: 'Hello!', at: 14_000 }]), 15_000)
+  expect(expire([past], 15_000 + KEEP_PAST + 1)).toEqual([])
+})
+
+test('Shepherdr no longer has it: not sent, kept with its words, until the log shows it after all', () => {
+  const [o] = fated([heldOne()], { h: { state: 'unknown' } }, 13_000)
+  expect(o).toMatchObject({ state: 'failed', unsent: true, lost: true, text: 'hi' })
+  expect(expire([o], 10 * 60 * 60_000)).toEqual([o])
+  expect(settle([o], chat([{ id: 'u1', who: 'you', text: 'hi', at: 12_100 }]))).toEqual([])
+})
+
+test('one that failed once and was sent again is not failed by that same failure', () => {
+  const [o] = fated([heldOne()], { h: { state: 'failed', error: 'No', at: 5 } })
+  expect(o).toMatchObject({ state: 'failed', unsent: true, failedAt: 5 })
+  const again = [{ ...o, state: 'sent' as const, unsent: undefined, waiting: true }]
+  expect(settle(again, { ...chat([]), failed: [{ cid: 'h', error: 'No', at: 5 }] })).toBe(again)
+  expect(settle(again, { ...chat([]), failed: [{ cid: 'h', error: 'No', at: 6 }] })[0].state).toBe('failed')
+})
+
+test('held stays, taken back goes, and one held for long never fails by the clock', () => {
+  const out = [heldOne()]
+  expect(fated(out, { h: { state: 'held' } })).toBe(out)
+  expect(fated(out, { h: { state: 'dropped' } })).toEqual([])
+  expect(expire(out, 5 * 60 * 60_000)).toBe(out)
 })

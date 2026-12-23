@@ -21,7 +21,7 @@ import * as SP from "../core/spaces.js";
 import { iconValue } from "../core/space-icon.js";
 const { READ, assistantOf, withMove, withSection, withoutSection, withSectionName, withIcon, withMachineLook, withOrder, withMachineOrder, DELETED, deletedSection, withRestoredSection } = SP as any;
 import { type Compat } from "./compat.ts";
-import { noteFailed, once, wentIn } from "./send-once.ts";
+import { fateOf, forgetSend, noteFailed, noteIn, once, wentIn, type Fate } from "./send-once.ts"; // fork: fateOf, forgetSend, noteIn (Fix message stuck on Queued)
 import { execTemplate, ownId, trustFolder, withoutSpace } from "./spaces.ts"; // fork: trustFolder (SHEP-28)
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
@@ -130,6 +130,33 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // Messages held until their agent is free, sent in order, each once.
 const held: { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; start?: boolean }[] = []; // fork: start (SHEP-28)
 let draining: ReturnType<typeof setInterval> | null = null, busy = false;
+// fork: (Fix message stuck on Queued) ids being typed in right now, and ones a page took back, so each page showing one
+// can ask what became of it: it is known here even when the chat can't match it.
+const typing = new Set<string>(), taken = new Set<string>();
+export function heldState(cid: string): Fate {
+  if (typing.has(cid) || held.some((m) => m.cid === cid) || [...starts.values()].some((w) => w.parts.some((p) => p.b.cid === cid))) return { state: "held" };
+  const f = fateOf(cid);
+  return f.state === "unknown" && taken.has(cid) ? { state: "dropped" } : f;
+}
+/** a held message taken back unsent; one no longer held stays as it is. -> what became of it */
+export function takeBack(cid: string): Fate {
+  const i = held.findIndex((m) => m.cid === cid);
+  if (i >= 0) held.splice(i, 1);
+  let was = i >= 0;
+  for (const [space, w] of starts) {
+    const left = w.parts.filter((p) => p.b.cid !== cid);
+    if (left.length === w.parts.length) continue;
+    was = true;
+    if (left.length) w.parts = left; else starts.delete(space);
+  }
+  if (!was) return heldState(cid);
+  forgetSend(cid);
+  taken.add(cid);
+  if (taken.size > 500) taken.delete(taken.values().next().value!);
+  return { state: "dropped" };
+}
+/** tests: the service restarted, what it held is gone */
+export function forgetHeld() { held.length = 0; starts.clear(); typing.clear(); taken.clear(); }
 function drain() {
   draining ??= setInterval(async () => {
     // one pass at a time: a slow send never overlaps the next tick
@@ -144,12 +171,16 @@ function drain() {
         const i = held.indexOf(m);
         if (i < 0) continue;
         held.splice(i, 1);
+        if (m.cid) typing.add(m.cid); // fork: (Fix message stuck on Queued)
+        const at = Date.now();
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         const r: any = alive
           ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null }, m.addr, m.kind, m.body).catch((e: Error) => ({ code: 1, stderr: e.message }))
           : { code: 1, stderr: "That agent isn't running." };
         if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);
+        else if (m.cid) noteIn(m.cid, at); // fork: (Fix message stuck on Queued)
+        if (m.cid) typing.delete(m.cid);
       }
     } finally {
       busy = false;
@@ -160,7 +191,8 @@ function drain() {
 
 // An Assistant's first message for a space whose machine is offline (the window's chat does the same): kept here and
 // sent again, so the Assistant starts there once the machine is back. One per space, the latest words; a day at most.
-const starts = new Map<string, { b: any; hub: Hub; compat: Compat; at: number }>();
+// fork: (Fix message stuck on Queued) parts: each message in it by its page's id, so one can be taken back or asked about
+const starts = new Map<string, { b: any; hub: Hub; compat: Compat; at: number; parts: { text: string; b: any }[] }>();
 let startTimer: ReturnType<typeof setInterval> | null = null;
 function startWhenBack() {
   startTimer ??= setInterval(async () => {
@@ -168,7 +200,25 @@ function startWhenBack() {
     for (const [space, w] of [...starts]) {
       const machine = space.split("/")[0];
       if (Date.now() - w.at > 86_400_000) starts.delete(space);
-      else if (up.has(machine)) { starts.delete(space); await act(w.hub, w.b, w.compat).catch(() => null); }
+      else if (up.has(machine)) {
+        // fork: (Fix message stuck on Queued) each of its messages is told as gone in, or not sent, by its id
+        starts.delete(space);
+        for (const p of w.parts) if (p.b.cid) typing.add(p.b.cid);
+        // an Assistant started there meanwhile gets each as its own message; else together they start one
+        const each = w.compat.addrOf(w.b.chat) ? w.parts.map((p) => [p]) : [w.parts];
+        for (const ps of each) {
+          const at = Date.now(), ids = ps.flatMap((p) => p.b.cid ?? []);
+          const went = await act(w.hub, { ...ps.at(-1)!.b, text: ps.map((p) => p.text).join("\n\n") }, w.compat).then((r: any) => (r?.waiting ? "waits" : "in"), (e: Error) => e);
+          for (const c of ids) {
+            typing.delete(c);
+            if (went === "in") noteIn(c, at);
+            else if (went !== "waits") noteFailed(space, c, went.message);
+          }
+          // its machine is gone again: they wait on, each still its own
+          const again = went === "waits" ? starts.get(space) : null;
+          if (again) again.parts = [...ps, ...again.parts.filter((p) => !ids.includes(p.b.cid))];
+        }
+      }
     }
     if (!starts.size && startTimer) { clearInterval(startTimer); startTimer = null; }
   }, 15_000);
@@ -279,8 +329,9 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   const task = [text, ...files].join("\n\n");
   // its machine offline: it waits (the web shows it waiting to be reached) and starts once the machine is back
   if (sp.machine && !(await addedMachines()).some((m: any) => m.name === sp.machine && m.state === "connected")) {
-    const was = starts.get(space)?.b.text;
-    starts.set(space, { b: { ...b, text: was ? `${was}\n\n${text}` : text }, hub, compat, at: Date.now() });
+    // (asked again with the same id, its answer lost on the way: once)
+    const was = starts.get(space)?.parts ?? [];
+    starts.set(space, { b, hub, compat, at: Date.now(), parts: b.cid && was.some((p) => p.b.cid === b.cid) ? was : [...was, { text, b }] });
     startWhenBack();
     return { ok: true, waiting: true };
   }
@@ -643,12 +694,16 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "alert-close" && typeof b.alert === "string") return closeAlert(hub, b.alert); // fork: an alert's Close
   if ((b?.type === "held-now" || b?.type === "held-drop") && typeof b.cid === "string") {
     // a queued message (Send now and ×): sent at once, or taken back unsent
+    // fork: (Fix message stuck on Queued) one no longer held is no error: the page hears what became of it, so its row goes
+    // or says Not sent, never stuck
+    if (b.type === "held-drop") return { ok: true, ...takeBack(b.cid) };
     const m = held.find((x) => x.cid === b.cid);
-    if (!m) throw new Error("That message has gone in already.");
-    if (b.type === "held-drop") held.splice(held.indexOf(m), 1);
-    else { m.now = true; drain(); }
-    return { ok: true };
+    if (m) { m.now = true; drain(); }
+    return { ok: true, ...heldState(b.cid) };
   }
+  // fork: (Fix message stuck on Queued) what became of the messages a page shows as waiting, by their ids
+  if (b?.type === "held-state" && Array.isArray(b.cids))
+    return { ok: true, states: Object.fromEntries(b.cids.filter((c: unknown): c is string => typeof c === "string").slice(0, 50).map((c: string) => [c, heldState(c)])) };
   if (b?.type === "space-commit" && typeof b.place === "string" && typeof b.message === "string") {
     // Commit, for the space's folder: everything (git add -A), with the message typed
     const sp = compat.spaceOf(b.place), message = b.message.trim().slice(0, 10_000);

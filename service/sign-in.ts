@@ -29,6 +29,11 @@ export class SignInWatch {
     return authNotice(cli, last.text);
   }
 
+  private answeredSince(addr: string, cli: "claude" | "codex") {
+    const items = this.log(addr), last = items.findLastIndex((x) => ["error", "heads"].includes(x.kind) && !!x.text && !!authNotice(cli, x.text));
+    return last >= 0 && items.slice(last + 1).some((x) => x.kind === "agent" && !!x.text);
+  }
+
   /** Whether the agent's screen is at a sign-in (so no start-screen card offers taps on it). */
   async tick(addr: string, terminal: CoreTerminal | undefined) {
     const cli = terminal?.state === "live" ? this.cli(terminal) : null;
@@ -36,7 +41,9 @@ export class SignInWatch {
     const read = await this.hub.call<{ text: string }>("terminal.read", { terminal: addr, lines: 0 }, 5000).catch(() => null);
     if (!read || typeof read.text !== "string") return false;
     const menu = signInMenu(cli, read.text);
-    const onScreen = menu ?? authNotice(cli, read.text);
+    // fork: (Fix message stuck on Queued) its words stay on the screen after the sign-in worked: once its log has an answer
+    // after them, they are old
+    const onScreen = menu ?? (this.answeredSince(addr, cli) ? null : authNotice(cli, read.text));
     const need = onScreen ?? this.lastNotice(addr, cli);
     if (!need) { this.drop(addr); return false; }
     const was = this.cards.get(addr);

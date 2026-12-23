@@ -49,5 +49,12 @@ test("the watch only reads: a card while the screen or log says so, gone after, 
   expect(await watch.tick(addr, terminal)).toBe(false);
   expect(watch.card(addr)?.need).toEqual({ cli: "Claude Code" });
   expect(watch.card(addr)?.choices).toBeUndefined();
+  // fork: (Fix message stuck on Queued) signed in, and it answered: the card goes, its old words still on the screen
+  state.screen = " Not logged in · Please run /login\n ❯ ";
+  await watch.tick(addr, terminal);
+  expect(watch.card(addr)).toBeDefined();
+  log.push({ id: "three", kind: "agent", text: "Hello!" });
+  await watch.tick(addr, terminal);
+  expect(watch.card(addr)).toBeUndefined();
   expect(state.calls.every((m) => m === "terminal.read")).toBe(true);
 });

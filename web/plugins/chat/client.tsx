@@ -10,10 +10,10 @@ import { boxFor } from '@client/one-box.ts' // fork: One box for the tiles
 import { act, attempt, definePlugin, dismissNotice, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
 import { boxHint, boxSends, enterLines, hasEnterSwitch, useEnterSends } from '@client/phone-enter.ts' // fork: Enter sends on phone (SHEP-123)
-import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
+import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, waits, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
-import { attach, boxPaths, detach, dropOut, retry, reupload, send, takeBox } from '@client/send.ts'
+import { askHeld, attach, boxPaths, detach, dropOut, editHeld, retry, reupload, send, sendHeld, takeBox, takeOut } from '@client/send.ts' // fork: askHeld, editHeld, sendHeld, takeOut (Fix message stuck on Queued)
 import { still } from '@client/motion.ts'
 import { SHOW_AFTER } from '@client/pending.ts'
 import { ActBtn, ActError, Btn, cx, Empty, I, IB, useCardActs, useGrow } from '@client/ui.tsx'
@@ -900,28 +900,42 @@ const loading = new Set<string>()
 /** how many earlier pages a chat read by itself when it opened (SHEP-445), so opening it again doesn't read more */
 const opened = new Map<string, number>()
 
-/** held for the agent's turn: a row each over the box, its words, Send now, Edit (back in the box) and Remove */
+/** how often a chat on screen asks what became of the messages it shows as waiting */
+const ASK_HELD = 4000
+
+/** held for the agent's turn: a row each over the box, its words, Send now, Edit (back in the box) and Remove.
+ *  fork: (Fix message stuck on Queued) Shepherdr is asked what became of each, so a row goes once its message went in, also
+ *  when the chat can't match it, and one Shepherdr lost says Not sent, with Send again */
 function Held({ thread }: { thread: Thread }) {
   const key = thread.chat
   const chat = useChat(key)
   const outbox = useStore((s) => s.outbox)
   const rows = heldOf(outbox, key, chat)
+  // (once the chat is here: what it has goes by itself first)
+  const asked = chat && !chat.fresh ? outbox.filter((o) => o.chat === key && waits(o)).map((o) => o.cid).join(' ') : ''
+  useEffect(() => {
+    if (!asked) return
+    const ask = () => void askHeld(asked.split(' ')).catch(() => undefined)
+    ask()
+    const t = setInterval(ask, ASK_HELD)
+    return () => clearInterval(t)
+  }, [asked])
   if (!rows.length) return null
-  // taken back from Shepherdr's line first: one that went in meanwhile stays (it says so)
-  const take = (o: Outgoing, then?: () => void) =>
-    void act({ type: 'held-drop', cid: o.cid } as never).then(() => (dropOut(o.cid), then?.()), (e) => notice(e instanceof Error ? e.message : 'That did not work.'))
+  const said = (e: unknown) => notice(e instanceof Error ? e.message : 'That did not work.')
   return (
     <div className="held" role="list" aria-label="Waiting to send">
       {rows.map((o) => (
         <div key={o.cid} className="hrow" role="listitem">
-          <I n="clock" c="s16 c-mute" />
+          <I n={o.unsent ? 'warn' : 'clock'} c={o.unsent ? 's16 c-red' : 's16 c-mute'} />
           <span className="hw">
             <span className="ht">{o.text || o.files.map((f) => f.name).join(', ')}</span>
-            <span className="hs">Queued</span>
+            <span className={cx('hs', o.unsent && 'c-red')}>{o.unsent ? `Not sent. ${o.error ?? ''}` : 'Queued'}</span>
           </span>
-          <button type="button" className="fold" onClick={() => void tryAct({ type: 'held-now', cid: o.cid } as never)}>Send now</button>
-          <button type="button" className="fold" onClick={() => take(o, () => { setDraft(key, editedDraft(o.text, getDraft(key) ?? '')); focusBox(key) })}>Edit</button>
-          <IB icon="x" label="Remove" onClick={() => take(o)} />
+          {o.unsent
+            ? <button type="button" className="fold" onClick={() => retry(o.cid)}>Send again</button>
+            : <button type="button" className="fold" onClick={() => void sendHeld(o.cid).catch(said)}>Send now</button>}
+          <button type="button" className="fold" onClick={() => void editHeld(o, (text) => { setDraft(key, editedDraft(text, getDraft(key) ?? '')); focusBox(key) }).catch(said)}>Edit</button>
+          <IB icon="x" label="Remove" onClick={() => takeOut(o.cid)} />
         </div>
       ))}
     </div>

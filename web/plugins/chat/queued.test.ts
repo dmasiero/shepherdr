@@ -14,7 +14,10 @@ test('held: on purpose or waiting for its turn, never a failed one, until the ch
   expect(isHeld(out({ waiting: true, waitsFor: 'turn' }))).toBe(true)
   expect(isHeld(out({ waitsFor: 'queue' }))).toBe(false)
   expect(isHeld(out({ hold: true, state: 'failed' }))).toBe(false)
-  const box = [out({ hold: true }), out({ cid: 'c2', hold: true }), out({ cid: 'c3', chat: 'other', hold: true }), out({ cid: 'c4' })]
+  // fork: one the agent took at once is a sent message, never "Queued"; one that waited and was lost says Not sent
+  expect(isHeld(out({ hold: true }))).toBe(false)
+  expect(isHeld(out({ hold: true, state: 'failed', unsent: true }))).toBe(true)
+  const box = [out({ hold: true, waiting: true }), out({ cid: 'c2', hold: true, waiting: true }), out({ cid: 'c3', chat: 'other', hold: true, waiting: true }), out({ cid: 'c4' })]
   expect(heldOf(box, 'k').map((o) => o.cid)).toEqual(['c1', 'c2'])
   const chat: Chat = { key: 'k', cli: 'claude', messages: [{ id: 'm', who: 'you', cid: 'c1', text: 'hi' }] }
   expect(heldOf(box, 'k', chat).map((o) => o.cid)).toEqual(['c2'])

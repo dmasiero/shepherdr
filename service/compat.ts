@@ -6,6 +6,7 @@ import { signInWords } from "./sign-in-screen.ts";
 //   a space's chat (its Assistant):  p:<space id, "/" as ":">     a task's chat:  <task id>/worker
 // A task id is its ref ("SHEP-7"), "<machine>:<ref>" on another machine, as 2.1 wrote them.
 import { failedOf } from "./send-once.ts";
+import { noteOwnFirst, ownFirst } from "./own-first.ts"; // fork: (Fix message stuck on Queued)
 import type { Snapshot, Place, Task, Need, Section, Machine, Chat, Message, Status, TaskStatus, StepKind, ActivityAnswer, Question, Artifact, SettingSection, Job } from "../web/shared/types.ts";
 import * as T from "../core/tasks.js";
 import { STALE_LINK, staleLink } from "../web/shared/view.ts";
@@ -16,7 +17,7 @@ import * as CL from "../core/chat-log.js";
 import * as CV from "../core/chat-view.js";
 import { taskArtifacts, titleInTask } from "../core/task-artifacts.js";
 const { summary, names } = CL as any;
-const { senderName, briefLabel, runLabel, firstUser, firstKeys, newsTimeline, resolveArtifacts, unsigned, fromName, sentTo, selfName, subagentsOf, isHelper, parentAddr } = CV as any;
+const { senderName, briefLabel, runLabel, launchAt, firstKeys, newsTimeline, resolveArtifacts, unsigned, fromName, sentTo, selfName, subagentsOf, isHelper, parentAddr } = CV as any;
 import { mentionedIn } from "../core/send.js";
 import * as MEc from "../core/mentions.js";
 import * as SCc from "../core/screens.js";
@@ -809,7 +810,15 @@ export class Compat {
     const queued = new Set<string>(own && !reader.pinned ? (this.queued?.(own) ?? []).map((q) => q.id) : []);
     // an Assistant started from its chat with the person's words: what they asked (data/chat-first, as the window's)
     // the session's first message: the first user item (core/chat-view.js firstUser)
-    const fi = firstUser(items);
+    // fork: (Fix message stuck on Queued) unless it is the person's own (launchAt), known by what a page sent
+    const mine = (x: any) => {
+      const k = reader.path ? `${reader.path}#${x.id}` : null;
+      if (k && ownFirst(k)) return true;
+      if (!sends.length || !(sentAs(sends, x, new Set()) || sentParts(sends, x, new Set()))) return false;
+      if (k && (template || task)) noteOwnFirst(k);
+      return true;
+    };
+    const fi = launchAt(items, reader.start === 0 ? { template, mine } : {});
     // the calls shepherdr-mcp kept of tools with a view (MCP Apps), for this chat's MCP steps (main sets mcpCalls)
     // (an agent on another machine: the calls its gateway kept there, read over the machine link, mcp/remote.ts)
     const mcpCalls: any[] = (machine ? (this as any).mcpCallsOn?.(machine) : (this as any).mcpCalls?.()) ?? [];
