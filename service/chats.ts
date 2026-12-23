@@ -8,6 +8,7 @@ import { exec } from "./model.ts"; // fork: (Chats stall at the exec limit) exec
 import { isFull } from "./exec-gate.ts"; // fork: (Chats stall at the exec limit)
 import { ChatReader, kindOf } from "../core/chat-reader.js";
 import { reportMsg, subagentsOf } from "../core/chat-view.js";
+import { lookFront } from "../core/front.js"; // fork: (Codex task wrongly shown gone)
 import { spawn } from "./spawn.ts";
 import { CodexQueue, type QueuedQuestion } from "./codex-queue.ts";
 import { logLacksIt, messageAbove } from "../core/screen-message.js"; // fork: (Question card shows the message it refers to)
@@ -59,7 +60,7 @@ function readerFor(io: any, addr: string) {
  *  machine's always, and this machine's too on some herdr-core versions (#748). hc get has it, asked at most every
  *  10 s per terminal. */
 const fg = new Map<string, { at: number; foreground: any }>();
-async function withForeground(addr: string, t: any) {
+async function withForeground(addr: string, t: any, run: (script: string, args: string[]) => Promise<{ stdout: string }>) {
   if (!t || t.foreground?.pid || t.state !== "live") return t;
   let c = fg.get(addr);
   if (!c || Date.now() - c.at > 10_000) {
@@ -68,6 +69,8 @@ async function withForeground(addr: string, t: any) {
       const p = spawn([process.env.SHEPHERDR_HC || "hc", "get", addr, "--json"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
       foreground = JSON.parse(await new Response(p.stdout).text())?.foreground ?? null;
     } catch {}
+    // fork: (Codex task wrongly shown gone) hc has none for a closed Codex: asked of its machine's system
+    if (!foreground?.pid) foreground = await lookFront(run, t).catch(() => null);
     fg.set(addr, (c = { at: Date.now(), foreground }));
   }
   return c.foreground ? { ...t, foreground: c.foreground } : t;
@@ -197,7 +200,7 @@ export class Chats {
     const f = this.followed.get(addr);
     if (f?.ready) return f.reader;
     const r = readerFor(this.io, addr);
-    await r.locate(await withForeground(addr, this.hub.terminals.get(addr)));
+    await r.locate(await withForeground(addr, this.hub.terminals.get(addr), (s, a) => this.io.sh(s, a, r.machine)));
     await r.pull();
     return r;
   }
@@ -256,7 +259,7 @@ export class Chats {
     f.again = false;
     f.last = Date.now();
     try {
-      const t = await withForeground(addr, this.hub.terminals.get(addr));
+      const t = await withForeground(addr, this.hub.terminals.get(addr), (s, a) => this.io.sh(s, a, f.reader.machine));
       let changed = await f.reader.locate(t);
       if (await f.reader.pull()) changed = true;
       if (f.pages.size && await f.reader.lookJobs()) changed = true;

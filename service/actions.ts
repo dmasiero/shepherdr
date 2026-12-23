@@ -26,6 +26,7 @@ import { execTemplate, ownId, trustFolder, withoutSpace } from "./spaces.ts"; //
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
 import { FIND } from "../core/chat-log.js";
+import { lookFront } from "../core/front.js"; // fork: (Codex task wrongly shown gone)
 import { spawn } from "./spawn.ts";
 import { askRecap } from "./recap.ts";
 
@@ -244,8 +245,10 @@ export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000
     busy = true;
     try {
       if ((t.turn ?? 0) > 0) {
-        const kind = kindOf(t), pid = t.foreground?.pid;
-        const f = kind && pid ? await exec(hub, ["sh", "-c", FIND, "chat", kind, String(pid)], addr.includes("/") ? addr.split("/")[0] : null).catch(() => null) : null;
+        const on = addr.includes("/") ? addr.split("/")[0] : null;
+        // fork: (Codex task wrongly shown gone) hc gives a closed Codex no foreground: asked of its machine's system
+        const kind = kindOf(t), pid = t.foreground?.pid ?? (kind ? await lookFront((s: string, a: string[]) => exec(hub, ["sh", "-c", s, ...a], on), t).catch(() => null) : null)?.pid;
+        const f = kind && pid ? await exec(hub, ["sh", "-c", FIND, "chat", kind, String(pid)], on).catch(() => null) : null;
         // (its log couldn't be looked for now: asked again at the next look)
         if (kind && pid && !f) return;
         const path = String(f?.stdout ?? "").trim().split("\n").pop() ?? "";

@@ -13,6 +13,7 @@ import { carryOver, IMPORTED } from "./carry-over.ts";
 import { HOME } from "./paths.ts";
 import * as T from "../core/tasks.js";
 import { FIND } from "../core/chat-log.js";
+import { lookFront } from "../core/front.js"; // fork: (Codex task wrongly shown gone)
 import { isHelper, subagentsOf } from "../core/chat-view.js";
 // The core is plain JavaScript; its defaults read as narrow types to TypeScript.
 const { place, refOf, taskKey, autoPrefix, reportOf, ownReport, secondLine, leftOf, queueReason, machineOf, inSpace } = T as any;
@@ -184,7 +185,8 @@ export class Model {
       let path = resume.log, kind = resume.kind;
       if (!path && t.state === "live") {
         const detail: any = await client.call("terminal.get", { terminal: address }, 8000);
-        const fg = detail.foreground ?? detail.terminal?.foreground;
+        const fg = detail.foreground ?? detail.terminal?.foreground
+          ?? await lookFront((s: string, a: string[]) => sh(this.hub, s, a, machine), detail.terminal ?? detail).catch(() => null); // fork: (Codex task wrongly shown gone)
         const name = String(fg?.name ?? "").replace("-code", "");
         if ((name === "claude" || name === "codex") && fg?.pid) {
           kind = name;

@@ -3,6 +3,7 @@ before it:
 
   base         Shared ground: paths, Fail, the clock, this shepherdr-task's own files, and running
                programs (hc, herdr-app, git) only in the real environment.
+  foreground   fork: who is in front of a terminal when herdr-core can't say (a closed Codex: FORK.md).
   settings     The person's settings (~/.config/shepherdr/settings.json and per-folder), the agent each task
                runs, and the Settings block a task's brief ends with.
   templates    The instructions agents start with: ~/.config/herdr-core/templates, and the built-in

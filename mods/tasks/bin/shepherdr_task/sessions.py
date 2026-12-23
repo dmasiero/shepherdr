@@ -8,6 +8,7 @@ import time
 
 from .base import HOME, now, run
 from .agents import agent_running, detail
+from .foreground import locked_rollouts  # fork: (Codex task wrongly shown gone)
 
 
 # ---- agent sessions -------------------------------------------------------------------------
@@ -123,7 +124,11 @@ def session_of(pid):
         files = []
         fd = f"/proc/{p}/fd"
         if os.path.isdir(fd):
-            for n in os.listdir(fd):
+            try:
+                held = os.listdir(fd)
+            except OSError:  # fork: (Codex task wrongly shown gone) closed to us: the threads it holds the lock of
+                held, files = [], locked_rollouts(p, HOME)
+            for n in held:
                 try:
                     files.append(os.readlink(os.path.join(fd, n)))
                 except OSError:
@@ -155,7 +160,7 @@ def refresh_sessions(s, task, live):
     """Records each live agent's current session (it changes on /clear)."""
     for k in live:
         k = detail(k)
-        pid = (k.get("foreground") or {}).get("pid")
+        pid = (k.get("foreground") or {}).get("pid") or k.get("pid")  # fork: (Codex task wrongly shown gone) none given
         a = next((a for a in task["agents"] if a["address"] == k["address"]), None)
         if not pid or not a or not agent_running(k):
             continue
@@ -218,7 +223,9 @@ def _start(path, cwd=None):
                     said = _words((o.get("message") or {}).get("content"))
                 elif o.get("type") == "response_item" and p.get("role") == "user":
                     w = _words(p.get("content"))
-                    if not w.lstrip().startswith("<"):  # not Codex's own <environment_context> or instructions
+                    # not Codex's own <environment_context> or instructions; fork: (Codex task wrongly shown gone) nor
+                    # the folder's AGENTS.md, which it gives as the person's first message
+                    if not w.lstrip().startswith(("<", "# AGENTS.md instructions")):
                         at, said = at or _ms(o.get("timestamp")), w
                 if said:
                     break

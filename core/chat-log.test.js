@@ -353,7 +353,7 @@ test("odd characters and quotes in a suggestion come through as written; a repea
 // GitHub #1201: a Codex process holds its approval reviewer's ("guardian") and its spawned helpers' rollouts open
 // beside its own; the chat must show its own, whichever the process opened first.
 import { FIND } from "./chat-log.js";
-import { mkdirSync, chmodSync } from "node:fs";
+import { mkdirSync, chmodSync, existsSync } from "node:fs";
 const meta = (id, source) => JSON.stringify({ timestamp: "2026-11-21T10:00:00.000Z", type: "session_meta",
   payload: { id, timestamp: "2026-11-21T10:00:00.000Z", cwd: "/w", originator: "codex-tui", source } }) + "\n";
 function rollouts() {
@@ -382,6 +382,34 @@ test("FIND: a Codex process's own rollout, never its guardian's or a helper's (#
   await p.stdout.getReader().read();
   try { expect(await find(p.pid)).toBe(""); } finally { p.kill(); }
   rmSync(r.dir, { recursive: true });
+});
+
+// fork: (Codex task wrongly shown gone) Codex 0.179 closes its process (PR_SET_DUMPABLE off): its open files can't be
+// read, but the lock it holds for each thread it writes is listed for everyone.
+test("FIND: a closed Codex process's own rollout, by the lock it holds (Linux)", async () => {
+  if (!existsSync("/proc/locks") || process.getuid?.() === 0) return;
+  const home = mkdtempSync(join(tmpdir(), "chat-closed-")), day = join(home, ".codex/sessions/2026/12/22"), locks = join(home, ".codex/thread-writer-locks");
+  mkdirSync(day, { recursive: true });
+  mkdirSync(locks);
+  const id = (n) => `01a2a052-ace7-7272-818e-00000000000${n}`;
+  const at = (n, source) => { const f = join(day, `rollout-2026-12-22T19-35-0${n}-${id(n)}.jsonl`); writeFileSync(f, meta(id(n), source)); writeFileSync(join(locks, id(n) + ".lock"), ""); return f; };
+  at(1, { subagent: { other: "guardian" } });
+  const own = at(2, "cli");
+  at(3, "cli"); // another Codex's in the same folder: its lock isn't this one's
+  const code = `import ctypes,fcntl,sys,time
+fs=[open(p) for p in sys.argv[1:]]
+[fcntl.flock(f,fcntl.LOCK_EX) for f in fs]
+ctypes.CDLL(None).prctl(4,0,0,0,0)
+print(1,flush=True)
+time.sleep(30)`;
+  const p = Bun.spawn(["python3", "-c", code, join(locks, id(1) + ".lock"), join(locks, id(2) + ".lock")], { stdout: "pipe" });
+  await p.stdout.getReader().read();
+  const look = async (home) => (await new Response(Bun.spawn(["env", `HOME=${home}`, "sh", "-c", FIND, "chat", "codex", String(p.pid)], { stdout: "pipe", stderr: "ignore" }).stdout).text()).trim();
+  try {
+    expect(await look(home)).toBe(own);
+    expect(await look(join(home, "none"))).toBe(""); // no locks to go by (an older Codex): nothing, never a guess
+  } finally { p.kill(); }
+  rmSync(home, { recursive: true });
 });
 
 test("FIND: the same through lsof, as on macOS (#1201)", async () => {

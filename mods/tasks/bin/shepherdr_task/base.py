@@ -451,7 +451,8 @@ def hc_json(*args):
     is no turn."""
     d = _hc_raw(*args)
     if args[:1] == ("get",):
-        return rest_record(d)
+        from .foreground import filled  # fork: (Codex task wrongly shown gone) hc gives a closed Codex no foreground
+        return filled(rest_record(d))
     if args[:1] == ("ls",):
         return _rest_list(d)
     return d

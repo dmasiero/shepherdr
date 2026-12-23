@@ -1186,6 +1186,11 @@ def cmd_track(args):
         if not k or k.get("state") != "live":
             return ended(now())
         if not agent_running(k):
+            # fork: (Codex task wrongly shown gone) with nothing in front known, "not known" is no end: only a shell seen is
+            if not (k.get("foreground") or {}).get("name") and not k.get("agent"):
+                shell_since = None
+                time.sleep(5)
+                continue
             shell_since = shell_since or time.time()
             if time.time() - shell_since > 60:
                 return ended(int(shell_since * 1000))
