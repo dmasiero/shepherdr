@@ -294,6 +294,8 @@ export function App() {
               </nav>
             </>
           )}
+          {/* fork: (Dialog behind Momentum) plugins' windows: under Search and every dialog, in the order Escape closes them */}
+          {registry.windows.map((V, i) => <V key={i} />)}
           {ui.settings && (
             <>
               <div className="scrim" onClick={() => setUI({ settings: null })} />

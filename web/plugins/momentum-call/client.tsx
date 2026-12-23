@@ -304,7 +304,7 @@ function CallView() {
   )
 }
 
-/** a phone's whole screen, under the app's own dialogs and toasts */
+/** fork: (Dialog behind Momentum) a phone's whole screen: one of the shell's `windows`, so under its dialogs and toasts */
 function Full() {
   const on = useUI((u) => u.mcall && u.phone)
   const snap = useSnap()
@@ -315,7 +315,7 @@ export default definePlugin({
   name: 'momentum-call',
   setup(reg) {
     reg.middle.push({ when: (ui) => ui.mcall && !ui.phone, View: CallView })
-    reg.overlays.push(Full)
+    reg.windows.push(Full)
     reg.commands.push({ id: 'momentum.call.start', get title() { return going() ? 'Continue your Alignment Call' : 'Start an Alignment Call' }, area: 'Voice', icon: 'mic', words: 'momentum alignment call focus direction talk record', run: open })
     // from Everything's own menu too: the round button beside its box stays the one-tap voice call
     reg.spaceMenu.push({ order: 5, rows: (place, head) => { const s = getState().snap; return s && ((head && isEverything(s, place.id)) || isMomentum(s, place.id)) ? [{ icon: 'mic', label: going() ? 'Continue your Alignment Call' : 'Alignment Call', run: open }] : [] } })

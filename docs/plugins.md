@@ -127,7 +127,9 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 | `messageQuick` | First in the quick bar a tap or a mouse over a message shows (add a reaction) |
 | `chatCards`, `chatTail`, `chatBody` | Cards put in a chat from a task's status, what follows the messages, what takes the chat's place |
 | `aboveBox`, `boxButtons`, `drawer` | Above the message box, inside its bar, and under the column |
-| `sideHead`, `middle`, `overlays`, `topBars` | The list's top row, the whole middle column, whole-screen layers, thin lines at the top |
+| `sideHead`, `middle`, `topBars` | The list's top row, the whole middle column, thin lines at the top |
+| `windows` | A plugin's own window or whole screen, drawn under the menus and dialogs opened from it (Momentum's memory, the Alignment Call on a phone) |
+| `overlays` | Over everything but the toasts, dialogs too: mostly plugins that draw nothing. A window goes in `windows` |
 | `phoneBar` | First in the top bar of a phone's Tasks, Artifacts, Files and Changes (an open task, file or artifact has none) |
 | `settings` | Sections of the settings window, for everything, a space, or both; `after` names the page it sits right after |
 | `commands` | What the palette lists and the shortcuts run: each with its default keys ([shortcuts.md](shortcuts.md)) |

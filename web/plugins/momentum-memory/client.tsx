@@ -433,7 +433,7 @@ const show = (view: 'memory' | 'run', run: string | null = null) => setUI({ mome
 export default definePlugin({
   name: 'momentum-memory',
   setup(reg) {
-    reg.overlays.push(Window)
+    reg.windows.push(Window) // under the dialogs it opens
     reg.commands.push(
       { id: 'momentum.memory.open', title: "Momentum's memory", area: 'Go to', icon: 'layers', words: 'focus focuses big picture alignment priorities', run: () => show('memory') },
       { id: 'momentum.run.open', title: "Momentum's last run", area: 'Go to', icon: 'doc', words: 'report morning housekeeper while away', run: (id) => show('run', id ?? null) },

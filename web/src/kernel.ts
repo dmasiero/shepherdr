@@ -168,7 +168,10 @@ export interface Registry {
   phoneBar: { order: number; View: FC }[]
   /** takes the whole middle column (an artifact expanded to the middle) */
   middle: { when: (ui: UI) => boolean; View: FC }[]
-  /** whole-screen layers */
+  /** fork: (Dialog behind Momentum) a plugin's own window or whole screen (its scrim too), drawn like Settings: under every
+   *  menu, dialog and confirmation, which can be opened from it */
+  windows: FC[]
+  /** over everything in the app but the toasts: what draws nothing (alerts, the call's place), or must cover the dialogs too */
   overlays: FC[]
   /** thin lines at the very top (the link is gone) */
   topBars: FC[]
@@ -185,7 +188,7 @@ export interface Registry {
 export const registry: Registry = {
   views: {},
   header: [], taskHeader: [], panes: [], bar: [], spaceMenu: [], taskMenu: [], messageParts: [], messageEdge: [], messageQuick: [],
-  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxButtons: [], drawer: [], sideHead: [], phoneBar: [], overlays: [], topBars: [], settings: [],
+  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxButtons: [], drawer: [], sideHead: [], phoneBar: [], windows: [], overlays: [], topBars: [], settings: [],
   keys: [], commands: [], voiceWake: null, middle: [],
 }
 
