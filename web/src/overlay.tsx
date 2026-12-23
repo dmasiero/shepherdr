@@ -24,6 +24,8 @@ interface Layer {
   within?: Element | null
   render: (close: () => void) => ReactNode
   onClose?: () => void
+  /** fork: (Dialog behind Momentum) what had the keyboard as a dialog opened: it goes back there */
+  from?: Element | null
 }
 
 let layers: Layer[] = []
@@ -78,9 +80,11 @@ export function openMenu(anchor: Element | null, rows: MenuRow[] | ((close: () =
 
 /** Open a dialog: 400 px on a desktop (560 px `wide`), a sheet on a phone. Returns its close. */
 export function openDialog(render: (close: () => void) => ReactNode, opts: { wide?: boolean; bare?: boolean; view?: boolean; label?: string; onClose?: () => void } = {}): () => void {
+  // fork: (Dialog behind Momentum) from a menu: the button that opened the menu, as its row goes away
+  const from = layers.findLast((x) => x.kind === 'menu')?.anchor ?? (typeof document === 'undefined' ? null : document.activeElement)
   for (const l of layers.filter((x) => x.kind === 'menu')) close(l.id)
   const id = seq++
-  layers = [...layers, { id, kind: 'dialog', render, ...opts }]
+  layers = [...layers, { id, kind: 'dialog', render, from, ...opts }]
   emit()
   return () => close(id)
 }
@@ -230,7 +234,7 @@ export const escapeFirst = new Set<() => boolean>()
 
 /** the stack, drawn once by the shell */
 export function Layers() {
-  const all = useSyncExternalStore(subscribe, () => layers)
+  const all = useSyncExternalStore(subscribe, () => layers, () => layers)
   const phone = useUI((u) => u.phone)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -273,6 +277,20 @@ export function Layers() {
   )
 }
 
+/** fork: (Dialog behind Momentum) the keyboard back to what opened a dialog, else (that is gone, or off while it works) to
+ *  the window or page part it was in. Not when something else took it meanwhile, nor to a text field on a touch screen,
+ *  whose keyboard would come up. */
+export function focusBack(...to: (Element | null | undefined)[]) {
+  const now = document.activeElement
+  if (now && now !== document.body) return
+  for (const el of to as (HTMLElement | null | undefined)[]) {
+    if (!el?.isConnected || el === document.body) continue
+    if (el.matches('input, textarea, [contenteditable]') && matchMedia('(pointer:coarse)').matches) return
+    el.focus({ preventScroll: true })
+    if (document.activeElement === el) return
+  }
+}
+
 function Dialog({ layer, phone, children }: { layer: Layer; phone: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   // the keyboard starts inside it: its first field, else the dialog itself
@@ -281,6 +299,10 @@ function Dialog({ layer, phone, children }: { layer: Layer; phone: boolean; chil
     if (!el) return
     const first = el.querySelector<HTMLElement>('[data-autofocus], input:not([type=hidden]), textarea')
     ;(first ?? el).focus({ preventScroll: true })
+    // fork: (Dialog behind Momentum) and goes back where it was once the dialog is gone
+    const back = layer.from
+    const around = back?.parentElement?.closest('[tabindex]')
+    return () => focusBack(back, around)
   }, [])
   return (
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={layer.label} className={layer.view ? 'lbox in' : cx(phone ? 'pop sheet' : 'dlg', !phone && layer.wide && 'wide', phone && !layer.bare && 'form', 'in')}>
