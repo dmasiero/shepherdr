@@ -23,6 +23,9 @@ main() { while IFS= read -r r; do head -n 1 "$r" 2>/dev/null | grep -q '"source"
 kids() { procs | sort -n | awk -v r="$1" 'function walk(p,  c, m, j) { m = split(k[p], c, " "); for (j = 1; j <= m; j++) if (!(c[j] in s)) { s[c[j]] = 1; print c[j]; walk(c[j]) } } { k[$2] = k[$2] " " $1 } END { s[r] = 1; walk(r) }'; }
 # Claude Code's config folder of process $1 when it was given its own (CLAUDE_CONFIG_DIR), else nothing.
 cdir() { if [ -r "/proc/$1/environ" ]; then tr '\\000' '\\n' < "/proc/$1/environ" 2>/dev/null; elif [ ! -d /proc/self ]; then ps -wwE -o command= -p "$1" 2>/dev/null | tr ' ' '\\n'; fi | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1; }
+# fork: (Codex task wrongly shown gone) the rollouts of a Codex process closed to us: it holds the lock of each thread it
+# writes (~/.codex/thread-writer-locks/<thread id>.lock), and /proc/locks names every lock's process and file.
+locked() { d="$HOME/.codex"; ls -i "$d/thread-writer-locks" 2>/dev/null | awk -v p="$1" 'NR == FNR { if ($2 == "FLOCK" && $5 == p) { split($6, a, ":"); h[a[3]] = 1 } next } ($1 in h) && $2 ~ /^[0-9a-f-]+[.]lock$/ { sub(/[.]lock$/, "", $2); print $2 }' /proc/locks - 2>/dev/null | while IFS= read -r t; do for r in "$d"/sessions/*/*/*/rollout-*"$t".jsonl; do [ -f "$r" ] && echo "$r"; done; done; }
 for p in "$pid" $(kids "$pid"); do
   if [ "$kind" = claude ]; then
     c="$HOME/.claude"
@@ -36,6 +39,7 @@ for p in "$pid" $(kids "$pid"); do
   else
     if [ -d "/proc/$p/fd" ]; then
       f=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | grep '/rollout-.*\\.jsonl$' | main)
+      [ -n "$f" ] || [ -r "/proc/$p/fd" ] || f=$(locked "$p" | main) # fork
     else
       # On macOS herdr-core can run commands with no /usr/sbin on PATH.
       lsof=lsof

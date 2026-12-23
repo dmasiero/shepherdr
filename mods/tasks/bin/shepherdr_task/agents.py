@@ -71,7 +71,12 @@ def agent_running(k):
         # stays the shell running its launch command (fish -ic "claude …; exec fish -i") the whole
         # time. Only once it exec'ed its plain interactive shell has the agent exited.
         return runs_command(fg.get("argv"))
-    return bool(k.get("agent")) and k.get("agent") not in SHELLS
+    if k.get("agent"):
+        return k["agent"] not in SHELLS
+    # fork: (Codex task wrongly shown gone) nothing says what is in front: not known, never "exited". The terminal is
+    # live and its program told its status, which hc takes back once the shell is in front again.
+    st = k.get("status")
+    return k.get("state") == "live" and isinstance(st, dict) and bool(st.get("app"))
 
 
 # SHEP-324: what is in front of an agent's terminal, checked right before anything is typed into it. A terminal whose

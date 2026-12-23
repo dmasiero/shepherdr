@@ -2551,6 +2551,105 @@ class WrappedLaunchStaysAlive(unittest.TestCase):
         self.assertTrue(s.dirty)
 
 
+@unittest.skipUnless(os.path.exists("/proc/locks") and os.geteuid() != 0, "Linux's /proc, not as root")
+class ClosedCodex(unittest.TestCase):
+    """Codex task wrongly shown gone: Codex 0.179 closes its process to the others of its account (PR_SET_DUMPABLE off),
+    so hc, which can't read its folder, gives its terminal no foreground. A real closed process on a terminal of its
+    own stands in for it; hc's record is shaped as a throwaway core gave it."""
+
+    ID = "01a2a052-ace7-7272-818e-d11ad77d1e95"
+    CODE = ("import ctypes, fcntl, os, pty, sys, time\n"
+            "pid, fd = pty.fork()\n"
+            "if pid == 0:\n"
+            "    lock = open(sys.argv[1]); fcntl.flock(lock, fcntl.LOCK_EX)\n"
+            "    c = ctypes.CDLL(None); c.prctl(15, b'codex', 0, 0, 0); c.prctl(4, 0, 0, 0, 0)\n"
+            "    print('up', flush=True); time.sleep(60)\n"
+            "os.read(fd, 10); print(pid, flush=True); sys.stdin.read(); os.kill(pid, 9)\n")
+
+    def setUp(self):
+        import subprocess
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.agents as agents
+        import shepherdr_task.automations as au
+        import shepherdr_task.base as base
+        import shepherdr_task.foreground as foreground
+        import shepherdr_task.sessions as sessions
+        self.agents, self.au, self.base, self.foreground, self.sessions, self.mock = agents, au, base, foreground, sessions, mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = tmp.name
+        day, locks = os.path.join(self.home, ".codex/sessions/2026/12/22"), os.path.join(self.home, ".codex/thread-writer-locks")
+        os.makedirs(day)
+        os.makedirs(locks)
+        self.log = os.path.join(day, f"rollout-2026-12-22T19-35-02-{self.ID}.jsonl")
+        with open(self.log, "w") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {"id": self.ID, "source": "cli"}}) + "\n")
+        lock = os.path.join(locks, self.ID + ".lock")
+        open(lock, "w").close()
+        p = subprocess.Popen([sys.executable, "-c", self.CODE, lock], stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True)
+
+        def stop():
+            p.stdin.close()
+            p.wait()
+            p.stdout.close()
+        self.addCleanup(stop)
+        self.pid = int(p.stdout.readline())
+        for m in (mock.patch.object(sessions, "HOME", self.home), mock.patch.object(base, "_hc_raw", lambda *a: self.rec())):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def rec(self, **more):
+        return {"address": "t217", "state": "live", "pid": self.pid, "cwd": "/w", "status": {"app": "codex", "state": "working"},
+                "labels": {"shepherdr.agent": "codex", "shepherdr.task": "f#3"}, **more}
+
+    def test_it_is_seen_in_front_and_its_session_found(self):
+        with self.assertRaises(OSError):
+            os.listdir(f"/proc/{self.pid}/fd")   # closed, as Codex's is
+        k = self.base.hc_json("get", "t217")
+        self.assertEqual((k["foreground"]["pid"], k["foreground"]["name"]), (self.pid, "codex"))
+        self.assertTrue(self.agents.agent_running(k))
+        self.assertEqual(self.agents.front(k), "agent")
+        self.assertEqual(self.sessions.session_of(self.pid), (self.ID, self.log))
+
+    def test_a_wrong_end_heals_with_its_session(self):
+        task = {"id": 3, "title": "Fix", "state": "running", "agents": [{"address": "t217", "agent": "codex", "at": 1_000, "ended": 1_209}]}
+        self.sessions.refresh_sessions(Store([task]), task, [{"address": "t217", "state": "live"}])
+        self.assertEqual(task["agents"][0], {"address": "t217", "agent": "codex", "at": 1_000, "session": self.ID, "log": self.log})
+
+    def test_hcs_own_word_wins_and_others_are_left_alone(self):
+        shell = self.rec(foreground={"name": "bash", "argv": ["bash", "-i"], "pid": 5})
+        self.assertIs(self.foreground.filled(shell), shell)     # it exited to its shell: hc says so
+        self.assertFalse(self.agents.agent_running(shell))
+        for k in (None, self.rec(state="finished"), self.rec(address="vm/t217"), self.rec(pid=None)):
+            self.assertIs(self.foreground.filled(k), k)
+
+    def test_not_known_is_never_ended(self):
+        """Not even the system says who is in front: its status counts, and the watcher ends nothing."""
+        running = self.agents.agent_running
+        self.assertTrue(running(self.rec()))
+        self.assertFalse(running(self.rec(status=None)))
+        self.assertFalse(running(self.rec(state="finished")))
+        task = {"id": 3, "title": "Fix", "state": "running", "agents": [{"address": "t217", "agent": "codex", "at": 1_000}]}
+        clock, unknown = [1.0], self.rec(status=None)
+        seq = iter([unknown] * 60 + [None])
+        with self.mock.patch.object(self.au, "hc_json", lambda *a: next(seq)), self.mock.patch.object(self.au, "Store", lambda loc: Store([task])), \
+                self.mock.patch.object(self.au, "locate", lambda f: {"folder": f}), self.mock.patch.object(self.au, "now", lambda: int(clock[0] * 1000)), \
+                self.mock.patch.object(self.au.time, "time", lambda: clock[0]), \
+                self.mock.patch.object(self.au.time, "sleep", lambda n: clock.__setitem__(0, clock[0] + n)):
+            class A:
+                id, address, folder = "3", "t217", "/f"
+            self.au.cmd_track(A())
+        self.assertEqual(task["agents"][0]["ended"], 301_000)   # only once its terminal was gone, 5 minutes on
+
+    def test_a_codex_log_is_told_by_its_brief_not_by_agents_md(self):
+        with open(self.log, "a") as f:
+            for text in ("# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>", "Your task X-3"):
+                f.write(json.dumps({"timestamp": "2026-12-23T00:35:04.000Z", "type": "response_item", "payload": {
+                    "type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}) + "\n")
+        self.assertEqual(self.sessions._start(self.log)[1], "Your task X-3")
+
+
 class WorkersOwnHelpers(OwnBackgroundWork):
     """SHEP-54: a worker runs its review as an hc child (shepherdr.task, shepherdr.role=reviewer, its
     terminal the parent). Never one of the task's agents (no second worker, nothing it says counts as

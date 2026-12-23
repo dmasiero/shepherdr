@@ -872,6 +872,10 @@ def stopped_pass(report):
                     continue
                 mine = [detail(k) for k in live_agents(s.key(t))]
                 running = [k for k in mine if agent_running(k)]
+                # fork: (Codex task wrongly shown gone) one marked ended while it runs heals here, at work or not
+                wrong = {a.get("address") for a in t.get("agents") or [] if a.get("ended")}
+                if any(k["address"] in wrong for k in running):
+                    refresh_sessions(s, t, [k for k in running if k["address"] in wrong])
                 # SHEP-189: a running task whose agents were all running and now are not has gone
                 # "stopped". Logged once at the moment it happens: which terminals, what Herdr saw.
                 up = any((k.get("labels") or {}).get("shepherdr.role") != "reviewer" for k in running)
