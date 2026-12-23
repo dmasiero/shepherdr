@@ -51,6 +51,7 @@ export const NOT_DATA: Record<string, string> = {
   "api:voice": "the call itself",
   "api:push": "this device's own notification subscription",
   "api:paths": "the @~/ picker's file names above the message box (fork: SHEP-50)",
+  "action:held-state": "what became of a message still shown as waiting, for its own row: the chat says it (fork: Fix message stuck on Queued)",
   "action:earlier": "a chat's older messages: look chat reads further back itself",
   "action:catalog": "the picker's lists (a machine's agents and their models): look data's models has the same menus",
   "action:voice-check": "Settings › Voice's test of the ElevenLabs key: a call that is on already proves it works",
