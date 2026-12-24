@@ -86,6 +86,12 @@ scripts/lab-check on                 # look every 2 minutes by itself (a systemd
   reaches only the npm registry (and public DNS). It is a container: it shares the machine's kernel.
 - **Where things are.** Logs, results and its byre home: `~/.local/state/shepherdr-lab-check` (`LAB_CHECK_HOME`). byre:
   `~/scratch-byre/bin/byre` (`LAB_CHECK_BYRE`). The timer's log: `journalctl --user -u shepherdr-lab-check`.
+- **Its tools.** `on` writes where python3, gh, git, docker and bash are, by paths that survive a system update (on NixOS the
+  profile's links, never /nix/store), and says so when a tool has only a store path. **A timer from before 2026-12-24 needs
+  `scripts/lab-check on` once more** to get those paths and the next point.
+- **When the checker itself can't work** (gh missing or signed out, no GitHub) for 5 runs in a row, Shepherdr says so once in an
+  alert, and again only after it has worked in between. A Ready task whose base requires the check says "Its checks can't
+  start" and why on its card. A check that never came for 20 minutes is said there too, never shown as running.
 - **An upstream sync** that changes a step in `check.yml` conflicts there: make the change in `scripts/check.sh`.
 
 ## Looking at the app

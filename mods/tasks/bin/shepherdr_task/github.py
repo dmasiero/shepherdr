@@ -681,7 +681,7 @@ def checks_state(v, missing=False):
     word = lambda c: (c.get("conclusion") or c.get("state") or "").upper()
     if any(word(c) in BAD for c in rows):
         return "failed"
-    if pr_pending(v) or missing:
+    if pr_pending(v) or (missing and missing != "never"):  # fork: ones that never started don't run (labcheck.py)
         return "running"
     if rows and all(word(c) in ("SUCCESS", "NEUTRAL", "SKIPPED") for c in rows):
         return "passed"

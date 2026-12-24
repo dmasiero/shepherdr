@@ -19,7 +19,7 @@ from .provider import provider_cut, provider_error
 from .sessions import find_lost_logs, refresh_sessions
 from . import github as github_mod, ghnews as ghnews_mod
 from .github import (base_tip_ref, left_behind, merged_since, remote_of, since_landed)  # fork: upstream #1738
-from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, checks_state, collision, collision_reason, collision_words, CHECKS_NEVER, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
+from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, checks_state, collision, collision_reason, collision_words, CHECKS_NEVER, CHECKS_RUNNING, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
                      pr_view, pr_wait, queue_dropped_why, released, queue_entry, queue_merge, queue_refusal, unqueue, tidy_done, tidy_due, update_main, watch_main)
 from .launch import default_space
 from .store import locate, read_list, Store, store_files
@@ -30,6 +30,7 @@ from .output import progress_clock, say
 from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
 from . import stack
 from . import gitea  # fork: Gitea pull requests (gitea.py)
+from . import labcheck  # fork: the check that runs on our own machine (labcheck.py)
 from .news import news_pass
 from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
 from .systemic import dropped, systemic_pass
@@ -200,6 +201,10 @@ def facts(s, t, report):
         since, expect = checks_since(s, t, v), expected_checks(s, t, v.get("headRefOid"))
         # #1044, #1018: no checks yet (at its newest commit) while some will come is never "all passed".
         missing = checks_missing(v, since, expect)
+        # fork: this machine's checker can't work: none will come, however long it waits
+        blocked = v.get("mergeStateStatus") == "BLOCKED" and not needs_approval(v)   # its base requires one
+        lab = labcheck.trouble(pr.get("repo")) if missing and blocked else None
+        missing = "never" if lab else missing
         # SHEP-348: the mark on its row (running, failed, passed)
         word = checks_state(v, missing)
         if word != pr.get("checks"):
@@ -207,12 +212,18 @@ def facts(s, t, report):
                 pr["checks"] = word
             else:
                 pr.pop("checks", None)
+        # fork: why none came, on its card whatever the merge setting
+        if missing == "never":
+            pr["no_checks"] = f"{labcheck.CANT_START}{lab['why']}" if lab else CHECKS_NEVER
+        else:
+            pr.pop("no_checks", None)
         t["_pr_fresh"] = not problem and not pr_pending(v) and not needs_approval(v) and not missing
         # Ready only once its checks are done and GitHub knows it can merge (SHEP-175): Working till then.
         if (v.get("mergeable") or "").upper() == "MERGEABLE" and v.get("headRefOid"):
             pr["mergeable_head"] = v["headRefOid"]  # #1151: its later brief UNKNOWNs are no wait
         if t["state"] == "ready":
             wait = pr_wait(v, since, expect, pr.get("mergeable_head"))
+            wait = None if lab and wait == CHECKS_RUNNING else wait  # fork: nothing runs: it needs the person
             if wait != pr.get("wait"):
                 if wait:
                     pr["wait"] = wait
@@ -262,14 +273,14 @@ def facts(s, t, report):
                 report["attention"].append(t["id"])
             elif t.get("attention", "").startswith(("Checks failing", "It conflicts", "The pull request was closed", MERGE_FAILED, BEHIND,
                                                     gitea.MERGE_FAILED)) \
-                    or (t.get("attention") == CHECKS_NEVER and missing != "never"):  # fork: or Gitea's failed merge
+                    or (t.get("attention", "").startswith((CHECKS_NEVER, labcheck.CANT_START)) and missing != "never"):  # fork: or Gitea's failed merge, or the lab check's
                 t.pop("attention")
                 t.pop("attention_head", None)
                 t.pop("merge_failed", None)
                 t.pop("merge_failed_at", None)
         if t["state"] == "ready" and t.get("auto_merge") and missing == "never" and not t.get("attention"):
             # Checks that should have started never did: it doesn't merge by itself (the person's Accept still can).
-            t["attention"], t["attention_at"] = CHECKS_NEVER, now()
+            t["attention"], t["attention_at"] = pr["no_checks"], now()  # fork: why, when it's known here
             report["attention"].append(t["id"])
     elif merged_here(s, t) and not at_work(s, t) and not t.get("kept_open"):
         # #989: reopened after its work merged (kept_open, until its agent says ready): its fix goes on.

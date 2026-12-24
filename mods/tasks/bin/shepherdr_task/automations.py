@@ -31,6 +31,7 @@ from .commands import begin
 from .news import news_pass
 from .tick import end_done_pass, lost_logs_pass, memory_guard, stopped_pass, tick_store
 from .machines import machines_pass
+from . import labcheck  # fork: the check that runs on our own machine (labcheck.py)
 from .takeover import cli_check_pass
 
 
@@ -1073,6 +1074,10 @@ def one_pass(report):
             memory_guard(report)
         except Exception as e:  # never stops the scheduler
             print(f"{time.strftime('%H:%M:%S')} ending done agents: {e}", flush=True)
+        try:
+            labcheck.tell_pass(report)  # fork: a checker that can't work is said once
+        except Exception as e:  # never stops the scheduler
+            print(f"{time.strftime('%H:%M:%S')} lab check: {e}", flush=True)
         try:
             lost_logs_pass(report)
         except Exception as e:  # never stops the scheduler

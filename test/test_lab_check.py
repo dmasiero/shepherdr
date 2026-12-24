@@ -374,7 +374,7 @@ class ByItself(Case):
     def test_on_and_off_write_only_its_own_units(self):
         calls, config = [], os.path.join(self.home, "config")
         self.patch(self.m.subprocess, "run", lambda argv, **k: calls.append(argv))
-        self.patch(self.m.shutil, "which", lambda t: f"/tools/{t}")
+        self.patch(self.m, "lasting", lambda t: f"/tools/{t}")
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": config}):
             self.assertEqual(self.m.switch(True), 0)
             units = os.path.join(config, "systemd", "user")
@@ -385,6 +385,93 @@ class ByItself(Case):
             self.assertEqual(calls[-1], ["systemctl", "--user", "enable", "--now", "shepherdr-lab-check.timer"])
             self.assertEqual(self.m.switch(False), 0)
             self.assertEqual(os.listdir(units), [])
+
+
+class SurvivesAnUpdate(Case):
+    """nextgate, 2026-12-24: the unit named gh's store path, an update cleaned it up, and every run failed unseen."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = tempfile.mkdtemp(prefix="lab-nix-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.words = []
+        self.patch(self.m, "say", self.words.append)
+        self.patch(self.m, "STORE", os.path.join(self.root, "store") + "/")
+        self.patch(self.m, "NIXOS", os.path.join(self.root, "NIXOS"))
+        self.profile, self.system = os.path.join(self.root, "profile"), os.path.join(self.root, "system")
+        self.patch(self.m, "profiles", lambda: [self.profile, self.system])
+        self.patch(self.m.subprocess, "run", lambda argv, **k: None)
+
+    def tool(self, folder, name):
+        path = os.path.join(self.root, folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(path, 0o755)
+        return os.path.dirname(path)
+
+    def unit(self, *path):
+        config = os.path.join(self.root, "config")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": config, "PATH": ":".join(path)}):
+            self.assertEqual(self.m.switch(True), 0)
+        with open(os.path.join(config, "systemd", "user", "shepherdr-lab-check.service")) as f:
+            return f.read()
+
+    def nixos(self):
+        with open(os.path.join(self.root, "NIXOS"), "w"):
+            pass
+
+    def test_a_dev_shells_store_paths_stay_out_of_the_unit(self):
+        self.nixos()
+        shell = [self.tool(f"store/{t}-1", t) for t in ("python3", "gh", "git")]
+        for t in ("python3", "gh", "git"):
+            self.tool("profile", t)
+        for t in ("docker", "bash"):
+            self.tool("system", t)
+        text = self.unit(*shell, self.system)
+        self.assertNotIn(self.m.STORE, text)
+        self.assertIn(f"ExecStart={self.profile}/python3 ", text)
+        self.assertIn(f"Environment=PATH={self.profile}:{self.system}:/usr/bin:/bin\n", text)
+        self.assertEqual(len(self.words), 1)
+
+    def test_a_tool_that_is_only_in_the_store_is_said(self):
+        self.nixos()
+        gh = self.tool("store/gh-2.105.0", "gh")
+        self.tool("profile", "python3")
+        self.assertIn(gh, self.unit(gh))
+        self.assertIn(f"gh is here only as {gh}/gh", self.words[0])
+
+    def test_elsewhere_the_paths_own_order_holds(self):
+        own = [self.tool("usr", t) for t in ("python3", "gh", "git")][0]
+        self.tool("profile", "gh")
+        text = self.unit(own)
+        self.assertIn(f"ExecStart={own}/python3 ", text)
+        self.assertIn(f"Environment=PATH={own}:/usr/bin:/bin\n", text)
+
+    def health(self):
+        return self.m.read_json(os.path.join(self.home, "health.json"))
+
+    def test_the_timers_runs_keep_how_they_went(self):
+        def broken(argv):
+            raise self.m.Lab("gh is missing")
+        with mock.patch.object(self.m.signal, "signal"):
+            with mock.patch.object(self.m, "as_main_has_it", broken):
+                self.assertEqual(self.m.main(["poll"]), 2)
+                self.assertEqual(self.health(), {})   # by hand: said there
+                with mock.patch.dict(os.environ, {"LAB_CHECK_TIMER": "1"}):
+                    self.m.main(["poll"])
+                    since = self.health()["since"]
+                    self.m.main(["poll"])
+            h = self.health()
+            self.assertEqual((h["why"], h["failed"], h["since"], h["repo"]), ("gh is missing", 2, since, self.repo))
+            self.github["pulls?"] = []
+            with mock.patch.dict(os.environ, {"LAB_CHECK_TIMER": "1"}), mock.patch.object(self.m, "as_main_has_it", lambda argv: None), \
+                    mock.patch.object(self.m, "due", lambda seen: []):
+                self.assertEqual(self.m.main(["poll"]), 0)
+        self.assertNotIn("why", self.health())
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": os.path.join(self.root, "config")}):
+            self.m.switch(False)
+        self.assertEqual(self.health(), {})
 
 
 class OneListOfSteps(unittest.TestCase):
@@ -446,6 +533,44 @@ class ShepherdrReadsIt(unittest.TestCase):
         self.assertIn(os.path.join(self.home, "logs", f"{A}.log"), said)
         self.assertLess(len(said), 3500)
         self.assertIsNone(self.labcheck.lines_for("../" + A))
+
+    def health(self, **h):
+        with open(os.path.join(self.home, "health.json"), "w") as f:
+            json.dump({"repo": "o/r", **h}, f)
+
+    def test_the_person_is_told_once_until_it_worked_again(self):
+        lab, labels, held = self.labcheck, [], {}
+
+        def run(argv):
+            labels.append(argv[3])
+            held["shepherdr.alert"] = argv[3].partition("=")[2]
+            return mock.Mock(returncode=0)
+        with mock.patch.object(lab, "TOLD", os.path.join(self.home, "told.json")), mock.patch.object(lab, "run", run), \
+                mock.patch.object(lab, "hc_json", lambda *a: {"state": "live", "labels": held}):
+            lab.tell_pass({})
+            self.health(why="gh is missing", failed=lab.FEW_RUNS - 1, since=1)
+            lab.tell_pass({})
+            self.assertEqual(labels, [])   # GitHub or the network may blink
+            for n in range(3):
+                self.health(why="gh is missing", failed=lab.FEW_RUNS + n, since=1)
+                lab.tell_pass({})
+            self.assertEqual(len(labels), 1)
+            self.assertIn("gh is missing", json.loads(held["shepherdr.alert"])["body"])
+            self.health(ok=2)
+            lab.tell_pass({})
+            self.assertEqual((labels[1:], held["shepherdr.alert"]), (["shepherdr.alert="], ""))
+            self.health(why="gh is missing", failed=lab.FEW_RUNS, since=3)
+            lab.tell_pass({})
+            self.assertEqual(len(labels), 3)
+            held["shepherdr.alert"] = json.dumps({"id": "an agent's"})
+            self.health(ok=4)
+            lab.tell_pass({})
+            self.assertEqual(len(labels), 3)   # not ours to take off
+
+    def test_only_its_own_repo_has_that_trouble(self):
+        self.health(why="gh is missing", failed=9, since=1)
+        self.assertEqual(self.labcheck.trouble("O/R")["why"], "gh is missing")
+        self.assertIsNone(self.labcheck.trouble("o/other"))
 
     def test_main_going_red(self):
         def answer(*shas):

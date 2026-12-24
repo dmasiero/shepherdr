@@ -2,6 +2,7 @@ import { expect, mock, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
+import { taskLine } from '@shared/view.ts'
 
 // #1560 (13): the details an agent writes with ready (what changed, how it was checked) show on the review card,
 // folded under its summary, as agents are told they do.
@@ -33,4 +34,11 @@ test('an older summary too long to read at a glance keeps its first sentence up 
   const html = card({ summary: long })
   expect(text(html)).toContain('Login works again.')
   expect(text(html)).toContain('Details')
+})
+
+// fork: (Lab check survives updates)
+test('checks that never came: the card says why', () => {
+  const why = "Its checks can't start: gh is missing"
+  expect(card({ pr: { number: 7, url: 'https://github.com/o/r/pull/7', noChecks: why } }).replace(/&#x27;/g, "'")).toContain(why)
+  expect(taskLine({ ...ready, status: 'need', state: 'need', pr: { number: 7, url: '', noChecks: why } } as Task)).toBe(why)
 })
