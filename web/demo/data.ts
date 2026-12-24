@@ -305,6 +305,17 @@ const LONG_BRIEF = [
 ].join('\n')
 
 // fork: (Question card shows the message it refers to) as messageAbove reads it back from a Claude Code screen
+// fork: (Wrap drafts in the chat) a message to copy: whole paragraphs on one line each, and long links
+const BIKE_DRAFT = [
+  'Hi Robin,', '',
+  "I looked at three bikes for Kim. All of them fit someone about 5'4\", and each shop lets you ride one before you pay.", '',
+  'Good start, about $480: the Alder 2. Simple, light, and easy to fix at home.',
+  'https://bikes.example.com/product/481516/alder-2-city-bike-step-through-small-frame-green', '',
+  'Best value, about $700: the Birch 5. Better brakes, and it will stay good for years.',
+  'https://bikes.example.com/product/481523/birch-5-city-bike-hydraulic-brakes-small-frame-blue', '',
+  "That's just the bike. If she doesn't have them already, add $80-120 for a helmet, a lock and lights.", '',
+  'Sam',
+].join('\n')
 const DEMO_DRAFT = [
   'Order 1042: Dana bought the walnut desk lamp on 14 November, so she is inside the 30-day window and the lamp is unused.',
   '',
@@ -444,7 +455,10 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     chat('NOTES-6/worker', [a("Dana's refund email is in. Checking her order first.", { at: NOW - 6 * min }), did(NOW - 5 * min, [['run', 'Run grep order-1042 orders.csv', ''], ['read', 'Read refund-policy.md', '']], 'Ran 1 command · read 1 file'),
       a(DEMO_DRAFT, { at: NOW - 3 * min - 1, fromScreen: {} }),
       { ...ask('q-refund', 'Should I send the draft reply shown above to Dana?', undefined, ['Send it', 'Change it first', "Hold, I'll call"], { other: true }), at: NOW - 3 * min }], opus),
-    chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.')], opus),
+    // fork: (Wrap drafts in the chat) a draft to copy, beside a command, real code and a table
+    chat('NOTES-4/worker', [a('I read the three quotes in your notes folder and wrote up a comparison.'),
+      a(`Here is the message for Robin:\n\n\`\`\`\n${BIKE_DRAFT}\n\`\`\`\n\nThe prices are from today.`),
+      a(`To see the list yourself:\n\n\`\`\`\ncd ~/notes/bikes && bun run list --sort price --under 1500 --size small --near "Main Street"\n\`\`\`\n\nIt sorts them like this:\n\n\`\`\`ts\nexport const byPrice = (bikes: Bike[]) =>\n  bikes.filter((b) => b.price < 1500 && b.sizes.includes('small')).sort((a, b) => a.price - b.price)\n\`\`\`\n\nand prints:\n\n\`\`\`\nBIKE       PRICE   SHOP           IN STOCK\nAlder 2    $480    Main Street    yes\nBirch 5    $700    Main Street    yes\nCedar 9    $1,350  Harbour Road   Friday\n\`\`\``)], opus),
     // fork: (Previews show in the chat) a picture and a PDF above the question about them, read from its terminal
     chat('NOTES-7/worker', [a('Making the pickup sign for the front door.', { at: NOW - 4 * min }), did(NOW - 3 * min, [['run', 'Run chrome --print-to-pdf sign.html', '']], 'Ran 1 command'),
       a("Here's the sign as it will print, one Letter page:", { at: NOW - 2 * min - 3, fromScreen: {} }),

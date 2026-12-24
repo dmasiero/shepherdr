@@ -6,6 +6,7 @@ import DOMPurify from 'dompurify'
 import { marked, type MarkedExtension } from 'marked'
 import { useMemo, type MouseEvent, type ReactNode } from 'react'
 import { copyText } from '@client/copy.ts'
+import { lookOf } from './block-look.ts' // fork: (Wrap drafts in the chat)
 import { IC } from '@client/icons.ts'
 import { go, notice, openTask, useSnap } from '@client/kernel.ts'
 import type { Message, Snapshot } from '@shared/types.ts'
@@ -40,7 +41,9 @@ export function toHtml(text: string, link?: (a: HTMLAnchorElement, kind: 'space'
   for (const pre of root.querySelectorAll('pre')) {
     // the design system's code block: the code, and a copy button at its right
     const box = document.createElement('div')
-    box.className = 'code block'
+    // fork: (Wrap drafts in the chat) a draft reads like a message, its lines wrapped: block-look.ts tells it from code
+    const look = lookOf(pre.textContent ?? '', pre.querySelector('code')?.className.match(/language-(\S+)/)?.[1])
+    box.className = look === 'code' ? 'code block' : `code block ${look}`
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = 'ib'
@@ -98,11 +101,13 @@ const escMd = (t: string) => t.replace(/[\\\[\]]/g, (c) => `\\${c}`)
 export function linked(text: string, snap: Snapshot | null, mentions: Message['mentions'] = [], place?: string): string {
   if (!snap) return text
   const spaces = new Map(spacesOf(snap).map((p) => [p.name.toLowerCase(), p.id]))
-  // outside code spans and blocks only
+  // outside code spans and blocks only; fork: (Wrap drafts in the chat) a block by its own fence (```` or ~~~ too), so
+  // what its Copy button gives is what was written
   return text
-    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .split(/(^[ \t>]*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[\s\S]*?)??(?:\n[ \t>]*\2[`~]*[ \t]*$|$(?![\s\S]))|```[\s\S]*?```|`[^`\n]*`)/m)
     .map((part, i) => {
-      if (i % 2) return part
+      if (i % 3 === 2) return '' // the fence's own signs, already in the block
+      if (i % 3) return part
       return part
         .replace(/\[#([^\]\n]+)\]\(space:([^)\s]+)\)/g, (_, name: string, target: string) => `[#${escMd(name)}](#space=${encodeURIComponent(target)})`)
         .replace(/\[@([^\]\n]+)\]\(task:([^)\s]+)\)/g, (_, words: string, target: string) => {

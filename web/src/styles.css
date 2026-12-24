@@ -49,6 +49,10 @@ div.b[data-menu]{cursor:pointer}
 .md pre code{padding:0;background:none;cursor:text}
 .md .code.block{align-items:flex-start;padding:8px 4px 8px 12px}
 .md .code.block .ib[data-copied]{color:var(--green)}
+/* fork: (Wrap drafts in the chat) a draft in a block reads like a message: the chat's own font, lines wrapped, links too.
+   One that may be code (plain) stays monospace and wraps. Which is which: web/plugins/chat/block-look.ts. */
+.md .code.block:is(.prose,.plain) pre{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:visible}
+.md .code.block.prose,.md .code.block.prose :is(pre,code){font:inherit}
 .md table{display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;font-size:14px;line-height:20px}
 .md th,.md td{padding:4px 12px 4px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:break-word}
 .md td.long,.md th.long{min-width:10em}
