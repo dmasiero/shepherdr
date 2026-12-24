@@ -91,7 +91,7 @@ scripts/lab-check on                 # look every 2 minutes by itself (a systemd
   `scripts/lab-check on` once more** to get those paths and the next point.
 - **When the checker itself can't work** (gh missing or signed out, no GitHub) for 5 runs in a row, Shepherdr says so once in an
   alert, and again only after it has worked in between. A Ready task whose base requires the check says "Its checks can't
-  start" and why. A check that never came for 20 minutes is said too, never shown as running.
+  start" and why on its card. A check that never came for 20 minutes is said there too, never shown as running.
 - **An upstream sync** that changes a step in `check.yml` conflicts there: make the change in `scripts/check.sh`.
 
 ## Looking at the app

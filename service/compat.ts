@@ -540,8 +540,8 @@ export class Compat {
         ...(r.done_at ? { doneAt: r.done_at } : {}),
         // it ran (an agent once started): never "hasn't started", its summary when its chat is gone (SHEP-26)
         ...(r.started ? { started: r.started } : {}), ...(r.summary ? { summary: r.summary } : {}), ...(r.details ? { details: r.details } : {}),
-        // fork: a Gitea pull request says so (shepherdr_task/gitea.py)
-        ...(r.pr ? { pr: { number: r.pr.number, url: r.pr.url, ...(["running", "failed", "passed"].includes(r.pr.checks) ? { checks: r.pr.checks } : {}), ...(r.pr.closed ? { closed: true } : {}), ...(r.pr.forge === "gitea" ? { forge: "gitea" as const } : {}) } } : {}),
+        // fork: a Gitea pull request says so (shepherdr_task/gitea.py), and why no check ever came (labcheck.py)
+        ...(r.pr ? { pr: { number: r.pr.number, url: r.pr.url, ...(["running", "failed", "passed"].includes(r.pr.checks) ? { checks: r.pr.checks } : {}), ...(r.pr.closed ? { closed: true } : {}), ...(r.pr.no_checks ? { noChecks: String(r.pr.no_checks) } : {}), ...(r.pr.forge === "gitea" ? { forge: "gitea" as const } : {}) } } : {}),
         ...(r.worktree && r.folder && r.worktree !== r.folder ? { worktree: true } : {}),
         ...(r.branch ? { branch: r.branch } : {}), ...(r.base ? { base: r.base } : {}),
         // its Artifacts tab (SHEP-60): its proof first, then newest first; its chat logs as the fallback (this machine's)

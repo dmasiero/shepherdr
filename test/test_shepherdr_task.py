@@ -1249,7 +1249,8 @@ class BackToWork(unittest.TestCase):
         self.early_tick(none, 1_040_000, None)
         self.assertEqual((t["pr"]["wait"], t["pr"]["checks"], t.get("attention")), ("Checks running", "running", None))
         self.early_tick(none, 1_000_000 + 25 * 60000, None)
-        self.assertEqual((t["pr"].get("wait"), t["pr"].get("checks"), t.get("attention")), (None, None, self.tick.CHECKS_NEVER))
+        self.assertEqual((t["pr"].get("wait"), t["pr"].get("checks"), t["pr"].get("no_checks")), (None, None, self.tick.CHECKS_NEVER))
+        self.assertEqual((self.agents.task_status(t, [])[0], t.get("attention")), ("ready", None))   # its card says it
 
     def test_a_lab_check_that_cannot_work_says_why_at_once(self):
         t = self.pr_task(ready_at=1_000_000)
@@ -1258,11 +1259,15 @@ class BackToWork(unittest.TestCase):
         bad = [{"why": "gh is missing", "since": 1, "repo": "o/r"}]
         with self.mock.patch.object(self.tick.labcheck, "trouble", lambda repo=None: bad[0]):
             self.early_tick(none, 1_040_000, None)
-            self.assertEqual((t["pr"].get("wait"), t["pr"].get("checks"), t.get("attention")),
+            self.assertEqual((t["pr"].get("wait"), t["pr"].get("checks"), t["pr"].get("no_checks")),
                              (None, None, "Its checks can't start: gh is missing"))
+            t["auto_merge"] = "checks"   # it would wait for ever: it needs the person
+            self.early_tick(none, 1_050_000, None)
+            self.assertEqual(t.get("attention"), "Its checks can't start: gh is missing")
             bad[0] = None   # it works again: its check is still to come
             self.early_tick(none, 1_100_000, None)
-            self.assertEqual((t["pr"].get("wait"), t["pr"].get("checks"), t.get("attention")), ("Checks running", "running", None))
+            self.assertEqual((t["pr"].get("wait"), t["pr"].get("checks"), t["pr"].get("no_checks"), t.get("attention")),
+                             ("Checks running", "running", None, None))
 
     def test_a_new_commit_after_ready_waits_for_its_own_checks(self):
         t = self.pr_task(auto_merge="checks", ready_at=1_000_000)

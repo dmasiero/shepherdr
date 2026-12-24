@@ -201,7 +201,8 @@ export function taskLine(t: Task): string {
   if (t.status === 'merging' || t.accepting) return 'Merging…'
   if (s === 'ready') return 'Ready for review'
   if (t.stopped) return t.stopped.by === 'you' ? 'Stopped by you' : `Stopped${t.stopped.why ? ` · ${t.stopped.why}` : ''}`
-  if (s === 'ask') return t.report?.msg || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
+  // fork: (Lab check survives updates) or why its checks never came
+  if (s === 'ask') return t.report?.msg || (!t.blocked && t.pr?.noChecks) || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
   if (s === 'working') {
     if (t.waitsDesktop) return 'Waiting for the desktop'
     if (t.queuedQuestions) return `Working · ${t.queuedQuestions} ${t.queuedQuestions === 1 ? 'question' : 'questions'} for you`

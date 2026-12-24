@@ -212,6 +212,11 @@ def facts(s, t, report):
                 pr["checks"] = word
             else:
                 pr.pop("checks", None)
+        # fork: why none came, on its card whatever the merge setting
+        if missing == "never":
+            pr["no_checks"] = f"{labcheck.CANT_START}{lab['why']}" if lab else CHECKS_NEVER
+        else:
+            pr.pop("no_checks", None)
         t["_pr_fresh"] = not problem and not pr_pending(v) and not needs_approval(v) and not missing
         # Ready only once its checks are done and GitHub knows it can merge (SHEP-175): Working till then.
         if (v.get("mergeable") or "").upper() == "MERGEABLE" and v.get("headRefOid"):
@@ -273,10 +278,9 @@ def facts(s, t, report):
                 t.pop("attention_head", None)
                 t.pop("merge_failed", None)
                 t.pop("merge_failed_at", None)
-        # fork: said whatever the merge setting (upstream: only when it merges by itself), and why when it's known here
-        if t["state"] == "ready" and missing == "never" and not t.get("attention"):
+        if t["state"] == "ready" and t.get("auto_merge") and missing == "never" and not t.get("attention"):
             # Checks that should have started never did: it doesn't merge by itself (the person's Accept still can).
-            t["attention"], t["attention_at"] = f"{labcheck.CANT_START}{lab['why']}" if lab else CHECKS_NEVER, now()
+            t["attention"], t["attention_at"] = pr["no_checks"], now()  # fork: why, when it's known here
             report["attention"].append(t["id"])
     elif merged_here(s, t) and not at_work(s, t) and not t.get("kept_open"):
         # #989: reopened after its work merged (kept_open, until its agent says ready): its fix goes on.

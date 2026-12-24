@@ -13,9 +13,10 @@ from .settings import machine_name
 
 CONTEXT = "lab check"   # scripts/lab-check's name on GitHub
 TAIL = 3000
-CANT_START = "Its checks can't start: "   # a Ready task's attention, then why
+CANT_START = "Its checks can't start: "   # on a Ready task's card, then why
 FEW_RUNS = 5   # the timer's runs in a row that failed (about 10 minutes) before it's trouble: GitHub or the network may blink
 TOLD = os.path.join(STORE, ".lab-check.json")
+UNIT = "shepherdr-lab-check"   # its timer's name (scripts/lab-check)
 ALERT_TITLE = "The lab check doesn't run"
 
 STATUSES = """query($owner: String!, $name: String!, $base: String!) { repository(owner: $owner, name: $name) {
@@ -83,8 +84,10 @@ def tell_pass(report):
             run(["hc", "label", SCHEDULER, "shepherdr.alert="])
         os.remove(TOLD)
         return
+    # a tool that moved is found again by switching it on once more; for the rest its log says what to do
+    fix = f"In the {bad['repo'].split('/')[-1]} repo: scripts/lab-check on" if "missing" in bad["why"] else f"Its log: journalctl --user -u {UNIT}"
     alert = {"id": secrets.token_hex(4), "at": now(), "title": ALERT_TITLE,
-             "body": f"{bad['why'][:200]}. Pull requests get no check until it works again. In the {bad['repo'].split('/')[-1]} repo: scripts/lab-check on",
+             "body": f"{bad['why'][:120]}. Pull requests get no check until it works again. {fix}",
              "about": True, "task": machine_name() or "This computer"}
     if run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
         report["lab_check"] = bad["why"]

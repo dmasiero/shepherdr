@@ -359,6 +359,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         </div>
       )}
       {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
+      {/* fork: (Lab check survives updates) its checks never came, and why */}
+      {t.pr?.noChecks && <span className="s c-red">{t.pr.noChecks}</span>}
       {later.has(t.id) && <span className="s">Still here when you want it. Say what to change in the box below.</span>}
       {down ? (
         <span className="s">Can't reach {down.name}: this waits until the link is back</span>

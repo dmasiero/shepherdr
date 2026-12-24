@@ -374,7 +374,7 @@ export interface Task {
   report?: Report
   /** its pull request on GitHub, once one is open; its checks in one word (SHEP-348: the mark on its row), closed on
    *  GitHub without merging (fork: forge "gitea" on Gitea) */
-  pr?: { number: number; url: string; checks?: 'running' | 'failed' | 'passed'; closed?: boolean; forge?: 'gitea' }
+  pr?: { number: number; url: string; checks?: 'running' | 'failed' | 'passed'; closed?: boolean; forge?: 'gitea'; /** fork: why no check ever came (shepherdr_task/labcheck.py) */ noChecks?: string }
   /** SHEP-348: it works in its own git worktree (a folder of its own), not in its list's folder */
   worktree?: boolean
   /** queued: the tasks it still waits for ("SHE-12", "vm-str:SHE-12" on another machine) */
