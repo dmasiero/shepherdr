@@ -24,6 +24,7 @@ Docs: docs/develop.md, "The lab check"."""
 import argparse
 import datetime
 import fcntl
+import getpass
 import json
 import os
 import re
@@ -254,6 +255,22 @@ def lock(wait):
         say("another check is running: waiting for its end")
         fcntl.flock(f, fcntl.LOCK_EX)
     return f
+
+
+def note(why=None):
+    """How the timer's run went, for Shepherdr to tell the person (mods/tasks/bin/shepherdr_task/labcheck.py): why the checker
+    itself can't work and for how many runs in a row, or that it does. Only the timer's: a run by hand says it there."""
+    if os.environ.get("LAB_CHECK_TIMER") != "1":
+        return
+    path = os.path.join(HOME, "health.json")
+    old = read_json(path)
+    new = {"repo": REPO, "ok": time.time()}
+    if why:
+        new = {**old, "repo": REPO, "why": str(why), "failed": (old.get("failed") or 0) + 1, "since": old.get("since") or time.time()}
+    try:
+        write(path, json.dumps(new))
+    except OSError as e:
+        say(f"couldn't keep how this run went: {e}")
 
 
 # ---- the box ------------------------------------------------------------------------------------
@@ -654,6 +671,7 @@ def poll():
         seen = set()
         while True:
             rows = due(seen)
+            note()   # it reads GitHub: what goes wrong in a box from here on is said on the commit itself
             if not rows:
                 return 0
             for t in rows[1:]:
@@ -706,6 +724,28 @@ def unit_dir():
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "systemd", "user")
 
 
+def profiles():
+    """Nix's folders of links that follow each update; what they lead to in /nix/store goes away with it."""
+    home = os.path.expanduser("~")
+    return [f"/etc/profiles/per-user/{getpass.getuser()}/bin", "/run/current-system/sw/bin", f"{home}/.nix-profile/bin",
+            f"{home}/.local/state/nix/profile/bin", "/nix/var/nix/profiles/default/bin"]
+
+
+STORE = "/nix/store/"
+NIXOS = "/etc/NIXOS"
+
+
+def lasting(tool):
+    """Where tool is, by a path that survives a system update; its store path when there is no other, None when it isn't here."""
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(d) and not d.startswith(STORE)]
+    if os.path.exists(NIXOS):
+        # /usr/bin there (envfs) shows a caller its own PATH's tools: the timer wouldn't find them
+        dirs = profiles() + [d for d in dirs if os.path.normpath(d) not in ("/usr/bin", "/bin")]
+    else:
+        dirs += profiles()
+    return shutil.which(tool, path=os.pathsep.join(dirs)) or shutil.which(tool)
+
+
 def units(python, script, path):
     service = f"""[Unit]
 Description=Shepherdr's lab check: pull requests and main, each in a fresh box
@@ -714,6 +754,7 @@ Description=Shepherdr's lab check: pull requests and main, each in a fresh box
 Type=oneshot
 ExecStart={python} {script} poll
 Environment=PATH={path}
+Environment=LAB_CHECK_TIMER=1
 Nice=10
 # a check takes minutes and several may wait: no limit on the whole; each has its own
 TimeoutStartSec=infinity
@@ -739,6 +780,8 @@ def switch(on):
         for name in units("", "", ""):
             if os.path.exists(os.path.join(unit_dir(), name)):
                 os.remove(os.path.join(unit_dir(), name))
+        if os.path.exists(os.path.join(HOME, "health.json")):
+            os.remove(os.path.join(HOME, "health.json"))   # off is no trouble to tell of
         subprocess.run(["systemctl", "--user", "daemon-reload"])
         say("off: nothing is checked by itself any more")
         return 0
@@ -748,7 +791,8 @@ def switch(on):
         write(script, f.read())
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.sh")) as f:
         write(os.path.join(HOME, "check.sh"), f.read())
-    found = [shutil.which(t) for t in ("python3", "gh", "git", "docker", "bash")]
+    tools = ("python3", "gh", "git", "docker", "bash")
+    found = [lasting(t) for t in tools]
     if not found[0] or not found[1]:
         say("python3 and gh must be on PATH")
         return 2
@@ -757,6 +801,9 @@ def switch(on):
         write(os.path.join(unit_dir(), name), text)
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"], check=True)
+    for t, p in zip(tools, found):
+        if p and p.startswith(STORE):
+            say(f"{t} is here only as {p}, which a system update can remove: install {t} in your profile, then run on again")
     say(f"on: every 2 minutes. What it does: journalctl --user -u {UNIT}")
     return 0
 
@@ -798,11 +845,17 @@ def main(argv):
         say(f"refused: {e}")
         return 3
     except Lab as e:
+        if a.cmd == "poll":
+            note(e)
         say(f"the lab's trouble: {e}")
         return 2
     except Stopped:
         say("stopped")
         return 2
+    except Exception as e:
+        if a.cmd == "poll":
+            note(f"lab-check itself failed ({type(e).__name__})")
+        raise
 
 
 if __name__ == "__main__":
