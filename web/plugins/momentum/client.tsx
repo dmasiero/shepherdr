@@ -15,7 +15,8 @@ import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import type { Snapshot } from '@shared/types.ts'
 import { etaOf, isMomentum, momentumSpace, taskLine } from '@shared/view.ts'
 import { bannerWords, barWords, canRun, counted, dayWords, finishing, navWords, offWords, openPieces, pieceLine, showBanner, statusWords, when, type Budget, type MomentumPiece, type MomentumShown, type MomentumState, type MomentumStatus } from '@shared/momentum-switch.ts'
-import { current, refreshAlign, tap, useMomentum, type Align } from './store.ts'
+import { current, refreshAlign, setDecide, tap, useMomentum, type Align } from './store.ts'
+import { answeredCards, AtEnd, carriedNow, openOngoing } from './decide.tsx' // fork: (Decide in Momentum's chat)
 
 /** another Momentum plugin's command, when it is there to run */
 function command(id: string): ((arg?: string) => void) | null {
@@ -218,6 +219,8 @@ function Page() {
         </div>
       )}
       <SRow wrap label={<>Starts after<small>Without you in Shepherdr, on any device</small></>}><Seg label="Starts after" values={Object.keys(AWAY) as Away[]} value={(Object.keys(AWAY) as Away[]).find((k) => AWAY[k] === (s.awayMinutes ?? 30)) ?? '30 min'} onChange={(v) => void tap('away', { minutes: AWAY[v] })} /></SRow>
+      {/* fork: (Decide in Momentum's chat) not there with a service or a shepherdr-task that doesn't know it */}
+      {now.ongoing && <SRow label={<>Decide in its chat<small>An experiment. What needs you comes up in Momentum’s chat, one at a time, and Ongoing shows what it carries on with</small></>}><Tgl on={!!now.decide} disabled={!!busy} onChange={(on) => void setDecide(on)} label="Decide in Momentum’s chat" /></SRow>}
       <h3>Budget</h3>
       <SRow wrap label={<>How much a run may do<small>{upTo(now)}{live && run ? `. This run so far: ${run.pieces.length} ${run.pieces.length === 1 ? 'piece' : 'pieces'}, ${Math.round(run.agentHours * 10) / 10} hours` : ''}</small></>}><BudgetSeg now={now} /></SRow>
       <p className="hint">Momentum’s own count. It can’t see your plan.</p>
@@ -278,11 +281,16 @@ export default definePlugin({
       if (!snap || !isMomentum(snap, place.id)) return []
       const { memory, last } = linksOf(now, snap)
       return [
+        ...(carriedNow() ? [{ icon: 'momentum' as const, label: 'Ongoing', run: openOngoing }] : []), // fork: (Decide in Momentum's chat)
         ...(memory ? [{ icon: 'layers' as const, label: 'Memory', run: memory }] : []),
         ...(last ? [{ icon: 'doc' as const, label: `Last run, ${last.when}`, run: last.run }] : []),
         { icon: 'gear' as const, label: 'Momentum settings', run: () => openSettings('all', 'Momentum') },
       ]
     } })
+    // fork: (Decide in Momentum's chat) the card that asks, the answers given, and Ongoing
+    reg.chatCards.push({ order: 25, cards: answeredCards })
+    reg.chatTail.push({ order: 5, View: AtEnd })
+    reg.commands.push({ id: 'momentum.ongoing', title: 'Ongoing in Momentum', area: 'Go to', icon: 'momentum', words: 'carries goals next decide asks', when: () => !!carriedNow(), run: openOngoing })
     reg.commands.push({ id: 'momentum.open', title: 'Momentum', area: 'Go to', icon: 'momentum', words: 'away night run budget pause resume switch', run: openMomentum })
     // not heard from Momentum yet: offered, and its refusal comes in words
     reg.commands.push({ id: 'momentum.run-now', title: 'Run Momentum now', area: 'General', icon: 'play', words: 'start manual away begin', when: () => { const { now, busy } = current(); return !busy && (!now || canRun(now.state)) }, run: () => {

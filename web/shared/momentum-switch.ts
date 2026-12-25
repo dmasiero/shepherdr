@@ -1,4 +1,5 @@
 // fork: (Momentum switch and runs) Momentum's switch and runs as files and the API carry them (momentum.py writes them).
+import type { Carried } from './momentum-ongoing.ts'
 export type Budget = 'light' | 'normal' | 'heavy'
 export type MomentumStatus = 'off' | 'waiting' | 'running' | 'paused' | 'limit'
 
@@ -52,7 +53,7 @@ export interface MomentumState {
   limit?: { title: string; at: number; why: string; plan: boolean; agent?: string | null }
 }
 
-export interface MomentumShown {
+export interface MomentumShown extends Carried /* fork: (Decide in Momentum's chat) */ {
   state: MomentumState
   run: MomentumRun | null
   last: MomentumRun | null

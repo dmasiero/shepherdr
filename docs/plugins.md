@@ -177,9 +177,18 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 - Back while it runs: Keep going or Pause all. Paused agents stop at once and keep their files and conversation; Resume,
   or your next absence (switch on), carries on; one that can't be reached then is tried again once a minute for ten
   minutes.
+- Decide in its chat (an experiment, off until switched on in Settings › Momentum; there only once Momentum writes what it
+  carries on with). What needs you comes up at the end of Momentum's chat, one card at a time: what it is, the proof's
+  before and after (else its first picture), what Momentum would do and why, then Keep, Change and Drop, or the
+  question's own answers. Keep is your own Accept, with its merge and checks; Change takes your words, typed or dictated;
+  Drop closes without merging and keeps the branch. The next one comes by itself while an answer is on its way, and each
+  answer stays as a short line. One that fails comes back with why. Only a tap on a card answers, never words in the chat.
+- Ongoing (the line at the end of that chat, the space's menu, the palette) lists what it carries on with: the goal, what
+  was done last, what comes next and whether it waits for you. Tap one to say something about it: it goes to the chat.
 - From a terminal: `shepherdr-task momentum show|on|off|stop|run-now|pause|resume|budget|away`.
 - Kept in Shepherdr's data folder under `momentum/`: `state.json`, `runs/<id>.json`, `chat.json` (its chat's
-  conversations) and `space/` (its folder, with `notes.md`).
+  conversations), `ongoing.json` (what it carries on with, written by shepherdr-task only), `decide.json` and
+  `answers.json` (that setting, and the answers given in the chat, written by the service) and `space/` (its folder, with `notes.md`).
 
 ## Add one
 

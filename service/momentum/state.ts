@@ -4,6 +4,7 @@
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { momentumDir } from "../paths.ts";
+import { answer, carried, setDecide } from "./ongoing.ts"; // fork: (Decide in Momentum's chat)
 import type { MomentumRun, MomentumShown, MomentumState } from "../../web/shared/momentum-switch.ts";
 
 /** the same numbers as momentum.py's BUDGETS (test/test_momentum.py checks) */
@@ -14,7 +15,7 @@ const run = (id: unknown) => (typeof id === "string" && /^[\w.-]+$/.test(id) ? r
 
 export function shown(): MomentumShown {
   const state: MomentumState = { on: false, budget: "normal", status: "off", run: null, since: 0, awayMinutes: 30, ...read<MomentumState>("state.json") };
-  return { state, run: run(state.run), last: run(state.lastRun), budgets: BUDGETS };
+  return { state, run: run(state.run), last: run(state.lastRun), budgets: BUDGETS, ...carried() };
 }
 
 /* ---------- fork: (Momentum space) the space its runs are led from ---------- */
@@ -73,7 +74,14 @@ type Ran = { code: number; stdout: string; stderr: string };
 export async function momentumRoute(req: Request, task: (args: string[]) => Promise<Ran>): Promise<Response> {
   if (req.method === "GET") return Response.json(shown());
   if (req.method !== "POST") return Response.json({ error: "GET or POST" }, { status: 405 });
-  const args = argsOf(await req.json().catch(() => null), shown().state);
+  const body: any = await req.json().catch(() => null);
+  // fork: (Decide in Momentum's chat) the person's answer to an ask, and the setting; a no comes with how it stands now
+  if (body?.do === "answer") {
+    const no = await answer(body, task);
+    return Response.json({ ...shown(), ...(no ? { error: no } : {}) }, { status: no ? 409 : 200 });
+  }
+  if (body?.do === "decide" && typeof body.on === "boolean") { setDecide(body.on); return Response.json(shown()); }
+  const args = argsOf(body, shown().state);
   if (!args) return Response.json({ error: "Momentum doesn't know that." }, { status: 400 });
   const r = await task([...args, "--json"]);
   let out: any = null;
