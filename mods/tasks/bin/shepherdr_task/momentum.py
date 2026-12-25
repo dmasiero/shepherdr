@@ -38,6 +38,7 @@ import threading
 import time
 
 from . import momentum_chat as chat
+from . import momentum_ongoing as ongoing  # fork: (Momentum carries work on)
 from .base import ENTRY, Fail, now, WHERE
 
 BUDGETS = {"light": {"pieces": 2, "hours": 2}, "normal": {"pieces": 4, "hours": 6}, "heavy": {"pieces": 6, "hours": 8}}
@@ -307,6 +308,8 @@ def before_fire(why, set_off=None):
                 raise Fail(no)
             if st["status"] == "running":
                 return None
+        elif why == "answer" and st["status"] != "waiting":  # fork: (Momentum carries work on) the person tapped something meanwhile
+            return None
         else:
             if not st["on"] or st["status"] in ("off", "limit"):
                 return None
@@ -317,6 +320,8 @@ def before_fire(why, set_off=None):
             if st["status"] == "paused" and run:
                 st["carryOn"] = True
                 return None
+        if why == "away" and st.get("keepGoing") and ongoing.full():  # fork: (Momentum carries work on) enough waits for them
+            return None
         rid = time.strftime("%Y%m%d-%H%M%S", time.localtime(now() / 1000)) + "-" + secrets.token_hex(2)
         away = why == "away"
         st["run"] = rid
@@ -327,7 +332,8 @@ def before_fire(why, set_off=None):
             st.pop("awayAt", None)
         _write(run_path(rid), {"id": rid, "started": now(), "ended": None, "why": "away" if away else "manual", "budget": st["budget"],
                                "lead": chat.new_lead(), "setOff": BY_HAND if why == RUN_NOW else set_off,
-                               "pieces": [], "agentHours": 0, "stoppedBy": None, "page": None})
+                               "pieces": [], "agentHours": 0, "stoppedBy": None, "page": None,
+                               **ongoing.new_run(st, why)})  # fork: (Momentum carries work on)
         return rid
 
 
@@ -591,8 +597,13 @@ def keep():
 
 # ---- the lead's own commands ---------------------------------------------------------------------------
 
+def hours_of(run):
+    """fork: (Momentum carries work on) a run an answer set off: what is left of the day's hours, where that is less."""
+    return min(BUDGETS[run["budget"]]["hours"], run.get("allow", BUDGETS[run["budget"]]["hours"]))
+
+
 def over_budget(run):
-    b = BUDGETS[run["budget"]]
+    b = {**BUDGETS[run["budget"]], "hours": hours_of(run)}
     if len(run["pieces"]) >= b["pieces"]:
         return f"this run's budget is {b['pieces']} pieces, and all are used"
     if run["agentHours"] >= b["hours"]:
@@ -641,6 +652,7 @@ def piece(args):
         run["pieces"].append({"task": slot, "title": args.title, "space": args.space_name or args.space, "kind": args.kind, "focus": args.focus or None,
                               "agent": None, "model": args.model or None, "effort": effort, "status": "starting", "hours": 0, "workedMs": 0,
                               "folder": folder, "slot": slot, "askedAt": now()})
+        run["pieces"][-1].update(ongoing.may_start(run, getattr(args, "item", None), [x for x in (getattr(args, "gathers", None) or "").split(",") if x]))  # fork: (Momentum carries work on)
         rid = run["id"]
 
     def record(fields):
@@ -692,6 +704,8 @@ def piece(args):
     got = {**named, "folder": v["folder"], "agent": last.get("agent") or args.agent or None, "model": model,
            "status": "queued" if v.get("queued") else "working", "lookedAt": now()}
     stop_if(record(got), got)
+    if getattr(args, "item", None):
+        ongoing.take_in([run_of(rid)])  # fork: (Momentum carries work on)
     return {**got, "title": args.title, "effort": effort, "kind": args.kind, "left": left_words()}
 
 
@@ -699,7 +713,7 @@ def left_words():
     run = run_of(state()["run"])
     if not run:
         return ""
-    b = BUDGETS[run["budget"]]
+    b = {**BUDGETS[run["budget"]], "hours": hours_of(run)}
     n = b["pieces"] - len(run["pieces"])
     return f"{n} more {'piece' if n == 1 else 'pieces'} and {max(0, round(b['hours'] - run['agentHours'], 1)):g} agent-hours left"
 
@@ -734,6 +748,10 @@ def look(x, at):
 
 def momentum_pass(report=None):
     """Looks at the run: how each piece stands, the time they worked, the budget, a plan's limit, its end."""
+    try:
+        ongoing.ongoing_pass()  # fork: (Momentum carries work on)
+    except Exception as e:  # never in the way of the run
+        print(f"{time.strftime('%H:%M:%S')} momentum: ongoing: {e}", flush=True)
     st = state()
     if st.get("carryOn"):
         # fork: (Shepherdr review, part two) not one was reached (a link down for a moment): tried again, or the pause would last the whole absence
@@ -809,7 +827,7 @@ def momentum_pass(report=None):
             if was != p["status"] and chat.is_chat(run.get("lead")) and chat.far_news(p):
                 run["tell"] = (run.get("tell") or []) + [chat.far_news(p)]
         run["agentHours"] = round(sum(p.get("workedMs", 0) for p in run["pieces"]) / 3600000, 2)
-        if run["agentHours"] >= BUDGETS[run["budget"]]["hours"] and not run.get("wrapped"):
+        if run["agentHours"] >= hours_of(run) and not run.get("wrapped"):
             run["wrapped"] = at
             run["stoppedBy"] = run["stoppedBy"] or "budget"
             wrap = [p for p in run["pieces"] if p["status"] == "working"]
@@ -851,7 +869,7 @@ def momentum_pass(report=None):
         elif not run.get("goneSince"):
             run["goneSince"] = at
         # fork: (Off lets running work finish) switched off before it started a piece, and told so: there is no report to wait for
-        quiet = OFF_QUIET_MS if run.get("finishing") and not run["pieces"] and not run.get("tell") else QUIET_MS
+        quiet = OFF_QUIET_MS if run.get("finishing") and not run["pieces"] and not run.get("tell") else ongoing.quiet_ms(run, QUIET_MS)
         back = lead == "stopped" and run.get("goneSince") and at - run["goneSince"] <= chat.GONE_MS
         if not busy and not back and (lead in ("ready", "done", "stopped", "paused", "limit") or at - run.get("quietSince", at) > quiet):
             if run["lead"]["status"] == "stopped":
@@ -894,7 +912,7 @@ def tell_lead(rid, lead, lines):
 
 # ---- the command ------------------------------------------------------------------------------------------
 
-PERSON = {"on", "off", "stop", "run-now", "pause", "resume", "start-again", "budget", "away", "keep"}
+PERSON = {"on", "off", "stop", "run-now", "pause", "resume", "start-again", "budget", "away", "keep", "keep-going", "answer"}
 
 
 def shown():
@@ -906,12 +924,15 @@ def cmd_momentum(args):
     from .output import say
     what = args.what
     if what in PERSON:
-        not_an_agent("Only the person changes Momentum's switch, never an agent.")
+        not_an_agent("Only the person answers Momentum's questions, never an agent." if what == "answer" else  # fork: (Momentum carries work on)
+                     "Only the person changes Momentum's switch, never an agent.")
     if what == "piece":
         if not args.title or not args.space:
             raise Fail("momentum piece \"<title>\" --kind focus|housekeeper --folder <folder> --space <space id> --prompt-file <brief>")
         v = piece(args)
         return say(args, v, f"\"{v['title']}\" {'is queued' if v['status'] == 'queued' else 'started'} ({v['task']}, {v['effort']} effort). {v['left']}.")
+    if what in ongoing.LEAD or what in ("ongoing", "keep-going", "answer"):  # fork: (Momentum carries work on)
+        return say(args, *ongoing.cmd(args))
     if what == "page":
         if not args.title:
             raise Fail("momentum page <artifact id>")

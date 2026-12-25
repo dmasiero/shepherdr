@@ -326,6 +326,9 @@ def run_message(run, words="", again=False):
     """The message a run starts with. The chat shows its tag as one quiet line (core/chat-log.js runOf)."""
     from .momentum_brief import lead_brief
     text = lead_brief(run["id"], run["budget"]).rstrip()
+    if run.get("keepGoing"):  # fork: (Momentum carries work on) else word for word as it was
+        from .momentum_brief import going_brief
+        text = going_brief(run, text).rstrip()
     if run.get("setOff"):
         text += "\n\n" + run["setOff"]
     if words:
