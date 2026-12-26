@@ -586,7 +586,11 @@ export function liveAgent(kind, t, meta, dflt) {
   if (t?.created_ms && meta.at && meta.at < t.created_ms) meta = { used: meta.used, window: meta.window };
   const argv = argvOf(t);
   const c = current(kind, argv, meta, dflt ?? {});
-  const row = rowFor(kind, c), label = menuFor(kind, {}).models.find((m) => m.id === row)?.name ?? c.label ?? modelName(c.model);
+  const row = rowFor(kind, c);
+  // the id its log names says the version it runs: an older one still running isn't what the menu's row starts now (#1841)
+  const real = kind === "claude" && /^claude-[a-z]+-\d/.test(String(c.model ?? "")) ? c.model : null;
+  const listed = menuFor(kind, {}).models.find((m) => m.id === row);
+  const label = (real && listed && !listed.name.startsWith(modelName(real)) ? modelName(real) : listed?.name) ?? c.label ?? modelName(c.model);
   // the window's model button (mods/chat pickParts): model, level, Fast
   const words = [c.label ?? modelName(c.model), levelName(c.effort), speedName(c.fast)].filter(Boolean).join(" · ") || NAMES[kind] || "Agent";
   const extra = extraFlags(kind, argv);

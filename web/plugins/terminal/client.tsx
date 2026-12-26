@@ -25,9 +25,10 @@ import { linkLayer, type LinkLayer } from './linklayer.ts'
 import { mirrorFocus } from './focus.ts'
 import { focusAfterKey } from './keyrow.ts'
 import { opens, type Link } from './links.ts'
+import { copies, span, wordAt, type Cell } from './select.ts'
 // fork: Select text in phone terminal
 import { selectLayer, type SelectLayer, type SelView } from './selectlayer.ts'
-import { SLOP } from './select.ts'
+import { SLOP } from './touchselect.ts'
 
 /** a web page opens the way a chat's link does: a new tab (the outside browser in the Android app), or in the app
  *  when it is this app's own (kernel.ts catches it) */
@@ -266,6 +267,9 @@ export function Term({ stream, fill, onEnd, hidden, focus }: { stream: string; f
         () => !!term?.modes.applicationCursorKeysMode,
       )
       fit()
+    }).catch(() => {
+      // its code didn't load (the app was updated since this page opened, or the link dropped): said, never left opening
+      if (!gone) setStatus("The terminal couldn't open. Reload the page to try again.")
     })
     // you used this page's terminal: it takes the size again (once, with no back and forth)
     claim.current = () => {
@@ -358,6 +362,32 @@ export function Term({ stream, fill, onEnd, hidden, focus }: { stream: string; f
         onPointerCancel={() => sel.current?.release()}
       />
     )
+  /** a mouse drag selects text, as in any terminal; the move and the end are heard outside the box too */
+  const drag = (e: React.MouseEvent) => {
+    const t = xt.current, l = links.current
+    if (!t || !l) return
+    const from = l.cell(e.clientX, e.clientY)
+    if (e.detail === 2) {
+      const w = wordAt(t.buffer.active.getLine(from.row)?.translateToString() ?? '', from.col)
+      if (w) return t.select(w.col, from.row, w.length)
+    }
+    if (e.detail === 3) return t.selectLines(from.row, from.row)
+    t.clearSelection()
+    const move = (m: MouseEvent) => {
+      if (xt.current !== t) return end()
+      const to: Cell = l.cell(m.clientX, m.clientY)
+      const s = span(from, to, t.cols)
+      if (s) t.select(s.col, s.row, s.length)
+      else t.clearSelection()
+    }
+    const end = () => {
+      removeEventListener('mousemove', move)
+      removeEventListener('mouseup', end)
+    }
+    addEventListener('mousemove', move)
+    addEventListener('mouseup', end)
+  }
+  const copySelected = () => void copyText(xt.current?.getSelection() ?? '').then((ok) => ok && notice('Copied'))
   /** after a press of the key row: a mouse click gives the terminal the keys; a finger's tap leaves the on-screen
    *  keyboard as it was */
   // fork: a tab just picked or added takes the keys; a touch screen's keyboard stays down (Terminal again adds a tab)
@@ -402,7 +432,9 @@ export function Term({ stream, fill, onEnd, hidden, focus }: { stream: string; f
           onMouseLeave={() => links.current?.hover(null)}
           onMouseDown={(e) => {
             claim.current()
-            if (e.button === 0 && linkAt(e)) e.preventDefault()
+            if (e.button !== 0) return
+            if (linkAt(e)) e.preventDefault()
+            else drag(e)
           }}
           onClick={(e) => {
             const l = linkAt(e)
@@ -414,7 +446,12 @@ export function Term({ stream, fill, onEnd, hidden, focus }: { stream: string; f
             // fork: Select text in phone terminal: a held finger selects, never the phone's own menu
             if (holding.current || sel.current?.active()) return e.preventDefault()
             const l = press.current?.link ?? linkAt(e)
-            if (!l) return
+            if (!l) {
+              if (!xt.current?.hasSelection()) return
+              e.preventDefault()
+              copySelected()
+              return
+            }
             e.preventDefault()
             if (press.current?.held) return
             if (press.current) press.current.held = true
@@ -469,11 +506,16 @@ export function Term({ stream, fill, onEnd, hidden, focus }: { stream: string; f
             // the app's own few keys pass (commands that say `terminal`): Cmd+K the palette, Ctrl+` your terminal
             if (appTakes(e.nativeEvent)) return
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (copies(e, !!xt.current?.hasSelection())) {
+              e.preventDefault()
+              copySelected()
+              xt.current?.clearSelection()
+              return
+            }
             const k = toKey(e, ctrlRef.current)
             if (!k) return
             e.preventDefault()
-            // fork: Select text in phone terminal: typing ends a selection, as in any terminal
-            sel.current?.clear()
+            xt.current?.clearSelection()
             if (ctrlRef.current) setCtrl(false)
             streamInput(stream, k.keys ? { type: 'keys', keys: k.keys } : { type: 'text', text: k.text! })
           }}

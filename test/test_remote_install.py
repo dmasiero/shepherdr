@@ -144,7 +144,7 @@ class Browser(unittest.TestCase):
 
     def test_unpackaged_shepherdrs_own_comes_before_the_path_as_upstream(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.fake(os.path.join(tmp, ".local", "share", "shepherdr", "agent-browser", "0.41.1", "agent-browser"), "own")
+            self.fake(os.path.join(tmp, ".local", "share", "shepherdr", "agent-browser", "0.45.1", "agent-browser"), "own")
             self.assertIn("own: --session shepherdr-t-1", self.run_browser(tmp))
 
 

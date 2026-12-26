@@ -13,7 +13,7 @@ const IPHONE_CHROME = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) Ap
 const IPHONE_FIREFOX = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/145.0 Mobile/15E148 Safari/605.1.15";
 
 const snap = (said: string) => ({ name: "demo", places: [], tasks: Array.from({ length: 300 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}`, status: "work", said: i ? "" : said })) });
-const chat = { key: "p:a", messages: Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, who: "agent", text: `Message ${i}: the tests pass.` })) };
+const chat = { key: "p:a", messages: Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, who: "agent", text: `Message ${i}: the tests pass. `.repeat(6) })) }; // fewer than live.ts's FIRST_MESSAGES: sent whole
 
 const live = new Live({ on() {} } as any, { on() {}, load: async () => ({}) } as any, () => null, "0");
 live.compat = { addrOf: () => "t1", historyOf: () => null, chat: () => chat, freshChat: () => null } as any;

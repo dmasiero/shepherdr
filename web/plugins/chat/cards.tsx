@@ -9,7 +9,7 @@ import { switchView } from '../terminal/menu.ts'
 import { Term } from '../terminal/client.tsx'
 import { press, waiting } from '@client/pending.ts'
 import { ActBtn, ActError, Btn, I, IB, Seg, useCardActs } from '@client/ui.tsx'
-import type { Question, SecretAsk, Snapshot } from '@shared/types.ts'
+import type { Choice, Question, SecretAsk, Snapshot } from '@shared/types.ts'
 import { terminalQuestion } from '@shared/alerts.ts'
 import { machineLabel, placeDown, placeOf, spaceLabel } from '@shared/view.ts'
 import { SignInCard } from './sign-in.tsx'
@@ -69,6 +69,34 @@ function TerminalCard({ q, chat }: { q: Question; chat: string }) {
       ) : <span className="s">Answer in the terminal.</span>}
       {showTerminal && <Term stream={terminal} />}
     </div>
+  )
+}
+
+/** One answer of a question that explains its answers (#1702): its button, and under it what the agent wrote about it:
+ *  the description, and what it drew to compare them (a draft, a mockup), a long one folded. */
+function Explained({ c, children }: { c: Choice; children: React.ReactNode }) {
+  const long = (c.preview?.split('\n').length ?? 0) > 12 || (c.preview?.length ?? 0) > 900
+  const pre = c.preview && <pre className="optp">{c.preview}</pre>
+  return (
+    <div className="opt">
+      {children}
+      {c.description && <span className="s">{c.description}</span>}
+      {pre && (long ? <details><summary className="s">Show all of it</summary>{pre}</details> : pre)}
+    </div>
+  )
+}
+const explains = (l: Choice[]) => l.some((c) => c.description || c.preview)
+/** a question's answers: buttons in a row, or one under the other with what the agent wrote about each */
+function Answers({ choices, multi, button, children }: { choices: Choice[]; multi?: boolean; button: (c: Choice, i: number) => React.ReactNode; children?: React.ReactNode }) {
+  const wide = explains(choices)
+  return (
+    <>
+      {multi && <span className="s">Pick one or more</span>}
+      <div className={wide ? 'opts' : 'chips'} style={{ marginTop: 0 }}>
+        {choices.map((c, i) => (wide ? <Explained key={c.label} c={c}>{button(c, i)}</Explained> : button(c, i)))}
+        {children}
+      </div>
+    </>
   )
 }
 
@@ -133,6 +161,13 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
       />
     )
   }
+  /** a pick of a question that takes several: a check shows it is on (#1710) */
+  const pickBtn = (c: Choice, i: number) => (
+    <button type="button" key={c.label} className="chip" aria-pressed={picked.includes(i)} disabled={busy} onClick={() => setPicked(picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i])}>
+      {picked.includes(i) && <I n="check" c="s16" />}
+      {c.label}
+    </button>
+  )
   // a permission: the command, Decline, Allow once
   if (q.command !== undefined) {
     const p = snap && place ? placeOf(snap, place) ?? snap.places.find((x) => x.id === place) : undefined
@@ -176,23 +211,12 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
     const last = part + 1 === q.parts.length
     return (
       <div className="card" data-card={q.id} data-ask="">
-        {/* fork: (Multi-select picks don't show) says when a step takes several answers */}
-        <span className="s">{part + 1} of {q.parts.length}{cur.multi ? ` · ${PICK_ANY}` : ''}</span>
+        <span className="s">{part + 1} of {q.parts.length}</span>
         <span className="t">{cur.title}</span>
-        <div className="chips" style={{ marginTop: 0 }}>
-          {cur.choices.map((c, i) => (
-            last && !cur.multi ? (
-              say(`p${i}`, { answers: [...answers, { choice: i }] }, c.label, { chip: true })
-            ) : (
-              // fork: (Multi-select picks don't show) a step that takes several answers picks with a check mark
-              cur.multi ? <PickChip key={c.label} label={c.label} on={picked.includes(i)} busy={busy} flip={() => setPicked(flip(picked, i))} /> : (
-              <button type="button" key={c.label} className="chip" disabled={busy} onClick={() => next({ choice: i })}>
-                {c.label}
-              </button>
-              )
-            )
-          ))}
-        </div>
+        <Answers choices={cur.choices} multi={cur.multi} button={(c, i) =>
+          cur.multi ? pickBtn(c, i)
+            : last ? say(`p${i}`, { answers: [...answers, { choice: i }] }, c.label, { chip: true })
+              : <button type="button" key={c.label} className="chip" disabled={busy} onClick={() => next({ choice: i })}>{c.label}</button>} />
         {ways(last ? (o) => ({ answers: [...answers, { other: o }] }) : null, (o) => next({ other: o }))}
         {cur.multi && other === null && (
           <div className="acts">
@@ -211,11 +235,7 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
   if (q.multi)
     return (
       <div className="card" data-card={q.id} data-ask="">
-        {/* fork: (Multi-select picks don't show) says it takes several answers, and each pick shows a check mark */}
-        <span className="s">{PICK_ANY}</span>
-        <div className="chips" style={{ marginTop: 0 }}>
-          {q.choices.map((c, i) => <PickChip key={c.label} label={c.label} on={picked.includes(i)} busy={busy} flip={() => setPicked(flip(picked, i))} />)}
-        </div>
+        <Answers choices={q.choices} multi button={pickBtn} />
         {ways((o) => ({ other: o }))}
         {other === null && (
           <div className="acts">
@@ -225,28 +245,20 @@ export function QuestionCard({ q, chat, place }: { q: Question; chat: string; pl
         <ActError acts={acts} />
       </div>
     )
+  if (explains(q.choices))
+    return (
+      <div className="card" data-card={q.id} data-ask="">
+        {other === null && <Answers choices={q.choices} button={(c, i) => say(`c${i}`, { choice: i }, c.label, { chip: true })} />}
+        <div className="chips" style={{ marginTop: 0 }}>{ways((o) => ({ other: o }))}</div>
+        <ActError acts={acts} />
+      </div>
+    )
   return (
     <div className="chips" data-card={q.id} data-ask="">
       {other === null && q.choices.map((c, i) => say(`c${i}`, { choice: i }, c.label, { chip: true }))}
       {ways((o) => ({ other: o }))}
       <ActError acts={acts} />
     </div>
-  )
-}
-
-// fork: (Multi-select picks don't show) Doug's phone showed no pick on a question that takes several answers: a
-// picked chip had no look of its own (only aria-pressed), and the last tapped one kept its hover gray, so it read as
-// one choice that moved and a second tap silently took a pick back. Its line says it takes several; a pick shows a
-// check mark and the selected fill (ds.css .chip[aria-pressed="true"]).
-export const PICK_ANY = 'Pick one or more'
-const flip = (picked: number[], i: number) => (picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i])
-/** one choice of a question that takes several answers: tap to pick it, again to take it back */
-export function PickChip({ label, on, busy, flip }: { label: string; on: boolean; busy: boolean; flip: () => void }) {
-  return (
-    <button type="button" className="chip pick" aria-pressed={on} disabled={busy} onClick={flip}>
-      {on && <I n="check" />}
-      {label}
-    </button>
   )
 }
 

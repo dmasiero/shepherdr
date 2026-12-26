@@ -10,14 +10,15 @@ import { shortName, sizeWords, tileOf } from './tiles.ts'
 /** a file a chat names, served by Shepherdr */
 export const fileUrl = (chat: string, path: string, small = false) => `api/file?chat=${encodeURIComponent(chat)}&path=${encodeURIComponent(path)}${small ? '&thumb=1' : ''}`
 
+/** a video's still, for before it plays (this screen's own copy has none) */
+export const posterOf = (full: string) => (full.startsWith('api/file?') ? `${full}&poster=1` : undefined)
+
 /** where an attachment's picture and file are: this screen's own copy first, else Shepherdr's */
 export function sourcesOf(chat: string, f: { name: string; path?: string; id?: string }) {
   const l = localOf(f.id, f.path)
   return {
     small: l?.url || (f.path ? fileUrl(chat, f.path, true) : ''),
     full: l?.url || (f.path ? fileUrl(chat, f.path) : ''),
-    // fork: (Videos spin instead of playing) a video's still, made by Shepherdr (a phone shows no frame before it plays)
-    poster: !l?.url && f.path ? `${fileUrl(chat, f.path)}&poster=1` : undefined,
     size: l?.file.size,
     box: l?.w && l.h ? picBox(l.w, l.h) : undefined,
   }
@@ -33,7 +34,7 @@ export function picBox(w: number, h: number) {
 /** the preview of one attachment */
 export function openPreview(chat: string, f: { name: string; path?: string; id?: string; alt?: string }) {
   const { kind, label } = tileOf(f.name)
-  const { full, size, poster } = sourcesOf(chat, f)
+  const { full, size } = sourcesOf(chat, f)
   const inline = fileType(f.name).inline
   // a file Shepherdr has: one it can show opens in a new tab, anything else downloads
   const href = full && f.path && !localOf(f.id, f.path)?.url ? (inline ? full : `${full}&download=1`) : full
@@ -53,7 +54,8 @@ export function openPreview(chat: string, f: { name: string; path?: string; id?:
           {kind === 'image' && full ? (
             <img src={full} alt={f.alt || f.name} />
           ) : kind === 'video' && full ? (
-            <video src={full} poster={poster} controls playsInline preload="metadata" />
+            /* fork: (Videos spin instead of playing) its still, as in the chat */
+            <video src={full} poster={posterOf(full)} controls playsInline preload="metadata" />
           ) : (
             <div className="lfile">
               <span className="ftl big" aria-hidden="true">

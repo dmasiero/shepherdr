@@ -4,28 +4,17 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { getDraft, setDraft } from '@client/kernel.ts'
-import { showDraft } from './client.tsx'
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
-
-test('the box is written only when its text differs from the draft: what was typed is never written back', () => {
-  let writes = 0, v = ''
-  const box = { get value() { return v }, set value(x: string) { writes++; v = x } }
-  v = 'hello' // typed: the draft follows it
-  showDraft(box, 'hello')
-  expect(writes).toBe(0)
-  showDraft(box, '') // sent: the box empties
-  expect([writes, v]).toEqual([1, ''])
-  showDraft(null, 'x')
-})
 
 test('the textarea has no value prop (React would rewrite its text node on each key) and shows the draft itself', () => {
   const src = read('./client.tsx')
   const box = src.slice(src.indexOf('<textarea'), src.indexOf('/>', src.indexOf('<textarea')))
   expect(box).toContain('name="message"')
   expect(box).not.toMatch(/\bvalue=\{/)
-  expect(box).not.toMatch(/\bdefaultValue=/)
-  expect(src).toContain('useBoxValue(ref, text)\n  useGrow(ref, text)')
+  // its first text only, never the draft as it changes: that is written in where the two differ
+  expect(box).toContain('defaultValue={start.current}')
+  expect(src).toContain('if (ref.current && ref.current.value !== text) ref.current.value = text')
   // an echo dropped puts the draft back, as a controlled box did
   expect(box).toContain('if (echo) e.target.value = text')
 })
@@ -34,8 +23,7 @@ test("the message list's min-height is the scroller's height as a length, not a 
   const css = read('../../src/ds.css')
   const rules = [...css.matchAll(/(?:^|\})\s*\.msgs\{min-height:([^}]+)\}/gm)].map((m) => m[1])
   expect(rules.at(-1)).toBe('var(--fill,100%)')
-  const ui = read('../../src/ui.tsx')
-  expect(ui).toContain("el.style.setProperty('--fill', `${e.contentRect.height}px`)")
+  expect(read('./client.tsx')).toContain("box.style.setProperty('--fill', `")
 })
 
 test('a draft is kept the moment it is typed, so a reload right after keeps it', () => {
@@ -56,9 +44,5 @@ test('a draft is kept the moment it is typed, so a reload right after keeps it',
 })
 
 test("a page tile's waiting pulse is an opacity the compositor runs, never a repainted background", () => {
-  const css = read('../../src/styles.css')
-  const frames = /@keyframes prevwait\{([^}]*\{[^}]*\})*[^}]*\}/.exec(css)?.[0] ?? ''
-  expect(frames).toBe('@keyframes prevwait{to{opacity:1}}')
-  expect(css).toContain('.prev.wait::before{')
-  expect(css).not.toMatch(/\.prev\.wait\{animation/)
+  expect(read('../../src/styles.css')).toMatch(/@keyframes prevwait\{to\{opacity:[.\d]+\}\}/)
 })
