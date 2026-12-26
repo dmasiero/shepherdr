@@ -9,7 +9,6 @@ import { boxPart, focusBox, focusChat } from '@client/commands.ts'
 import { boxFor } from '@client/one-box.ts' // fork: One box for the tiles
 import { act, attempt, definePlugin, dismissNotice, getDraft, getState, has, notice, openTask, registry, setDraft, setUI, tryAct, useChat, useDraft, useSnap, useStore, useUI, type MenuRow, type Thread } from '@client/kernel.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
-import { boxHint, boxSends, enterLines, hasEnterSwitch, useEnterSends } from '@client/phone-enter.ts' // fork: Enter sends on phone (SHEP-123)
 import { partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, waits, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
@@ -42,7 +41,7 @@ import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
 import { UpdateHint, updateRows } from './update.tsx'
 import { endRows, resetRows, restartRows } from './restart.tsx'
-import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
+import { BoxThumb, openPreview, SentThumb, sourcesOf, posterOf } from './thumbs.tsx'
 import { heldStep, signOf } from './typing.ts'
 import { Jobs } from './jobs.tsx'
 import { newsRow, type NewsRow } from './news.ts'
@@ -51,6 +50,7 @@ import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
+import { enterSends, useEnterAddsLine } from '@client/enter.ts'
 import { editedDraft, heldOf, isHeld, ownAsk } from './queued.ts'
 import { ANSWER_HINT, boxAnswer, boxRoute, otherBody, retryAnswers, typedInto, type BoxRoute } from './box-answer.ts'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
@@ -549,13 +549,12 @@ const FromScreen = ({ cut }: { cut?: boolean }) => (
 export function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boolean }) {
   const f = msg.file! as NonNullable<Message['file']> & { id?: string }
   const mine = msg.who === 'you'
-  const { small, full, box, poster } = sourcesOf(chat.key, f)
-  // fork: (Videos spin instead of playing) a video plays where it is, with its still and its own controls (full screen
-  // among them): no link around it, whose tap left the app for a tab of its own
+  const { small, full, box } = sourcesOf(chat.key, f)
+  // a video plays where it is, never inside a link: a tap on it left the app for a page that never loaded (#1829)
   if (full && isVideo(f.name))
     return (
       <div className={cx('pic', mine && 'mine', gap && 'gap')} data-msg={msg.id}>
-        <video src={full} poster={poster} controls playsInline preload="metadata" aria-label={f.alt || f.name} />
+        <video src={full} poster={posterOf(full)} controls playsInline preload="metadata" aria-label={f.alt || f.name} />
       </div>
     )
   // a picture shows itself (this screen's own copy while it still goes up); a tap opens the preview
@@ -710,6 +709,16 @@ function Messages({ thread }: { thread: Thread }) {
       }
     }
     sc.addEventListener('scroll', on, { passive: true })
+    // the list's least height as a length (ds.css .msgs): as a percentage, every key laid out the whole chat again
+    const fill = () => {
+      const c = getComputedStyle(sc)
+      box.style.setProperty('--fill', `${Math.max(0, sc.clientHeight - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom))}px`)
+    }
+    const filling = new ResizeObserver(fill)
+    if (box.parentElement === sc) {
+      fill()
+      filling.observe(sc)
+    }
     const stopKeeping = keepAtEnd(sc, box, () => stuck.current, () => { edge.current = sc.scrollHeight - sc.clientHeight })
     const stopReturning = onPageReturn(reopen)
     const off = onEnd(thread.chat, reopen)
@@ -719,6 +728,7 @@ function Messages({ thread }: { thread: Thread }) {
     })
     return () => {
       sc.removeEventListener('scroll', on)
+      filling.disconnect()
       stopKeeping()
       stopReturning()
       offAsk()
@@ -1172,15 +1182,6 @@ function retryOrAnswer(chat: Chat, cid: string) {
   retry(cid)
 }
 
-/** fork: (Typing in the chat box burns CPU) the box shows the draft: written in only when they differ (a pick, a
- *  send emptying it, another chat's draft), before the frame is drawn, so what is typed never rewrites the box */
-export function useBoxValue(ref: RefObject<HTMLTextAreaElement | null>, text: string) {
-  useLayoutEffect(() => showDraft(ref.current, text), [ref, text])
-}
-export function showDraft(box: { value: string } | null, text: string) {
-  if (box && box.value !== text) box.value = text
-}
-
 /** fork: (Suggested replies in tiles) a chat's bubbles without its box, for a tile whose box is the one box's (web/plugins/onebox):
  *  the same ones its own box would show, hidden as Box hides them, a tap sent to this chat alone as Box's sendSug does. A
  *  hold hands the text to onEdit */
@@ -1217,10 +1218,14 @@ function Box({ thread, placeholder, replies = true }: { thread: Thread; placehol
   const composing = useRef(false)
   // a finger (a phone, a tablet): + opens a menu with Photos and Files
   const finger = useMemo(touch, [])
-  // fork: Enter sends on phone (SHEP-123): off, a touch-only device's Enter adds a new line
-  const lines = enterLines(useEnterSends(), useMemo(hasEnterSwitch, []))
   const shared = useLanded() === key
-  useBoxValue(ref, text)
+  // The box keeps its own text while you type; the draft is written into it only where the two differ (a chat's draft,
+  // cleared by Send, dictated words). React writing every key back restyled the whole page each time (#1772).
+  const start = useRef(text)
+  useLayoutEffect(() => {
+    if (ref.current && ref.current.value !== text) ref.current.value = text
+  }, [text, key])
+  const adds = useEnterAddsLine()
   useGrow(ref, text)
   // fork: "@~/" or "@/" lists the folder typed so far on this chat's agent's machine (paths.tsx, SHEP-50)
   const paths = usePaths(key, text, setText, ref)
@@ -1422,15 +1427,12 @@ function Box({ thread, placeholder, replies = true }: { thread: Thread; placehol
           data-box={key}
           aria-label={hint}
           placeholder={hint}
-          enterKeyHint={boxHint(lines) /* fork: Enter sends on phone (SHEP-123) */}
+          enterKeyHint={adds ? 'enter' : 'send'}
           autoComplete="off"
-          // fork: (Typing in the chat box burns CPU) no value here: useBoxValue writes the draft into the box. A
-          // controlled textarea has React rewrite its text (defaultValue) on each key, and that text changing made
-          // Chrome restyle the page (the .cbar:has() rules of dictate.css), ~5 ms a key in a long chat
+          defaultValue={start.current}
           onChange={(e) => {
             const echo = isEcho(sentRef.current, text, e.target.value, Date.now())
             sentRef.current = null
-            // an echo dropped: the box goes back to the draft, as a controlled box did by itself
             if (echo) e.target.value = text
             else setText(e.target.value)
           }}
@@ -1456,9 +1458,8 @@ function Box({ thread, placeholder, replies = true }: { thread: Thread; placehol
             if (ment.onKey(e)) return
             // the / list the same way
             if (slash.onKey(e)) return
-            // Enter sends and Shift+Enter makes a new line; fork: with Enter sends on phone off, a touch-only device's
-            // Enter makes a new line too and only Send (or Ctrl/Cmd+Enter) sends (SHEP-123)
-            if (boxSends({ key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, lines)) {
+            // Enter sends and Shift+Enter makes a new line; a phone can have its Enter make one too (enter.ts)
+            if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, adds, getState().ui.keyboard)) {
               e.preventDefault()
               go(e.ctrlKey || e.metaKey)
             }

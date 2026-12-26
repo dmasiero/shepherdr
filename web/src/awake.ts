@@ -18,25 +18,13 @@ try {
 } catch {}
 let lock: Lock | null = null
 let asking = false
+/** what needs the screen on for now, whatever the switch says (a recording) */
+let needed = 0
+const wanted = () => on || needed > 0
 const listeners = new Set<() => void>()
 
-/** fork: (Alignment Call) parts that need the screen on for a while (a recording), whatever the setting says */
-let needs = 0
-const wanted = () => on || needs > 0
-/** fork: (Shepherdr review, part two) a part needs it now: the person is talking to it, hands off */
-export const needed = () => needs > 0
-/** the screen stays on until the returned release is called */
-export function keepAwake(): () => void {
-  needs++
-  void hold()
-  let done = false
-  return () => {
-    if (done) return
-    done = true
-    needs--
-    if (!wanted()) letGo()
-  }
-}
+/** fork: (Shepherdr review, part two) a part needs it now (stayAwake): the person is talking to it, hands off */
+export const heldAwake = () => needed > 0
 
 async function hold() {
   const wl = wakeLock()
@@ -70,6 +58,19 @@ export function setAwake(v: boolean) {
   if (wanted()) void hold()
   else letGo()
   for (const l of listeners) l()
+}
+
+/** Keeps the screen on until the returned function is called (#1644: a phone that locked cut a dictation off). */
+export function stayAwake(): () => void {
+  needed++
+  void hold()
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    needed--
+    if (!wanted()) letGo()
+  }
 }
 
 if (typeof document !== 'undefined') {

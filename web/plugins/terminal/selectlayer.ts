@@ -1,10 +1,10 @@
 // fork: Select text in phone terminal. A finger's selection on a terminal, over xterm: xterm keeps and draws the
 // selection itself (in its buffer, so it stays on its text while new output arrives and moves up with it), this finds
 // the word under a long press, stretches it as the finger moves, moves an end with a handle, and says where the two
-// handles and the menu go. xterm never sees a pointer here (the box over it takes them all), so its own mouse
-// selection never runs.
+// handles and the menu go. xterm never sees a pointer here (the box over it takes them all). A mouse's drag (select.ts,
+// client.tsx) selects without any of this: the handles and the menu are only for a selection a finger made (`mine`).
 import type { Terminal } from '@xterm/xterm'
-import { cellAt, dragEnd, edgeAt, menuAt, pointOf, seen, shownEnd, span, stretch, toSelect, wordAt, type Grid, type Span } from './select.ts'
+import { cellAt, dragEnd, edgeAt, menuAt, pointOf, seen, shownEnd, span, stretch, toSelect, wordAt, type Grid, type Span } from './touchselect.ts'
 
 type Core = { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } }
 
@@ -45,6 +45,8 @@ export function selectLayer(term: Terminal, wrap: HTMLElement, box: HTMLElement,
   let grabbed: { which: 'start' | 'end'; dy: number } | null = null
   let busy = false
   let last = ''
+  /** a finger made the selection there is */
+  let mine = false
 
   const grid = (): Grid => {
     const s = screen.getBoundingClientRect()
@@ -64,8 +66,9 @@ export function selectLayer(term: Terminal, wrap: HTMLElement, box: HTMLElement,
   const set = (s: Span) => term.select(...toSelect(s, term.cols))
 
   const place = () => {
-    const s = current()
+    const s = mine ? current() : null
     if (!s) {
+      mine = false
       if (last) show(null)
       last = ''
       return
@@ -99,7 +102,7 @@ export function selectLayer(term: Terminal, wrap: HTMLElement, box: HTMLElement,
   // anywhere else on the page, a press clears it; on the terminal itself the box over it decides (a tap clears, a
   // swipe scrolls and keeps it)
   const away = (e: PointerEvent) => {
-    if (!(e.target instanceof Node) || !wrap.contains(e.target)) term.clearSelection()
+    if (mine && (!(e.target instanceof Node) || !wrap.contains(e.target))) term.clearSelection()
   }
   document.addEventListener('pointerdown', away, true)
   const subs = [term.onSelectionChange(place), term.onRender(place), term.onScroll(place), term.onResize(place)]
@@ -113,6 +116,7 @@ export function selectLayer(term: Terminal, wrap: HTMLElement, box: HTMLElement,
       const w = wordAt(cells(at.row), at.col)
       word = { start: { row: at.row, col: w.from }, end: { row: at.row, col: w.to } }
       busy = true
+      mine = true
       set(word)
       return true
     },
@@ -149,10 +153,11 @@ export function selectLayer(term: Terminal, wrap: HTMLElement, box: HTMLElement,
     },
     all() {
       busy = false
+      mine = true
       term.selectAll()
     },
     text: () => term.getSelection(),
-    active: () => term.hasSelection(),
+    active: () => mine && term.hasSelection(),
     clear() {
       word = null
       grabbed = null

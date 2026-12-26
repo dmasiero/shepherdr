@@ -3,7 +3,7 @@
 // Until "I'm done" the call is on this device (sound.ts); from then on the service holds it (service/momentum/call.ts).
 import { useSyncExternalStore } from 'react'
 import { getDraft, getState, holdReload, notice, setDraft, setUI, subscribe as onApp } from '@client/kernel.ts'
-import { keepAwake } from '@client/awake.ts'
+import { stayAwake } from '@client/awake.ts'
 import { isDictating } from '@client/dictate.tsx'
 import { keyOf, place, type Placed } from '@shared/momentum.ts'
 import { everything } from '@shared/view.ts'
@@ -51,7 +51,7 @@ let awake: (() => void) | null = null
 let noReload: (() => void) | null = null
 function holds() {
   const rec = flow.mic === 'on' || flow.mic === 'asking'
-  if (rec && !awake) awake = keepAwake()
+  if (rec && !awake) awake = stayAwake()
   if (!rec && awake) { awake(); awake = null }
   const any = rec || !!flow.busy
   if (any && !noReload) noReload = holdReload()

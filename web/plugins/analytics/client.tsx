@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import { PROMISE } from '../../../core/analytics.js'
 import { seenPing, TALK_LOOK } from './seen' // fork: (Away trigger for schedules)
-import { needed } from '@client/awake.ts'
+import { heldAwake } from '@client/awake.ts'
 import { act, definePlugin, getState, notice, openSettings, subscribe, tryAct } from '@client/kernel.ts'
 import { confirm, openDialog } from '@client/overlay.tsx'
 import { Btn, IB, Seg, Tgl } from '@client/ui.tsx'
@@ -211,7 +211,7 @@ function watchPage() {
   for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, inUse, { capture: true, passive: true })
   // fork: (Shepherdr review, part two) talking for a long time touches nothing (an Alignment Call's recording, a voice call): they are here,
   // and no run starts by the old list while they say what matters now
-  setInterval(() => { if (getState().ui.call || needed()) inUse() }, TALK_LOOK)
+  setInterval(() => { if (getState().ui.call || heldAwake()) inUse() }, TALK_LOOK)
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer:coarse)').matches
   let opened = false
   let lostAt: number | null = null

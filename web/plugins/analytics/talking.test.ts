@@ -1,7 +1,7 @@
 // fork: (Shepherdr review, part two) someone talking, hands off, is not away: the plugin's own page events, with the clock and the timers here
 import { expect, test } from 'bun:test'
 import { registry, setUI } from '@client/kernel.ts'
-import { keepAwake } from '@client/awake.ts'
+import { stayAwake } from '@client/awake.ts'
 import plugin from './client.tsx'
 
 const MIN = 60_000
@@ -21,7 +21,7 @@ test('a long talk without a touch says "still here" all along; nobody talking sa
     g.window = was.window
     pass(30 * MIN)
     expect(seen).toEqual([])
-    const from = now, done = keepAwake() // what the Alignment Call holds while it records
+    const from = now, done = stayAwake() // what the Alignment Call holds while it records
     pass(40 * MIN)
     done()
     const gaps = [from, ...seen, now].map((t, i, l) => (i ? t - l[i - 1]! : 0))

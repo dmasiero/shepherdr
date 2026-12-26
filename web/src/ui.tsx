@@ -90,7 +90,8 @@ export function ActBtn({ acts, id, run, busy, hold, chip, kind, small, className
 
 /** a card's last press the server said no to: its words, short, in red under its buttons */
 export function ActError({ acts }: { acts: CardActs }) {
-  const e = acts.now?.error
+  // a commit's whole id reads as its short one
+  const e = acts.now?.error?.replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, '$1')
   return e ? <span className="s c-red acterr" role="alert">{e}</span> : null
 }
 
@@ -210,13 +211,7 @@ export function useScrolled(ref: RefObject<HTMLElement | null>): boolean {
     // the scroll bar's width (0 where it overlays): the fade above the message box leaves its strip out (#1499)
     const bar = () => el.style.setProperty('--sbw', `${el.offsetWidth - el.clientWidth}px`)
     bar()
-    // fork: (Typing in the chat box burns CPU) its inner height as a length (--fill) for the messages' min-height
-    // (ds.css): with min-height:100% Chrome laid out every message again on each layout of the column, on each key
-    // typed in the box (~5 ms a layout at 500 messages); a length changes only when this element's size does
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([e]) => {
-      bar()
-      if (e) el.style.setProperty('--fill', `${e.contentRect.height}px`)
-    })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(bar)
     ro?.observe(el)
     return () => {
       el.removeEventListener('scroll', on)

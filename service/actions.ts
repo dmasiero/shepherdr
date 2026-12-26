@@ -2,7 +2,7 @@
 // person's words to an agent, stop it, mark an Assistant read, accept a Ready task, read a task's evidence.
 // Anything else is refused. Inputs are checked here; commands run with argument lists, never a shell line.
 import type { Hub } from "./hub.ts";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { HOME, appHome, writable } from "./paths.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -50,14 +50,30 @@ async function sendFromChat(...args: Parameters<typeof sendBody>) {
   }
 }
 
+/** An attachment copied into another machine's own attachments folder, before any agent of its chat runs there (hc put
+ *  needs its terminal). -> its path there */
+async function copyTo(machine: string, path: string): Promise<string> {
+  const script = 'umask 077; d="$HOME/.local/share/shepherdr/data/chat-attach/$(basename "$1")"; mkdir -p "$d" && cat > "$d/$2" && printf %s "$d/$2"';
+  const p = spawn([process.env.SHEPHERDR_HC || "hc", "exec", "--on", machine, "--stdin", "--", "sh", "-c", script, "attach", dirname(path), basename(path)], { stdin: Bun.file(path), stdout: "pipe", stderr: "ignore" });
+  const out = (await new Response(p.stdout).text()).trim();
+  if ((await p.exited) !== 0 || !out.startsWith("/")) throw new Error("A file didn't reach that machine.");
+  return out;
+}
+
+/** the files a message brings, each one uploaded here; never some of them quietly left out */
+function attached(b: any): string[] {
+  const sent: string[] = Array.isArray(b.attachments) ? b.attachments : [];
+  if (sent.length > MAX_FILES) throw new Error(`At most ${MAX_FILES} files in one message.`);
+  for (const p of sent) if (typeof p !== "string" || !p.startsWith(attachDir() + "/") || p.includes("/../")) throw new Error("That file isn't one sent from here.");
+  return sent;
+}
+
 /** A message's files where its agent `a` is: their paths here, or each copied first to its machine (hc put). Never
  *  some of them quietly: one that can't go throws, and nothing goes. (fork: Files answer an open question: a question's
  *  Other answer takes its files this same way, "answer-files") */
 async function filesThere(a: string, sent: unknown[]): Promise<string[]> {
-  if (sent.length > MAX_FILES) throw new Error(`At most ${MAX_FILES} files in one message.`);
-  for (const p of sent) if (typeof p !== "string" || !p.startsWith(attachDir() + "/") || p.includes("/../")) throw new Error("That file isn't one sent from here.");
   // all at once
-  return Promise.all((sent as string[]).map(async (p) => {
+  return Promise.all(attached({ attachments: sent }).map(async (p) => {
     if (!a.includes("/")) return p;
     const put = await hc(["put", a, p, "--json"]);
     let landed: string | null = null;
@@ -77,7 +93,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   if (!t || t.state !== "live") throw new Error("That agent isn't running.");
   const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null };
   // files sent with it: their paths after the words (copied first to another machine)
-  const sent: string[] = Array.isArray(b.attachments) ? b.attachments : [];
+  const sent = attached(b);
   const files = await filesThere(a, sent);
   const body = [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "", task: typeof b.quoteTask === "string" ? b.quoteTask : null }), ...files].filter(Boolean).join("\n\n");
   // fork: an agent still starting (its CLI's own start screen, such as trust this folder, or its first message not
@@ -209,7 +225,7 @@ function startWhenBack() {
         const each = w.compat.addrOf(w.b.chat) ? w.parts.map((p) => [p]) : [w.parts];
         for (const ps of each) {
           const at = Date.now(), ids = ps.flatMap((p) => p.b.cid ?? []);
-          const went = await act(w.hub, { ...ps.at(-1)!.b, text: ps.map((p) => p.text).join("\n\n") }, w.compat).then((r: any) => (r?.waiting ? "waits" : "in"), (e: Error) => e);
+          const went = await act(w.hub, { ...ps.at(-1)!.b, text: ps.map((p) => p.text).join("\n\n"), attachments: ps.flatMap((p) => p.b.attachments ?? []) }, w.compat).then((r: any) => (r?.waiting ? "waits" : "in"), (e: Error) => e);
           for (const c of ids) {
             typing.delete(c);
             if (went === "in") noteIn(c, at);
@@ -328,8 +344,7 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   const bare = String(sp.id).split("/").pop()!;
   const text = str(b.text ?? "").trim();
   if (!text) throw new Error("nothing to send");
-  const files = Array.isArray(b.attachments) && !sp.machine ? b.attachments.filter((p: unknown) => typeof p === "string" && p.startsWith(attachDir() + "/") && !p.includes("/../")) : [];
-  const task = [text, ...files].join("\n\n");
+  const files = attached(b);
   // its machine offline: it waits (the web shows it waiting to be reached) and starts once the machine is back
   if (sp.machine && !(await addedMachines()).some((m: any) => m.name === sp.machine && m.state === "connected")) {
     // (asked again with the same id, its answer lost on the way: once)
@@ -338,6 +353,9 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
     startWhenBack();
     return { ok: true, waiting: true };
   }
+  // copied to its machine before the agent starts, so its first message names them there (#1719)
+  const there = sp.machine ? await Promise.all(files.map((p) => copyTo(sp.machine, p))) : files;
+  const task = [text, ...there].join("\n\n");
   const labels = ["--label", "shepherdr.role=coordinator", "--label", `shepherdr.coordinator.space=${bare}`, "--label", `shepherdr.space=${bare}`];
   await trustFolder(hub, sp.machine ?? null, sp.folder); // fork: never the trust screen (SHEP-28)
   const tpl = await execTemplate(hub, sp.id === SP.MOMENTUM ? "momentum" : "assistant", sp.machine ?? null, compat.assistantPick?.(sp.id) ?? null); // fork: (Momentum space) its own instructions
@@ -734,6 +752,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // the chat scrolled to its top ("Loading earlier…"): the log's page before what it shows
     const current = compat.addrOf(b.chat);
     const reader = current && compat.reader?.(current);
+    if ((compat as any).older?.(b.chat)) return { ok: true };
     // the nearest log above with an earlier page (fork: Momentum space: it may have several)
     const history = compat.historiesOf(b.chat).reverse().find((h) => compat.reader?.(h)?.start);
     if (current && reader?.start) await (compat as any).earlier?.(current);
@@ -854,7 +873,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     }
     case "accept": {
       const { ref, folder, machine } = taskOf(b);
-      const r = await task(["accept", ref], folder, machine);
+      // anyway: the "Merge anyway?" question the person said yes to, as they saw it (#1824)
+      const r = await task(["accept", ref, ...(typeof b.anyway === "string" && b.anyway ? ["--anyway", b.anyway] : [])], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "shepherdr-task accept failed");
